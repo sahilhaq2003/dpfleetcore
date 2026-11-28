@@ -1,7 +1,7 @@
 # Known Limitations
 
 ## Caused by the build environment (2026-11-28 session)
-- **No package registry access.** React, Vite, Express, Prisma, BullMQ, ExcelJS, Zod and the rest of the required stack could not be installed. So `apps/api/src` and `apps/web/src` are **not implemented**, the dependency versions in the package manifests are unverified, and **no lockfile exists yet**.
+- **No package registry access.** React, Vite, Express, Prisma, BullMQ, ExcelJS, Zod and the rest of the required stack could not be installed. So the REST API (`backend/src/modules`, `server.ts`) and React/Vite app (`frontend/src/app`, `pages`, `features`) are **not implemented**, the dependency versions in `backend/package.json` and `frontend/package.json` are unverified, and **no lockfile exists yet**.
 - **No MySQL server or Docker daemon.** `schema.prisma` has passed only a structural lint. `prisma validate`, the migrations and `docker compose config` have not been run.
 - **No Ollama.** No local model has been selected or benchmarked. The guard rails are tested with mocked model output only.
 

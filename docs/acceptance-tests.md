@@ -19,8 +19,8 @@ Mapped from requirements §07 (doc tests 1–9) and MDP §36 (AT-10 and AT-11 sp
 ## Executed results (2026-11-28, build environment)
 
 ```
-packages/shared   node --test   59 tests, 59 pass, 0 fail   (tsc --noEmit: 0 errors)
-services/ocr      pytest        11 tests, 11 pass, 0 fail
-OCR benchmark     FMJ ticket    4/13 fields exact; see ocr-benchmark.md
-LLM benchmark     not run       no Ollama instance available
+backend/tests/domain   node --test   59 tests, 59 pass, 0 fail   (tsc --noEmit: 0 errors)
+backend/ocr-service    pytest        11 tests, 11 pass, 0 fail
+OCR benchmark          FMJ ticket    4/13 fields exact; see ocr-benchmark.md
+LLM benchmark          not run       no Ollama instance available
 ```

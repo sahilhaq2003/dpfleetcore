@@ -1,0 +1,53 @@
+{
+  "name": "veloce-fleet-backend",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "engines": { "node": ">=22.18" },
+  "description": "Veloce Fleet backend (domain engine, Prisma schema, OCR service, REST API — API routes not yet implemented, see ../IMPLEMENTATION_STATUS.md).",
+  "scripts": {
+    "dev": "tsx watch src/server.ts",
+    "build": "tsc -p tsconfig.json",
+    "typecheck": "tsc -p tsconfig.json",
+    "test": "node --test tests/domain/*.test.ts",
+    "test:ocr": "cd ocr-service && python3 -m pytest -q",
+    "bench:ocr": "python3 -I ocr-service/benchmark.py --out ../docs/ocr-benchmark.md",
+    "bench:llm": "node local-ai/benchmark.ts",
+    "sync:frontend": "node scripts/sync-shared-to-frontend.ts",
+    "check:sync": "node scripts/sync-shared-to-frontend.ts --check",
+    "db:migrate": "prisma migrate dev",
+    "db:deploy": "prisma migrate deploy",
+    "db:seed": "tsx prisma/seed.ts",
+    "check": "npm run typecheck && npm run test && npm run test:ocr && npm run check:sync"
+  },
+  "dependencies": {
+    "@aws-sdk/client-s3": "^3.830.0",
+    "@aws-sdk/s3-request-presigner": "^3.830.0",
+    "@prisma/client": "^6.10.0",
+    "argon2": "^0.43.0",
+    "bullmq": "^5.53.0",
+    "cookie-parser": "^1.4.7",
+    "exceljs": "^4.4.0",
+    "express": "^5.1.0",
+    "express-rate-limit": "^7.5.0",
+    "helmet": "^8.1.0",
+    "ioredis": "^5.6.1",
+    "multer": "^2.0.1",
+    "nodemailer": "^7.0.3",
+    "pino": "^9.7.0",
+    "pino-http": "^10.5.0",
+    "socket.io": "^4.8.1",
+    "swagger-ui-express": "^5.0.1",
+    "ulid": "^3.0.1",
+    "zod": "^4.0.0"
+  },
+  "devDependencies": {
+    "@types/express": "^5.0.3",
+    "@types/node": "^22.15.0",
+    "prisma": "^6.10.0",
+    "supertest": "^7.1.1",
+    "tsx": "^4.20.0",
+    "typescript": "^6.0.2",
+    "vitest": "^3.2.0"
+  }
+}

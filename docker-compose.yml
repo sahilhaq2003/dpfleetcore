@@ -16,7 +16,7 @@ services:
     ports: ["127.0.0.1:3306:3306"]
     volumes:
       - mysql-data:/var/lib/mysql
-      - ./infrastructure/mysql/init:/docker-entrypoint-initdb.d:ro
+      - ./backend/infrastructure/mysql/init:/docker-entrypoint-initdb.d:ro
     healthcheck:
       test: ["CMD", "mysqladmin", "ping", "-h", "127.0.0.1"]
       interval: 10s
@@ -38,7 +38,7 @@ services:
     volumes: [minio-data:/data]
 
   ocr:
-    build: ./services/ocr
+    build: ./backend/ocr-service
     environment:
       OCR_INTERNAL_TOKEN: ${OCR_INTERNAL_TOKEN:?set OCR_INTERNAL_TOKEN}
     # internal only — no published port
@@ -51,14 +51,14 @@ services:
     volumes: [ollama-data:/root/.ollama]
 
   api:
-    build: { context: ., dockerfile: apps/api/Dockerfile }
-    profiles: ["app"]   # enabled once apps/api is implemented
-    env_file: .env
+    build: ./backend
+    profiles: ["app"]   # enabled once backend API is implemented
+    env_file: ./backend/.env
     depends_on: [mysql, redis, minio, ocr]
     ports: ["127.0.0.1:5000:5000"]
 
   web:
-    build: { context: ., dockerfile: apps/web/Dockerfile }
+    build: ./frontend
     profiles: ["app"]
     depends_on: [api]
 

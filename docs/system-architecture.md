@@ -20,18 +20,19 @@
              internal)    internal)    Web Push)       maintenance reminders)
 ```
 
-Every business rule lives in `packages/shared`: pure TypeScript with no dependencies, unit-tested, and imported by both the API and the web app. The web app uses it to preview results and validate forms. **The API is authoritative.** It re-runs every rule inside the database transaction that writes the change.
+Every authoritative business rule lives in `backend/src/domain`: pure TypeScript with no dependencies and unit-tested in `backend/tests/domain`. A browser-safe subset of eight modules plus the `fr-CA`/`en-CA` locale files is copied into `frontend/src/shared` and `frontend/src/locales` via `cd backend && npm run sync:frontend` (verified by `npm run check:sync`) so `backend/` and `frontend/` remain completely independent projects with zero cross-folder imports. The frontend uses those copies to preview results, compute live timers, and hide unauthorized controls. **The API is authoritative.** It re-runs every rule inside the database transaction that writes the change.
 
 ## 2. Repository layout
 
 | Path | Contents | State |
 |---|---|---|
-| `packages/shared` | Time engine, state machines, RBAC, decimal money and currency, billing totals, dispatch conflicts and recommendations, weekly timesheets, export serialization, duplicate keys, SMS extraction, LLM guard rails, fr-CA/en-CA catalogues | **Implemented and tested** (59 tests) |
-| `services/ocr` | Flask service: preprocessing (OpenCV), Tesseract fra+eng, form-template zones, checkbox and signature detection, receipt parser, perceptual hash | **Implemented and tested** (11 tests, real benchmark) |
-| `services/local-ai` | Ollama benchmark harness | Written, not run (no Ollama available) |
-| `apps/api/prisma/schema.prisma` | 68 tables | Written; structural lint passes; `prisma validate` not yet run |
-| `apps/api/src` | Express modules | Not started (no package installs) |
-| `apps/web/src` | React app, driver PWA | Not started (no package installs) |
+| `backend/src/domain` & `backend/src/i18n` | Authoritative domain rules: time engine, state machines, RBAC, decimal money and currency, billing totals, dispatch conflicts and recommendations, weekly timesheets, export serialization, duplicate keys, SMS extraction, LLM guard rails, fr-CA/en-CA catalogues | **Implemented and tested** (59 tests) |
+| `backend/ocr-service` | Flask service: preprocessing (OpenCV), Tesseract fra+eng, form-template zones, checkbox and signature detection, receipt parser, perceptual hash | **Implemented and tested** (11 tests, real benchmark) |
+| `backend/local-ai` | Ollama benchmark harness | Written, not run (no Ollama available) |
+| `backend/prisma/schema.prisma` | 68 tables | Written; structural lint passes; `prisma validate` not yet run |
+| `backend/src/{modules,services,...}` | Express API modules, workers, sockets | Not started (placeholder folders) |
+| `frontend/src/shared` & `frontend/src/locales` | Browser-safe copies of 8 domain modules + fr-CA/en-CA locales (synced from `backend/`) | **Synced and verified** (`check:sync` + locale parity test) |
+| `frontend/src/{app,pages,features,...}` | React app, driver PWA | Not started (placeholder folders) |
 
 ## 3. Request pipeline (API)
 
@@ -75,7 +76,7 @@ See `role-permissions.md` and MDP §33. Highlights:
 - OTP: 6 digits, stored hashed, 5-minute TTL, 5 attempts, per-phone and per-IP rate limits. When no SMS provider is configured, OTP login is disabled and the UI shows "configuration required".
 - Object-level checks via `canAccessDriverResource()` on every driver-owned resource.
 - Documents are only reachable through 5-minute signed URLs. Buckets are private.
-- `audit_logs` is append-only (grants plus triggers, see `infrastructure/mysql/init`).
+- `audit_logs` is append-only (grants plus triggers, see `backend/infrastructure/mysql/init`).
 - OCR and Ollama are reachable only on the internal Docker network. OCR also requires a shared token.
 
 ## 8. GPS and background location

@@ -2,7 +2,7 @@
 
 Status legend: **Tested** = automated tests executed and passing · **In progress** = the domain layer is implemented and tested, but the API/UI layers are not built yet · **Not started** · **Blocked (ext. config)** · **Business confirmation** · **Device testing**.
 
-Test references: `S:core` = `packages/shared/test/core.test.ts`, `S:sms` = `sms.test.ts`, `S:i18n` = `i18n.test.ts`, `O:` = `services/ocr/tests/test_ocr.py`. API endpoints and screens are the planned design (see `api-specification.md`); none are built yet.
+Test references: `S:core` = `backend/tests/domain/core.test.ts`, `S:sms` = `backend/tests/domain/sms.test.ts`, `S:i18n` = `backend/tests/domain/i18n.test.ts`, `O:` = `backend/ocr-service/tests/test_ocr.py`. API endpoints and screens are the planned design (see `api-specification.md`); none are built yet.
 
 | ID | Requirement (short) | Module | DB table(s) | API endpoint | Screen | Test | Status |
 |---|---|---|---|---|---|---|---|

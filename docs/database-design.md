@@ -1,6 +1,6 @@
 # Database Design (MySQL 8)
 
-The source of truth is `apps/api/prisma/schema.prisma`: 68 tables in 10 groups.
+The source of truth is `backend/prisma/schema.prisma`: 68 tables in 10 groups.
 
 **Validation status:** a structural lint passes (every relation has its back-relation, every foreign key column exists, no duplicate fields). `prisma validate` and `prisma migrate dev` have **not** been run, because the Prisma CLI could not be installed. Run both first in the next session.
 

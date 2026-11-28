@@ -1,6 +1,6 @@
 # Role Permissions (generated)
 
-Generated from `packages/shared/src/rbac/permissions.ts` by `node scripts/gen-role-matrix.ts`. These are **provisional defaults** (D-07): the grants are seeded into `role_permissions` and editable by users with `roles.manage`. The API enforces them on every route. `*.own` permissions also require that the resource belongs to the caller's driver profile (object-level check).
+Generated from `backend/src/domain/rbac/permissions.ts` by `cd backend && node scripts/gen-role-matrix.ts`. These are **provisional defaults** (D-07): the grants are seeded into `role_permissions` and editable by users with `roles.manage`. The API enforces them on every route. `*.own` permissions also require that the resource belongs to the caller's driver profile (object-level check).
 
 | Permission | DISPATCHER_ADMIN | OFFICE_STAFF | DRIVER | GARAGE_SUPERVISOR | MANAGEMENT |
 |---|:-:|:-:|:-:|:-:|:-:|

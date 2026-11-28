@@ -1,6 +1,6 @@
 # OCR benchmark — measured results
 
-Engine: Tesseract 5 (fra+eng, LSTM) + OpenCV preprocessing + template zones. Run: `python -I services/ocr/benchmark.py`.
+Engine: Tesseract 5 (fra+eng, LSTM) + OpenCV preprocessing + template zones. Run: `cd backend && python3 -I ocr-service/benchmark.py`.
 
 **Exact field matches: 4/13**
 
