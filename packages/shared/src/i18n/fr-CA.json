@@ -1,0 +1,56 @@
+{
+  "status": {
+    "assignment": { "DRAFT": "Brouillon", "ASSIGNED": "Assigné", "EN_ROUTE": "En route", "IN_PROGRESS": "En cours", "ON_BREAK": "En pause", "COMPLETED": "Terminé", "UNDER_REVIEW": "En vérification", "VERIFIED": "Vérifié", "CANCELLED": "Annulé" },
+    "truck": { "AVAILABLE": "Disponible", "ASSIGNED": "Assigné", "IN_GARAGE": "Au garage", "OUT_OF_SERVICE": "Hors service" },
+    "timesheet": { "DRAFT": "Brouillon", "SUBMITTED": "Soumise", "APPROVED": "Approuvée", "RETURNED": "Retournée pour correction" },
+    "workOrder": { "OPEN": "Ouvert", "IN_PROGRESS": "En cours", "WAITING_FOR_PARTS": "En attente de pièces", "COMPLETED": "Terminé" },
+    "document": { "UPLOADED": "Téléversé", "QUEUED": "En file d'attente", "PROCESSING": "Traitement en cours", "EXTRACTION_COMPLETED": "Extraction terminée", "REVIEW_REQUIRED": "Vérification requise", "PROCESSING_FAILED": "Échec du traitement", "VERIFIED": "Vérifié", "RETURNED_FOR_CORRECTION": "Retourné pour correction" },
+    "field": { "EXTRACTED": "Extrait", "NEEDS_CONFIRMATION": "À confirmer", "AMBIGUOUS": "Ambigu", "MISSING": "Manquant" }
+  },
+  "billing": { "HOURLY": "À l'heure", "PER_TONNE": "À la tonne", "PER_TRIP": "Au voyage" },
+  "sms": {
+    "reason": {
+      "cityMissing": "Ville absente du message",
+      "cityNotInDirectory": "Ville non reconnue — à confirmer",
+      "clientMentionedInline": "Client mentionné dans le texte, pas en en-tête — à confirmer",
+      "countMissing": "Nombre de camions non précisé",
+      "dayMonthOrder": "Ordre jour/mois ambigu",
+      "exactAddressUnconfirmed": "Adresse exacte non confirmée",
+      "fuzzyMatch": "Correspondance approximative",
+      "llmSuggestion": "Suggestion du modèle local — à confirmer",
+      "mixedBillingNeedsApproval": "Facturation mixte : approbation du bureau requise",
+      "multipleClients": "Plusieurs clients mentionnés",
+      "multipleDates": "Plusieurs dates mentionnées",
+      "multipleLocations": "Plusieurs lieux pour ce rôle",
+      "multipleMaterials": "Plusieurs matériaux mentionnés",
+      "multipleReferences": "Plusieurs numéros de référence",
+      "multipleTimes": "Plusieurs heures mentionnées",
+      "multipleWorkTypes": "Plusieurs types de travaux",
+      "noCivicNumber": "Aucun numéro civique",
+      "personRoleUnknown": "Personne mentionnée — rôle à confirmer",
+      "relativeDate": "Date relative (ex. « demain ») — à confirmer",
+      "reportEmptyAt": "Se présenter vide à cette adresse",
+      "roleUnclear": "Rôle du lieu incertain",
+      "unknownPlace": "Lieu absent des données de référence",
+      "weekdayMismatch": "Le jour de la semaine ne correspond pas à la date",
+      "weekdayOnly": "Jour de la semaine seulement — date à confirmer",
+      "yearMissing": "Année absente — à confirmer"
+    },
+    "warning": { "rateMentionedNotApplied": "Un montant figure dans le message ; les taux ne sont jamais tirés des SMS." }
+  },
+  "rec": {
+    "available": "Camion disponible",
+    "compatibleEquipment": "Équipement compatible",
+    "exactEquipment": "Équipement exact demandé",
+    "noConflicts": "Aucun conflit d'horaire"
+  },
+  "conflict": {
+    "DRIVER_OVERLAP": "Chevauchement d'horaire du chauffeur",
+    "TRUCK_OVERLAP": "Chevauchement d'horaire du camion",
+    "TRUCK_UNAVAILABLE": "Camion non disponible",
+    "TRUCK_MAINTENANCE": "Entretien prévu pendant l'affectation",
+    "EQUIPMENT_MISMATCH": "Équipement non conforme à la demande",
+    "DUPLICATE_ASSIGNMENT": "Affectation en double",
+    "DRIVER_INACTIVE": "Chauffeur désactivé"
+  }
+}

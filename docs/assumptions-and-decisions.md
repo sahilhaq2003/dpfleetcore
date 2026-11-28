@@ -1,0 +1,32 @@
+# Assumptions, Provisional Defaults and Decisions Required
+
+Nothing below is company policy. Each item is stored as a `system_settings` row with `provisional = true`, or as editable master data, until the company confirms it. Changing a value needs `settings.manage` and is audited.
+
+| ID | Decision (source) | Provisional default implemented | Where |
+|---|---|---|---|
+| D-01 | Actual Excel column order (doc §05, §07) | Suggested 19-column order from the doc; templates are editable | `export/tabular.ts` `DEFAULT_TICKET_TEMPLATE`; `export_templates` |
+| D-02 | Truck/equipment labels (§07) | Seed: 10 roues, 12 roues, Semi 2/3/4 essieux, 3 essieux hybride, Flow Boy, toile option. **"3ESS" is mapped to "3 essieux (3-axle)"; whether that means a semi-trailer 3SS needs office confirmation** | `sms/dictionaries.ts`; `equipment_types` |
+| D-03 | Client master list (§07) | Roxboro, Demix, Dash, Darche, Loiselle as initial entries | `clients` seed |
+| D-04 | Paid-time rules (§07) | Paid = net work time + office-approved other paid time; **travel not paid** unless the setting is enabled | `PROVISIONAL_PAID_TIME_POLICY` |
+| D-05 | Break rules (§07) | Only **recorded** breaks are deducted. No automatic lunch. No overtime rules | time engine |
+| D-06 | Billing rates (§07) | Blank. Revenue estimates appear only for approved rates; otherwise "unavailable" | `estimateRevenue()` |
+| D-07 | Office edit rights (§07) | Office staff may correct and verify tickets and expenses and approve timesheets; they may **not** approve driver time-correction requests, reopen approved timesheets, or manage users | `DEFAULT_ROLE_PERMISSIONS` |
+| D-08 | GPS update frequency (§07) | 60 s while a job is active; none otherwise | `GPS_UPDATE_INTERVAL_SECONDS` |
+| D-09 | GPS and document retention (§07, R-SEC-06) | **No default.** Purge jobs stay disabled until values are entered, and the settings page flags it | `GPS_RETENTION_DAYS`, `DOCUMENT_RETENTION_DAYS` |
+| D-10 | Map provider (§07) | MapLibre with a configurable tile URL. Public OSM tiles and Nominatim are for development only (usage policy) | `MAP_*` |
+| D-11 | Local LLM model (MDP §3) | **None selected.** Candidates to benchmark with `services/local-ai/benchmark.ts`: Qwen2.5-7B-Instruct (Apache-2.0) and Mistral-7B-Instruct-v0.3 (Apache-2.0); check for newer releases at implementation time. Llama-family models need a licence review. The system runs on rules alone until then | `.env` `OLLAMA_MODEL` |
+| D-12 | OCR engine (§07) | Tesseract 5 for print. Handwriting engine undecided (see `ocr-benchmark.md`). Needs 30–50 representative tickets and receipts | `services/ocr` |
+| D-13 | Mobile platform (§07) | Installable PWA first. Capacitor shell for background GPS, pending device tests | — |
+| D-14 | Hosting (§07, R-SEC-07) | Docker Compose. A Canadian region is recommended pending a cross-border hosting review | — |
+| D-15 | Week definition (§06) | Sunday–Saturday; configurable | `timesheet.weekStartDay` |
+| D-16 | Default time zone | `America/Toronto` (same IANA rules as Montréal) | `DEFAULT_TIMEZONE` |
+| D-17 | Ticket-number uniqueness scope | Per **issuer** (the ticket-book printer, e.g. FMJ), because the supplied ticket is pre-numbered by the carrier. Configurable per client | `ticketDuplicateKey()` |
+| D-18 | "VIDE AU" semantics (Example B) | Read as "report empty at" → pickup/loading location, flagged with the reason `reportEmptyAt` | `extract.ts` |
+| D-19 | Date order in numeric dates | DD/MM (Quebec usage, as on the FMJ ticket). When both parts are ≤ 12 the date is flagged ambiguous | `extract.ts`, `receipt.py` |
+| D-20 | Truck status on cancellation | A truck returns to Available only when it has no other live assignment | API service (to implement) |
+
+## Legal and privacy confirmations required before production (R-SEC-07)
+- Quebec *Law 25* obligations: privacy officer, privacy impact assessment for GPS tracking, and the employee tracking notice text.
+- Cross-border hosting and transfer assessment, if any provider is outside Quebec or Canada.
+- Approved retention periods for GPS, documents and logs.
+- **The platform is not a certified ELD or hours-of-service system. It claims no regulatory certification.**

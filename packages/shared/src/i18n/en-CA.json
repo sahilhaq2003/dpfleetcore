@@ -1,0 +1,56 @@
+{
+  "status": {
+    "assignment": { "DRAFT": "Draft", "ASSIGNED": "Assigned", "EN_ROUTE": "En route", "IN_PROGRESS": "In progress", "ON_BREAK": "On break", "COMPLETED": "Completed", "UNDER_REVIEW": "Under review", "VERIFIED": "Verified", "CANCELLED": "Cancelled" },
+    "truck": { "AVAILABLE": "Available", "ASSIGNED": "Assigned", "IN_GARAGE": "In garage", "OUT_OF_SERVICE": "Out of service" },
+    "timesheet": { "DRAFT": "Draft", "SUBMITTED": "Submitted", "APPROVED": "Approved", "RETURNED": "Returned for correction" },
+    "workOrder": { "OPEN": "Open", "IN_PROGRESS": "In progress", "WAITING_FOR_PARTS": "Waiting for parts", "COMPLETED": "Completed" },
+    "document": { "UPLOADED": "Uploaded", "QUEUED": "Queued", "PROCESSING": "Processing", "EXTRACTION_COMPLETED": "Extraction completed", "REVIEW_REQUIRED": "Review required", "PROCESSING_FAILED": "Processing failed", "VERIFIED": "Verified", "RETURNED_FOR_CORRECTION": "Returned for correction" },
+    "field": { "EXTRACTED": "Extracted", "NEEDS_CONFIRMATION": "Confirm", "AMBIGUOUS": "Ambiguous", "MISSING": "Missing" }
+  },
+  "billing": { "HOURLY": "Hourly", "PER_TONNE": "Per tonne", "PER_TRIP": "Per trip" },
+  "sms": {
+    "reason": {
+      "cityMissing": "No city in the message",
+      "cityNotInDirectory": "City not recognized — confirm",
+      "clientMentionedInline": "Client mentioned inline, not as the header — confirm",
+      "countMissing": "Number of trucks not stated",
+      "dayMonthOrder": "Day/month order is ambiguous",
+      "exactAddressUnconfirmed": "Exact address not confirmed",
+      "fuzzyMatch": "Approximate match",
+      "llmSuggestion": "Local model suggestion — confirm",
+      "mixedBillingNeedsApproval": "Mixed billing requires office approval",
+      "multipleClients": "Several clients mentioned",
+      "multipleDates": "Several dates mentioned",
+      "multipleLocations": "Several locations for this role",
+      "multipleMaterials": "Several materials mentioned",
+      "multipleReferences": "Several reference numbers",
+      "multipleTimes": "Several times mentioned",
+      "multipleWorkTypes": "Several work types",
+      "noCivicNumber": "No civic number",
+      "personRoleUnknown": "Person mentioned — role to confirm",
+      "relativeDate": "Relative date (e.g. \"tomorrow\") — confirm",
+      "reportEmptyAt": "Report empty at this address",
+      "roleUnclear": "Location role unclear",
+      "unknownPlace": "Place not in master data",
+      "weekdayMismatch": "Weekday does not match the date",
+      "weekdayOnly": "Weekday only — confirm the date",
+      "yearMissing": "Year missing — confirm"
+    },
+    "warning": { "rateMentionedNotApplied": "An amount appears in the message; rates are never taken from SMS." }
+  },
+  "rec": {
+    "available": "Truck available",
+    "compatibleEquipment": "Compatible equipment",
+    "exactEquipment": "Exact requested equipment",
+    "noConflicts": "No schedule conflicts"
+  },
+  "conflict": {
+    "DRIVER_OVERLAP": "Driver schedule overlap",
+    "TRUCK_OVERLAP": "Truck schedule overlap",
+    "TRUCK_UNAVAILABLE": "Truck unavailable",
+    "TRUCK_MAINTENANCE": "Maintenance scheduled during assignment",
+    "EQUIPMENT_MISMATCH": "Equipment does not match request",
+    "DUPLICATE_ASSIGNMENT": "Duplicate assignment",
+    "DRIVER_INACTIVE": "Driver deactivated"
+  }
+}

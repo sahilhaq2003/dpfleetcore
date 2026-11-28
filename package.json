@@ -1,0 +1,19 @@
+{
+  "name": "veloce-fleet",
+  "private": true,
+  "type": "module",
+  "workspaces": ["apps/*", "packages/*"],
+  "engines": { "node": ">=22.18" },
+  "scripts": {
+    "test:shared": "node --test packages/shared/test/*.test.ts",
+    "test:ocr": "cd services/ocr && python3 -m pytest -q",
+    "typecheck:shared": "tsc -p packages/shared/tsconfig.json",
+    "bench:ocr": "python3 -I services/ocr/benchmark.py --out docs/ocr-benchmark.md",
+    "bench:llm": "node services/local-ai/benchmark.ts",
+    "check": "npm run typecheck:shared && npm run test:shared && npm run test:ocr",
+    "dev": "npm run dev --workspaces --if-present",
+    "build": "npm run build --workspaces --if-present",
+    "db:migrate": "npm run db:migrate -w @veloce/api",
+    "db:seed": "npm run db:seed -w @veloce/api"
+  }
+}

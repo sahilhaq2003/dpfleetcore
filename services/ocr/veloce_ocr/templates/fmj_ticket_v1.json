@@ -1,0 +1,47 @@
+{
+  "id": "fmj_ticket_v1",
+  "description": "FMJ Transport paper job ticket (Appendix B). PROVISIONAL zones calibrated from the single supplied photo; recalibrate with representative scans (D-12). Coordinates are fractions of the perspective-corrected ticket (x0, y0, x1, y1).",
+  "issuer": "FMJ",
+  "aspect_ratio": 1.155,
+  "text_zones": {
+    "ticket_number": { "box": [0.75, 0.045, 0.94, 0.10], "psm": 7, "whitelist": "0123456789", "kind": "digits" },
+    "client":        { "box": [0.30, 0.180, 0.95, 0.228], "psm": 7, "kind": "text" },
+    "site":          { "box": [0.28, 0.226, 0.95, 0.268], "psm": 7, "kind": "text" },
+    "job_reference": { "box": [0.14, 0.262, 0.96, 0.308], "psm": 7, "kind": "text" },
+    "date":          { "box": [0.045, 0.392, 0.475, 0.442], "psm": 7, "whitelist": "0123456789/-.", "kind": "date" },
+    "start_time":    { "box": [0.505, 0.392, 0.650, 0.442], "psm": 7, "whitelist": "0123456789:,.hH", "kind": "time" },
+    "end_time":      { "box": [0.652, 0.392, 0.797, 0.442], "psm": 7, "whitelist": "0123456789:,.hH", "kind": "time" },
+    "hours":         { "box": [0.800, 0.392, 0.945, 0.442], "psm": 7, "whitelist": "0123456789.,", "kind": "decimal" },
+    "notes":         { "box": [0.045, 0.442, 0.475, 0.528], "psm": 6, "kind": "text" },
+    "total_trips":   { "box": [0.175, 0.520, 0.480, 0.565], "psm": 7, "kind": "text" },
+    "double_trips":  { "box": [0.220, 0.560, 0.480, 0.600], "psm": 7, "kind": "text" },
+    "total_hours":   { "box": [0.640, 0.515, 0.950, 0.562], "psm": 7, "kind": "text" },
+    "toll":          { "box": [0.160, 0.592, 0.480, 0.625], "psm": 7, "kind": "text" },
+    "plate":         { "box": [0.525, 0.825, 0.900, 0.890], "psm": 7, "whitelist": "ABCDEFGHJKLMNPRSTUVWXYZ0123456789", "kind": "plate" }
+  },
+  "checkbox_groups": {
+    "work_type": {
+      "Excavation":       [0.035, 0.676, 0.060, 0.697],
+      "Asphalte/Planage": [0.035, 0.703, 0.060, 0.724],
+      "Béton liquide":    [0.035, 0.730, 0.060, 0.751],
+      "Gros calibre":     [0.035, 0.757, 0.060, 0.778],
+      "Double":           [0.035, 0.784, 0.060, 0.805],
+      "Neige":            [0.035, 0.811, 0.060, 0.832]
+    },
+    "equipment": {
+      "10 roues":  [0.271, 0.676, 0.296, 0.697],
+      "12 roues":  [0.271, 0.703, 0.296, 0.724],
+      "Semi 2SS":  [0.271, 0.730, 0.296, 0.751],
+      "Semi 3SS":  [0.271, 0.757, 0.296, 0.778],
+      "Semi 4SS":  [0.271, 0.784, 0.296, 0.805],
+      "Flow Boy":  [0.271, 0.811, 0.296, 0.832]
+    },
+    "option": {
+      "Toile contaminée": [0.727, 0.671, 0.752, 0.692]
+    }
+  },
+  "signature_zones": {
+    "driver_signature": [0.03, 0.870, 0.48, 0.945],
+    "client_signature": [0.50, 0.895, 0.96, 0.945]
+  }
+}
