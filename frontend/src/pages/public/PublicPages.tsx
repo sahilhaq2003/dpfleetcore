@@ -1281,14 +1281,20 @@ export function ApplicationStatusPage() {
     submittedAt: string;
     applicantMessage: string | null;
     additionalInfoRequested: string | null;
+    activationStatus?: 'AVAILABLE' | 'ALREADY_REVEALED' | 'ACTIVATED' | 'EXPIRED' | null;
     timeline: Array<{ toStatus: string; at: string }>;
   } | null>(null);
+  const [claimedKey, setClaimedKey] = useState<{ activationKey: string; activationLink: string } | null>(null);
+  const [claiming, setClaiming] = useState(false);
+  const [copiedKey, setCopiedKey] = useState(false);
   const [infoResp, setInfoResp] = useState('');
   const [error, setError] = useState<string | null>(null);
 
   async function lookup(e: FormEvent) {
     e.preventDefault();
     setError(null);
+    setClaimedKey(null);
+    setCopiedKey(false);
     try {
       const data = await apiFetch<NonNullable<typeof statusData>>(
         `/api/v1/public/company-applications/status?ref=${encodeURIComponent(ref)}&email=${encodeURIComponent(email)}`,
@@ -1296,6 +1302,35 @@ export function ApplicationStatusPage() {
       setStatusData(data);
     } catch (err) {
       setError(err instanceof ApiClientError ? `${err.code}` : 'Lookup failed');
+    }
+  }
+
+  async function revealOneTimeKey() {
+    if (!statusData) return;
+    setError(null);
+    setClaiming(true);
+    try {
+      const res = await apiFetch<{ activationKey: string; activationLink: string }>(
+        '/api/v1/public/company-applications/claim-activation-key',
+        {
+          method: 'POST',
+          body: JSON.stringify({ applicationReference: statusData.applicationReference, email }),
+        },
+      );
+      setClaimedKey(res);
+      setStatusData((prev) => (prev ? { ...prev, activationStatus: 'ALREADY_REVEALED' } : prev));
+    } catch (err) {
+      setError(
+        err instanceof ApiClientError && err.code === 'ACTIVATION_KEY_ALREADY_REVEALED'
+          ? isFr
+            ? 'Votre clé d’activation unique a déjà été affichée. Contactez l’administrateur pour en obtenir une nouvelle.'
+            : 'Your one-time activation key has already been revealed. Please contact the administrator for a new key.'
+          : err instanceof ApiClientError
+            ? err.code
+            : 'Failed to retrieve activation key',
+      );
+    } finally {
+      setClaiming(false);
     }
   }
 
@@ -1398,6 +1433,97 @@ export function ApplicationStatusPage() {
             {statusData.applicantMessage && (
               <div className="p-4 rounded-2xl bg-zinc-50 border border-zinc-200 text-zinc-700 leading-relaxed">
                 {statusData.applicantMessage}
+              </div>
+            )}
+
+            {/* One-Time Activation Key Claim / Status Section */}
+            {statusData.status === 'APPROVED' && (
+              <div className="space-y-3">
+                {claimedKey ? (
+                  <div className="p-4 rounded-2xl bg-emerald-50 border border-emerald-200 space-y-3">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="font-bold text-emerald-900 text-xs">
+                        {isFr ? 'Votre clé d’activation unique (affichée une seule fois)' : 'Your One-Time Activation Key (Shown Once Only)'}
+                      </span>
+                      <span className="px-2 py-0.5 rounded-full bg-emerald-600 text-white text-[10px] font-bold">
+                        {isFr ? 'USAGE UNIQUE' : 'ONE-TIME'}
+                      </span>
+                    </div>
+                    <div className="p-3 rounded-xl bg-white border border-emerald-200 font-mono text-[11px] break-all text-slate-900 select-all">
+                      {claimedKey.activationKey}
+                    </div>
+                    <div className="flex flex-wrap gap-2">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          void navigator.clipboard.writeText(claimedKey.activationKey);
+                          setCopiedKey(true);
+                          setTimeout(() => setCopiedKey(false), 2500);
+                        }}
+                        className="px-3.5 py-2 rounded-xl bg-white border border-emerald-300 hover:bg-emerald-100 text-emerald-900 font-semibold text-xs cursor-pointer transition"
+                      >
+                        {copiedKey ? (isFr ? '✓ Clé copiée !' : '✓ Key Copied!') : isFr ? 'Copier la clé' : 'Copy Activation Key'}
+                      </button>
+                      <Link
+                        to={`/activate-account?token=${encodeURIComponent(claimedKey.activationKey)}`}
+                        className="px-4 py-2 rounded-xl bg-[#0F172A] hover:bg-zinc-800 text-white font-bold text-xs inline-flex items-center gap-1.5 transition"
+                      >
+                        <span>{isFr ? 'Activer mon compte maintenant' : 'Activate Account Now'}</span>
+                        <ArrowRight className="h-3.5 w-3.5" />
+                      </Link>
+                    </div>
+                    <p className="text-[11px] text-emerald-800">
+                      {isFr
+                        ? 'Enregistrez cette clé ou cliquez sur « Activer mon compte » maintenant. Si vous la perdez, contactez l’administrateur DP FleetCore pour en émettre une nouvelle.'
+                        : 'Save this key or click "Activate Account Now" immediately. If you lose it, contact the DP FleetCore Administrator to issue a new activation key.'}
+                    </p>
+                  </div>
+                ) : statusData.activationStatus === 'AVAILABLE' ? (
+                  <div className="p-4 rounded-2xl bg-amber-50/80 border border-amber-200 space-y-3">
+                    <div className="font-bold text-amber-950 text-xs">
+                      {isFr ? 'Clé d’activation prête (révélation unique)' : 'Activation Key Ready (One-Time Reveal)'}
+                    </div>
+                    <p className="text-[11px] text-amber-900 leading-relaxed">
+                      {isFr
+                        ? 'Pour votre sécurité, votre clé d’activation ne peut être affichée qu’une seule fois ici. Cliquez ci-dessous lorsque vous êtes prêt à activer votre compte.'
+                        : 'For security, your activation key can only be revealed once here. Click below when you are ready to copy it and set your password.'}
+                    </p>
+                    <button
+                      type="button"
+                      disabled={claiming}
+                      onClick={() => void revealOneTimeKey()}
+                      className="w-full py-2.5 px-4 rounded-xl bg-[#F59E0B] hover:bg-[#D97706] text-[#0F172A] font-bold text-xs cursor-pointer transition shadow-xs disabled:opacity-50"
+                    >
+                      {claiming
+                        ? isFr ? 'Récupération…' : 'Retrieving…'
+                        : isFr ? 'Révéler ma clé d’activation (1 seule fois)' : 'Reveal One-Time Activation Key'}
+                    </button>
+                  </div>
+                ) : statusData.activationStatus === 'ACTIVATED' ? (
+                  <div className="p-4 rounded-2xl bg-emerald-50 border border-emerald-200 flex flex-wrap items-center justify-between gap-3">
+                    <span className="font-semibold text-emerald-900 text-xs">
+                      {isFr ? 'Votre espace entreprise est déjà activé !' : 'Your company workspace is already activated!'}
+                    </span>
+                    <Link
+                      to="/login"
+                      className="px-4 py-2 rounded-xl bg-[#0F172A] hover:bg-zinc-800 text-white font-bold text-xs inline-flex items-center gap-1.5"
+                    >
+                      <span>{isFr ? 'Se connecter' : 'Sign In'}</span>
+                      <ArrowRight className="h-3.5 w-3.5" />
+                    </Link>
+                  </div>
+                ) : (
+                  <div className="p-4 rounded-2xl bg-amber-50/80 border border-amber-200 space-y-1.5 text-[11px] text-amber-900">
+                    <div className="font-bold text-amber-950 text-xs">
+                      {isFr ? 'Clé d’activation déjà affichée ou expirée' : 'One-Time Activation Key Already Viewed or Expired'}
+                    </div>
+                    <p className="leading-relaxed">
+                      {isFr
+                        ? 'Pour des raisons de sécurité, la clé d’activation ne peut être affichée qu’une seule fois. Si vous avez besoin d’une nouvelle clé, veuillez contacter l’administrateur DP FleetCore afin qu’il en génère une nouvelle.'
+                        : 'For security, the activation key can only be displayed once. If you need another activation key, please contact the DP FleetCore Administrator to issue a new key for your company.'}
+                    </p>
+                  </div>
+                )}
               </div>
             )}
 

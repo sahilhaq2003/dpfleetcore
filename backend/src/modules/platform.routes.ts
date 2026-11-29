@@ -288,9 +288,10 @@ platformRouter.post('/platform/applications/:id/approve', async (req, res, next)
 
       // Default company settings (never inserts fake operational records)
       const defaultSettings = [
-        { key: 'timesheet.weekStartDay', value: 0 },
+        { key: 'timesheet.weekStartDay', value: 1 },
         { key: 'paidTime.travelIsPaid', value: false },
         { key: 'gps.updateIntervalSeconds', value: 60 },
+        { key: 'activation.oneTimeClaim', value: { token: activationToken, revealedAt: null } },
       ];
       for (const s of defaultSettings) {
         await tx.companySetting.create({
@@ -367,8 +368,95 @@ platformRouter.post('/platform/applications/:id/approve', async (req, res, next)
     const activationLink = `${env.APP_URL}/activate-account?token=${activationToken}`;
     res.status(201).json({
       company: result.company,
-      activationDeliveryStatus: env.SMTP_HOST ? 'QUEUED' : 'NOT_CONFIGURED',
-      ...(env.NODE_ENV !== 'production' ? { activationToken, activationLink } : {}),
+      activationDeliveryStatus: env.SMTP_HOST ? 'QUEUED' : 'ONE_TIME_PORTAL_CLAIM',
+      activationToken,
+      activationLink,
+    });
+  } catch (err) {
+    next(err);
+  }
+});
+
+/**
+ * Reissue a fresh single-use activation key for an approved company whose owner
+ * lost or already viewed their previous one-time key (invalidates the old key).
+ */
+platformRouter.post('/platform/applications/:id/reissue-activation', async (req, res, next) => {
+  try {
+    const id = String(req.params.id);
+    const activationToken = generateSecureToken(32);
+
+    const result = await prisma.$transaction(async (tx) => {
+      const app = await tx.companyApplication.findUnique({ where: { id } });
+      if (!app) throw new AppError(404, 'NOT_FOUND', 'application.notFound');
+      if (app.status !== 'APPROVED' || !app.provisionedCompanyId) {
+        throw new AppError(409, 'NOT_APPROVED', 'application.notApproved');
+      }
+
+      const company = await tx.company.findUnique({ where: { id: app.provisionedCompanyId } });
+      if (!company) throw new AppError(404, 'COMPANY_NOT_FOUND', 'company.notFound');
+
+      const ownerEmail = app.proposedOwnerEmail.toLowerCase();
+      const ownerUser = await tx.user.findUnique({ where: { email: ownerEmail } });
+      if (!ownerUser) throw new AppError(404, 'OWNER_NOT_FOUND', 'user.notFound');
+
+      const membership = await tx.companyMembership.findUnique({
+        where: { companyId_userId: { companyId: company.id, userId: ownerUser.id } },
+      });
+      if (!membership) throw new AppError(404, 'MEMBERSHIP_NOT_FOUND', 'membership.notFound');
+      if (membership.status === 'ACTIVE') {
+        throw new AppError(409, 'ALREADY_ACTIVATED', 'application.alreadyActivated');
+      }
+
+      await tx.companyMembership.update({
+        where: { id: membership.id },
+        data: {
+          invitationTokenHash: sha256Hex(activationToken),
+          invitationExpiresAt: new Date(Date.now() + 7 * 86400_000),
+          invitedById: req.principal!.userId,
+        },
+      });
+
+      const existingSetting = await tx.companySetting.findFirst({
+        where: { companyId: company.id, key: 'activation.oneTimeClaim' },
+      });
+      if (existingSetting) {
+        await tx.companySetting.update({
+          where: { id: existingSetting.id },
+          data: { value: { token: activationToken, revealedAt: null } },
+        });
+      } else {
+        await tx.companySetting.create({
+          data: {
+            id: ulid(),
+            companyId: company.id,
+            key: 'activation.oneTimeClaim',
+            value: { token: activationToken, revealedAt: null },
+            provisional: true,
+          },
+        });
+      }
+
+      await writePlatformAudit(
+        {
+          req,
+          companyId: company.id,
+          action: 'COMPANY_ACTIVATION_REISSUED',
+          entityType: 'Company',
+          entityId: company.id,
+          newValue: { slug: company.slug, ownerEmail },
+        },
+        tx,
+      );
+
+      return { company };
+    });
+
+    const activationLink = `${env.APP_URL}/activate-account?token=${activationToken}`;
+    res.json({
+      company: result.company,
+      activationToken,
+      activationLink,
     });
   } catch (err) {
     next(err);

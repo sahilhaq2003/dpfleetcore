@@ -203,7 +203,7 @@ export function PlatformApplicationsPage() {
     submittedAt: string;
   }>>([]);
   const [selected, setSelected] = useState<(typeof items)[number] | null>(null);
-  const [activationInfo, setActivationInfo] = useState<{ slug: string; activationLink?: string } | null>(null);
+  const [activationInfo, setActivationInfo] = useState<{ slug: string; activationToken?: string; activationLink?: string; reissued?: boolean } | null>(null);
   const [note, setNote] = useState('');
   const [error, setError] = useState<string | null>(null);
 
@@ -225,14 +225,29 @@ export function PlatformApplicationsPage() {
     if (!window.confirm(isFr ? `Approuver ${selected.legalName} et provisionner son espace ?` : `Approve ${selected.legalName} and provision workspace?`)) return;
     setError(null);
     try {
-      const res = await apiFetch<{ company: { slug: string }; activationLink?: string }>(
+      const res = await apiFetch<{ company: { slug: string }; activationToken?: string; activationLink?: string }>(
         `/api/v1/platform/applications/${selected.id}/approve`,
         { method: 'POST', token: accessToken },
       );
-      setActivationInfo({ slug: res.company.slug, activationLink: res.activationLink });
+      setActivationInfo({ slug: res.company.slug, activationToken: res.activationToken, activationLink: res.activationLink });
       await load();
     } catch (err) {
       setError(err instanceof ApiClientError ? `${err.code}` : 'Approval failed');
+    }
+  }
+
+  async function reissueActivationKey() {
+    if (!accessToken || !selected) return;
+    if (!window.confirm(isFr ? `Émettre une nouvelle clé d’activation pour ${selected.legalName} ? L’ancienne clé sera annulée.` : `Issue a new activation key for ${selected.legalName}? The previous key will be invalidated.`)) return;
+    setError(null);
+    try {
+      const res = await apiFetch<{ company: { slug: string }; activationToken: string; activationLink: string }>(
+        `/api/v1/platform/applications/${selected.id}/reissue-activation`,
+        { method: 'POST', token: accessToken },
+      );
+      setActivationInfo({ slug: res.company.slug, activationToken: res.activationToken, activationLink: res.activationLink, reissued: true });
+    } catch (err) {
+      setError(err instanceof ApiClientError ? `${err.code}` : 'Reissue failed');
     }
   }
 
@@ -274,10 +289,17 @@ export function PlatformApplicationsPage() {
     <div className="space-y-5 max-w-7xl mx-auto">
       <h1 className="text-xl font-bold">{isFr ? 'Demandes d’accès entreprises' : 'Company Applications'}</h1>
       {activationInfo && (
-        <div className="rounded-xl border border-[var(--success)]/40 bg-[var(--success)]/10 p-4 text-xs space-y-1">
+        <div className="rounded-xl border border-[var(--success)]/40 bg-[var(--success)]/10 p-4 text-xs space-y-2">
           <div className="font-bold text-[var(--success)]">
-            {isFr ? `Entreprise provisionnée : /app/${activationInfo.slug}` : `Company provisioned: /app/${activationInfo.slug}`}
+            {activationInfo.reissued
+              ? isFr ? `Nouvelle clé d’activation émise : /app/${activationInfo.slug}` : `New activation key issued: /app/${activationInfo.slug}`
+              : isFr ? `Entreprise provisionnée : /app/${activationInfo.slug}` : `Company provisioned: /app/${activationInfo.slug}`}
           </div>
+          {activationInfo.activationToken && (
+            <div className="font-mono break-all bg-white/80 dark:bg-black/20 rounded-lg p-2 border border-[var(--border)]">
+              <strong>{isFr ? 'Clé d’activation :' : 'Activation Key:'}</strong> {activationInfo.activationToken}
+            </div>
+          )}
           {activationInfo.activationLink && (
             <div className="font-mono break-all">
               {isFr ? 'Lien d’activation :' : 'Activation link:'}{' '}
@@ -324,6 +346,19 @@ export function PlatformApplicationsPage() {
               </div>
 
               {error && <p className="text-[var(--danger)]">{error}</p>}
+
+              {selected.status === 'APPROVED' && (
+                <div className="flex flex-wrap gap-2 pt-2 border-t border-[var(--border)]">
+                  <button
+                    type="button"
+                    onClick={() => void reissueActivationKey()}
+                    className="px-4 py-2 rounded-lg bg-[#2563EB] hover:bg-[#1D4ED8] text-white font-semibold flex items-center gap-1.5 cursor-pointer"
+                  >
+                    <CheckCircle2 className="h-4 w-4" />
+                    {isFr ? 'Émettre une nouvelle clé d’activation' : 'Issue New Activation Key'}
+                  </button>
+                </div>
+              )}
 
               {!['APPROVED', 'REJECTED', 'WITHDRAWN'].includes(selected.status) && (
                 <div className="flex flex-wrap gap-2 pt-2 border-t border-[var(--border)]">

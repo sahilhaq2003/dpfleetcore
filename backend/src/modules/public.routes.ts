@@ -198,6 +198,31 @@ publicRouter.get('/public/company-applications/status', async (req, res, next) =
       throw new AppError(403, 'FORBIDDEN', 'application.invalidCredentials');
     }
 
+    let activationStatus: 'AVAILABLE' | 'ALREADY_REVEALED' | 'ACTIVATED' | 'EXPIRED' | null = null;
+    if (app.status === 'APPROVED' && app.provisionedCompanyId) {
+      const ownerUser = await prisma.user.findUnique({ where: { email: app.proposedOwnerEmail.toLowerCase() } });
+      const membership = ownerUser
+        ? await prisma.companyMembership.findUnique({
+            where: { companyId_userId: { companyId: app.provisionedCompanyId, userId: ownerUser.id } },
+          })
+        : null;
+      if (membership?.status === 'ACTIVE') {
+        activationStatus = 'ACTIVATED';
+      } else if (membership?.invitationExpiresAt && membership.invitationExpiresAt < new Date()) {
+        activationStatus = 'EXPIRED';
+      } else {
+        const claim = await prisma.companySetting.findFirst({
+          where: { companyId: app.provisionedCompanyId, key: 'activation.oneTimeClaim' },
+        });
+        const val = (claim?.value ?? null) as { token?: string | null; revealedAt?: string | null } | null;
+        if (val?.token && !val.revealedAt) {
+          activationStatus = 'AVAILABLE';
+        } else {
+          activationStatus = 'ALREADY_REVEALED';
+        }
+      }
+    }
+
     // Never expose internal review notes!
     res.json({
       applicationReference: app.applicationReference,
@@ -207,11 +232,64 @@ publicRouter.get('/public/company-applications/status', async (req, res, next) =
       emailVerified: app.emailVerified,
       applicantMessage: app.applicantMessage,
       additionalInfoRequested: app.additionalInfoRequested,
+      activationStatus,
       timeline: app.statusHistory.map((h) => ({
         fromStatus: h.fromStatus,
         toStatus: h.toStatus,
         at: h.at,
       })),
+    });
+  } catch (err) {
+    next(err);
+  }
+});
+
+/**
+ * One-time reveal of the company owner's activation key from the Status page.
+ * Once revealed once, the plaintext token is permanently wiped; if needed again,
+ * the Platform Super Admin must issue a new activation key.
+ */
+publicRouter.post('/public/company-applications/claim-activation-key', async (req, res, next) => {
+  try {
+    const body = z
+      .object({
+        applicationReference: z.string().min(3).max(40),
+        email: z.string().email(),
+      })
+      .parse(req.body);
+
+    const app = await prisma.companyApplication.findUnique({
+      where: { applicationReference: body.applicationReference.trim() },
+    });
+    if (!app || app.proposedOwnerEmail.toLowerCase() !== body.email.trim().toLowerCase()) {
+      throw new AppError(404, 'NOT_FOUND', 'application.notFound');
+    }
+    if (app.status !== 'APPROVED' || !app.provisionedCompanyId) {
+      throw new AppError(409, 'NOT_APPROVED', 'application.notApproved');
+    }
+
+    const companyId = app.provisionedCompanyId;
+    const claimed = await prisma.$transaction(async (tx) => {
+      const claim = await tx.companySetting.findFirst({
+        where: { companyId, key: 'activation.oneTimeClaim' },
+      });
+      const val = (claim?.value ?? null) as { token?: string | null; revealedAt?: string | null } | null;
+      if (!claim || !val?.token || val.revealedAt) {
+        throw new AppError(409, 'ACTIVATION_KEY_ALREADY_REVEALED', 'application.activationKeyAlreadyRevealed');
+      }
+
+      await tx.companySetting.update({
+        where: { id: claim.id },
+        data: { value: { token: null, revealedAt: new Date().toISOString() } },
+      });
+
+      return val.token;
+    });
+
+    res.json({
+      activationKey: claimed,
+      activationLink: `${env.APP_URL}/activate-account?token=${claimed}`,
+      oneTimeNotice: true,
     });
   } catch (err) {
     next(err);
