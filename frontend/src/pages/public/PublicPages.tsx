@@ -51,18 +51,18 @@ function PublicHeader({ floating = false }: { floating?: boolean }) {
       transition={{ duration: 0.4, ease: [0.22, 1, 0.36, 1] }}
       className={`fixed top-0 inset-x-0 z-50 px-4 sm:px-6 ${floating ? 'pt-4 pb-2 pointer-events-none' : 'py-3 bg-[#0F172A]/95 backdrop-blur-md border-b border-white/10'}`}
     >
-      <div className="pointer-events-auto max-w-6xl mx-auto rounded-full bg-[#1E293B]/92 backdrop-blur-md border border-white/15 shadow-[0_10px_30px_rgba(0,0,0,0.35)] px-4 sm:px-5 h-14 flex items-center justify-between gap-3">
+      <div className="pointer-events-auto max-w-6xl mx-auto rounded-full bg-[#1E293B]/92 backdrop-blur-md border border-white/15 shadow-[0_10px_30px_rgba(0,0,0,0.35)] px-3.5 sm:px-5 h-13 sm:h-14 flex items-center justify-between gap-2 sm:gap-3">
         {/* Left: DP FleetCore Brand Wordmark */}
-        <Link to="/" className="group flex items-center gap-2.5 shrink-0">
+        <Link to="/" className="group flex items-center gap-2 sm:gap-2.5 shrink-0 min-w-0">
           <motion.div
             whileHover={{ rotate: -6, scale: 1.06 }}
             whileTap={{ scale: 0.95 }}
             transition={{ type: 'spring', stiffness: 450, damping: 24 }}
-            className="h-7 w-7 rounded-lg bg-zinc-700 border border-white/15 text-white flex items-center justify-center shadow-sm"
+            className="h-7 w-7 rounded-lg bg-zinc-700 border border-white/15 text-white flex items-center justify-center shadow-sm shrink-0"
           >
             <Truck className="h-4 w-4 text-zinc-100" />
           </motion.div>
-          <span className="text-sm font-extrabold tracking-[0.06em] text-white">
+          <span className="text-xs sm:text-sm font-extrabold tracking-[0.06em] text-white whitespace-nowrap">
             DP <span className="text-zinc-300 font-bold">FLEETCORE</span>
           </span>
         </Link>
@@ -73,7 +73,7 @@ function PublicHeader({ floating = false }: { floating?: boolean }) {
             <Link
               key={l.to}
               to={l.to}
-              className={`relative px-3.5 py-1.5 rounded-full text-xs font-medium transition-colors ${
+              className={`relative px-3.5 py-1.5 rounded-full text-xs font-medium whitespace-nowrap transition-colors ${
                 l.active ? 'text-zinc-900 font-semibold' : 'text-zinc-300 hover:text-white'
               }`}
             >
@@ -89,38 +89,38 @@ function PublicHeader({ floating = false }: { floating?: boolean }) {
           ))}
         </nav>
 
-        {/* Right: Language + Login + Animated White Pill CTA */}
-        <div className="flex items-center gap-2 sm:gap-3">
+        {/* Right: Language + Login + Gold Pill CTA + Mobile Hamburger */}
+        <div className="flex items-center gap-1.5 sm:gap-3 shrink-0">
           <motion.button
             type="button"
             whileHover={{ scale: 1.05 }}
             whileTap={{ scale: 0.95 }}
             onClick={() => setLocale(isFr ? 'en-CA' : 'fr-CA')}
-            className="hidden sm:inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] font-medium text-zinc-300 hover:text-white hover:bg-white/10 cursor-pointer transition-colors"
+            className="hidden sm:inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] font-medium text-zinc-300 hover:text-white hover:bg-white/10 cursor-pointer transition-colors whitespace-nowrap"
           >
             <Globe className="h-3.5 w-3.5" /> {isFr ? 'EN' : 'FR'}
           </motion.button>
-          <Link to="/login" className="text-xs font-semibold text-zinc-200 hover:text-white px-2 py-1 transition-colors">
+          <Link to="/login" className="hidden sm:inline-block text-xs font-semibold text-zinc-200 hover:text-white px-2 py-1 whitespace-nowrap transition-colors">
             {isFr ? 'Connexion' : 'Log in'}
           </Link>
-          <motion.div whileHover={{ scale: 1.03 }} whileTap={{ scale: 0.97 }} transition={{ type: 'spring', stiffness: 450, damping: 25 }}>
+          <motion.div whileHover={{ scale: 1.03 }} whileTap={{ scale: 0.97 }} transition={{ type: 'spring', stiffness: 450, damping: 25 }} className="shrink-0">
             <Link
               to="/request-access"
-              className={`group px-4 py-2 rounded-full text-xs font-bold flex items-center gap-1.5 shadow-md transition-colors ${
+              className={`group px-3 sm:px-4 py-1.5 sm:py-2 rounded-full text-[11px] sm:text-xs font-bold flex items-center gap-1 sm:gap-1.5 shadow-md whitespace-nowrap transition-colors ${
                 pathname === '/request-access'
                   ? 'bg-[#F59E0B] text-[#0F172A] ring-2 ring-[#F59E0B]/50'
                   : 'bg-[#F59E0B] hover:bg-[#D97706] text-[#0F172A]'
               }`}
             >
-              <span>{isFr ? 'Demander l’accès' : 'Get started'}</span>
-              <ArrowRight className="h-3.5 w-3.5 transition-transform group-hover:translate-x-0.5" />
+              <span>{isFr ? 'Accès' : 'Get started'}</span>
+              <ArrowRight className="h-3 w-3 sm:h-3.5 sm:w-3.5 shrink-0 transition-transform group-hover:translate-x-0.5" />
             </Link>
           </motion.div>
           <motion.button
             type="button"
             whileTap={{ scale: 0.9 }}
             onClick={() => setMenuOpen((v) => !v)}
-            className="lg:hidden p-1.5 rounded-full text-zinc-200 hover:bg-white/10 cursor-pointer"
+            className="lg:hidden h-8 w-8 rounded-full bg-white/[0.08] hover:bg-white/15 border border-white/10 text-zinc-100 flex items-center justify-center shrink-0 cursor-pointer"
             aria-label="Toggle menu"
           >
             {menuOpen ? <X className="h-4 w-4" /> : <Menu className="h-4 w-4" />}
@@ -135,25 +135,35 @@ function PublicHeader({ floating = false }: { floating?: boolean }) {
             animate={{ opacity: 1, y: 0, scale: 1 }}
             exit={{ opacity: 0, y: -8, scale: 0.98 }}
             transition={{ duration: 0.2, ease: [0.22, 1, 0.36, 1] }}
-            className="pointer-events-auto lg:hidden max-w-6xl mx-auto mt-2 rounded-2xl bg-[#1E293B]/95 backdrop-blur-xl border border-white/15 p-3 flex flex-col gap-1 text-xs shadow-2xl"
+            className="pointer-events-auto lg:hidden max-w-6xl mx-auto mt-2 rounded-2xl bg-[#1E293B]/95 backdrop-blur-xl border border-white/15 p-3.5 flex flex-col gap-1.5 text-xs shadow-2xl"
           >
             {links.map((l) => (
               <Link
                 key={l.to}
                 to={l.to}
                 onClick={() => setMenuOpen(false)}
-                className={`px-3 py-2 rounded-lg transition-colors ${l.active ? 'bg-white text-zinc-900 font-semibold' : 'text-zinc-200 hover:bg-white/10'}`}
+                className={`px-3.5 py-2.5 rounded-xl transition-colors ${l.active ? 'bg-white text-zinc-900 font-semibold' : 'text-zinc-200 hover:bg-white/10'}`}
               >
                 {l.label}
               </Link>
             ))}
-            <button
-              type="button"
-              onClick={() => { setLocale(isFr ? 'en-CA' : 'fr-CA'); setMenuOpen(false); }}
-              className="px-3 py-2 rounded-lg text-left text-zinc-300 hover:bg-white/10 cursor-pointer"
-            >
-              <Globe className="h-3.5 w-3.5 inline mr-1.5" /> {isFr ? 'Switch to English (CA)' : 'Passer en Français (CA)'}
-            </button>
+            <div className="my-1 border-t border-white/10" />
+            <div className="grid grid-cols-2 gap-2 pt-0.5">
+              <Link
+                to="/login"
+                onClick={() => setMenuOpen(false)}
+                className="px-3.5 py-2.5 rounded-xl bg-white/10 hover:bg-white/15 text-white font-semibold text-center transition-colors"
+              >
+                {isFr ? 'Connexion' : 'Log in'}
+              </Link>
+              <button
+                type="button"
+                onClick={() => { setLocale(isFr ? 'en-CA' : 'fr-CA'); setMenuOpen(false); }}
+                className="px-3.5 py-2.5 rounded-xl bg-white/[0.06] hover:bg-white/10 border border-white/10 text-zinc-200 font-semibold flex items-center justify-center gap-1.5 cursor-pointer"
+              >
+                <Globe className="h-3.5 w-3.5" /> {isFr ? 'English' : 'Français'}
+              </button>
+            </div>
           </motion.div>
         )}
       </AnimatePresence>
