@@ -13,99 +13,47 @@ import {
   ArrowLeft,
   Smartphone,
   LayoutDashboard,
-  Building2,
   Check,
-  Wrench,
   FileCheck2,
 } from 'lucide-react';
 import { apiFetch, ApiClientError } from '../services/api/client.ts';
 import { useAuthStore, type AuthUser } from '../stores/authStore.ts';
 
-interface QuickAccount {
-  id: string;
-  labelFr: string;
-  labelEn: string;
-  email: string;
-  password: string;
-  icon: typeof LayoutDashboard;
-  destFr: string;
-  destEn: string;
-}
-
 export function LoginPage() {
   const { setSession, locale, setLocale } = useAuthStore();
   const navigate = useNavigate();
-  const [email, setEmail] = useState('admin@veloce.local');
-  const [password, setPassword] = useState('Veloce2026!');
+  const [email, setEmail] = useState('');
+  const [password, setPassword] = useState('');
   const [rememberMe, setRememberMe] = useState(true);
   const [showPassword, setShowPassword] = useState(false);
-  const [selectedRole, setSelectedRole] = useState<string>('owner');
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
 
   const isFr = locale === 'fr-CA';
 
-  const quickAccounts: QuickAccount[] = [
+  const highlights = [
     {
-      id: 'owner',
-      labelFr: 'Direction / Répartition',
-      labelEn: 'Company Owner',
-      email: 'admin@veloce.local',
-      password: 'Veloce2026!',
       icon: LayoutDashboard,
-      destFr: 'Tableau de bord, répartition, SMS → Travail & flotte',
-      destEn: 'Full dashboard, dispatch board, SMS-to-job & fleet ops',
+      titleFr: 'Dispatch & opérations en direct',
+      titleEn: 'Live Dispatch & Fleet Control',
+      descFr: 'Planification en 11 étapes, prévention des conflits et carte en direct.',
+      descEn: '11-state dispatch lifecycle, conflict protection, and live operations map.',
     },
     {
-      id: 'driver',
-      labelFr: 'Chauffeur (Mobile PWA)',
-      labelEn: 'Driver PWA',
-      email: 'driver@veloce.local',
-      password: 'Veloce2026!',
       icon: Smartphone,
-      destFr: 'Interface mobile 64px, chronomètre en direct & mode hors ligne',
-      destEn: 'Mobile-first 64px shift timer, camera tickets & offline queue',
+      titleFr: 'Portail mobile chauffeur (PWA)',
+      titleEn: 'Mobile-First Driver PWA',
+      descFr: 'Progression étape par étape, reçus photo et feuilles de temps hebdomadaires.',
+      descEn: 'Step-by-step job execution, camera receipts, and weekly timesheets.',
     },
     {
-      id: 'office',
-      labelFr: 'Bureau & Billets',
-      labelEn: 'Office Staff',
-      email: 'office@veloce.local',
-      password: 'Veloce2026!',
       icon: FileCheck2,
-      destFr: 'Vérification des billets, feuilles de temps & exports Excel',
-      destEn: 'Split-screen ticket verification, timesheets & Excel exports',
-    },
-    {
-      id: 'garage',
-      labelFr: 'Garage',
-      labelEn: 'Garage',
-      email: 'garage@veloce.local',
-      password: 'Veloce2026!',
-      icon: Wrench,
-      destFr: 'Bons de travail, entretiens préventifs & libération camions',
-      destEn: 'Work orders, preventive schedules & supervisor truck release',
-    },
-    {
-      id: 'platform',
-      labelFr: 'Super Admin Plateforme',
-      labelEn: 'Platform Admin',
-      email: 'superadmin@veloce.local',
-      password: 'VeloceAdmin2026!',
-      icon: Building2,
-      destFr: 'Approbation des demandes d’entreprises & registre SaaS',
-      destEn: 'Approve company access requests & manage all SaaS tenants',
+      titleFr: 'Facturation, paie & rapports',
+      titleEn: 'Billing, Payroll & Analytics',
+      descFr: 'Approbation des reçus, heures exactes et exports CSV prêts pour la comptabilité.',
+      descEn: 'Bill verification, exact driver hours, and accounting-ready CSV exports.',
     },
   ];
-
-  const activePreview: QuickAccount = quickAccounts.find((q) => q.id === selectedRole) ?? quickAccounts[0]!;
-
-  function selectQuickAccount(acc: QuickAccount) {
-    setSelectedRole(acc.id);
-    setEmail(acc.email);
-    setPassword(acc.password);
-    setError(null);
-  }
 
   async function handleSubmit(e: FormEvent) {
     e.preventDefault();
@@ -114,7 +62,7 @@ export function LoginPage() {
     try {
       const res = await apiFetch<{ accessToken: string; user: AuthUser }>('/api/v1/auth/login', {
         method: 'POST',
-        body: JSON.stringify({ email, password }),
+        body: JSON.stringify({ email, password, rememberMe }),
       });
       setSession(res.accessToken, res.user);
       if (res.user.isPlatformAdmin) {
@@ -142,7 +90,7 @@ export function LoginPage() {
 
   return (
     <div className="min-h-screen grid lg:grid-cols-12 bg-[#F8FAFC] text-[#0F172A]">
-      {/* Left Interactive Brand & Role Preview Panel (Deep Royal Navy) */}
+      {/* Left Brand Panel (Deep Royal Navy) */}
       <div
         className="hidden lg:flex lg:col-span-5 xl:col-span-6 bg-[#0F172A] text-white p-10 xl:p-14 flex-col justify-between relative overflow-hidden"
         style={{
@@ -176,7 +124,7 @@ export function LoginPage() {
           </Link>
         </div>
 
-        {/* Center Message + Interactive Workspace Routing Preview */}
+        {/* Center Message + Platform Highlights */}
         <div className="relative z-10 space-y-7 max-w-lg">
           <motion.div
             initial={{ opacity: 0, y: 16 }}
@@ -194,34 +142,22 @@ export function LoginPage() {
             </p>
           </motion.div>
 
-          {/* Animated Role Destination Preview Card */}
           <div className="rounded-2xl bg-[#1E293B]/90 backdrop-blur border border-white/15 p-5 space-y-4 shadow-xl">
-            <div className="text-[11px] font-semibold uppercase tracking-wider text-zinc-400">
-              {isFr ? 'Routage intelligent par rôle' : 'Smart Role-Based Routing'}
-            </div>
-            <AnimatePresence mode="wait">
-              <motion.div
-                key={activePreview.id}
-                initial={{ opacity: 0, y: 8 }}
-                animate={{ opacity: 1, y: 0 }}
-                exit={{ opacity: 0, y: -8 }}
-                transition={{ duration: 0.22 }}
-                className="flex items-start gap-3.5"
-              >
-                <div className="h-10 w-10 rounded-xl bg-white text-zinc-900 flex items-center justify-center shrink-0">
-                  <activePreview.icon className="h-5 w-5" />
+            {highlights.map((item) => (
+              <div key={item.titleEn} className="flex items-start gap-3.5">
+                <div className="h-9 w-9 rounded-xl bg-[#2563EB]/20 border border-[#60A5FA]/30 text-[#60A5FA] flex items-center justify-center shrink-0">
+                  <item.icon className="h-4 w-4" />
                 </div>
-                <div className="space-y-1">
-                  <div className="font-bold text-sm text-white">
-                    {isFr ? activePreview.labelFr : activePreview.labelEn}
+                <div className="space-y-0.5">
+                  <div className="font-bold text-xs text-white">
+                    {isFr ? item.titleFr : item.titleEn}
                   </div>
-                  <p className="text-xs text-zinc-300 leading-relaxed">
-                    {isFr ? activePreview.destFr : activePreview.destEn}
+                  <p className="text-[11px] text-slate-300 leading-relaxed">
+                    {isFr ? item.descFr : item.descEn}
                   </p>
-                  <div className="font-mono text-[11px] text-zinc-400 pt-0.5">{activePreview.email}</div>
                 </div>
-              </motion.div>
-            </AnimatePresence>
+              </div>
+            ))}
           </div>
         </div>
 
@@ -233,7 +169,7 @@ export function LoginPage() {
         </div>
       </div>
 
-      {/* Right Sign-In Panel (Airy Off-White Canvas + Crisp White Card) */}
+      {/* Right Sign-In Panel */}
       <div className="lg:col-span-7 xl:col-span-6 flex flex-col justify-between p-6 sm:p-10">
         {/* Top Utility Row */}
         <div className="flex items-center justify-between max-w-md w-full mx-auto">
@@ -293,10 +229,11 @@ export function LoginPage() {
                     id="email"
                     type="email"
                     required
+                    autoComplete="email"
                     value={email}
                     onChange={(e) => setEmail(e.target.value)}
-                    placeholder="name@company.ca"
-                    className="w-full pl-10 pr-3.5 py-2.5 rounded-xl border border-zinc-200 bg-zinc-50/70 text-sm text-zinc-900 placeholder:text-zinc-400 focus:bg-white focus:outline-none focus:ring-2 focus:ring-zinc-700/20 focus:border-zinc-700 transition"
+                    placeholder="name@company.com"
+                    className="w-full pl-10 pr-3.5 py-2.5 rounded-xl border border-zinc-200 bg-zinc-50/70 text-sm text-zinc-900 placeholder:text-zinc-400 focus:bg-white focus:outline-none focus:ring-2 focus:ring-[#2563EB]/20 focus:border-[#2563EB] transition"
                   />
                 </div>
               </div>
@@ -311,10 +248,11 @@ export function LoginPage() {
                     id="password"
                     type={showPassword ? 'text' : 'password'}
                     required
+                    autoComplete="current-password"
                     value={password}
                     onChange={(e) => setPassword(e.target.value)}
                     placeholder="••••••••••••"
-                    className="w-full pl-10 pr-10 py-2.5 rounded-xl border border-zinc-200 bg-zinc-50/70 text-sm text-zinc-900 placeholder:text-zinc-400 focus:bg-white focus:outline-none focus:ring-2 focus:ring-zinc-700/20 focus:border-zinc-700 transition"
+                    className="w-full pl-10 pr-10 py-2.5 rounded-xl border border-zinc-200 bg-zinc-50/70 text-sm text-zinc-900 placeholder:text-zinc-400 focus:bg-white focus:outline-none focus:ring-2 focus:ring-[#2563EB]/20 focus:border-[#2563EB] transition"
                   />
                   <button
                     type="button"
@@ -368,36 +306,6 @@ export function LoginPage() {
                 {!loading && <ArrowRight className="h-4 w-4 transition-transform group-hover:translate-x-0.5" />}
               </motion.button>
             </form>
-
-            {/* Innovative 1-Click Dev Quick-Fill Switcher */}
-            <div className="pt-4 border-t border-zinc-100 space-y-2.5">
-              <div className="flex items-center justify-between text-[11px]">
-                <span className="font-semibold text-zinc-700">
-                  {isFr ? 'Accès rapide (comptes démo)' : 'Quick-fill demo role'}
-                </span>
-                <span className="text-zinc-400 font-mono">dev</span>
-              </div>
-              <div className="flex flex-wrap gap-1.5">
-                {quickAccounts.map((acc) => {
-                  const active = selectedRole === acc.id;
-                  return (
-                    <button
-                      key={acc.id}
-                      type="button"
-                      onClick={() => selectQuickAccount(acc)}
-                      className={`px-2.5 py-1.5 rounded-lg text-[11px] font-semibold flex items-center gap-1.5 cursor-pointer transition ${
-                        active
-                          ? 'bg-[#2563EB] text-white shadow-xs'
-                          : 'bg-slate-100 text-slate-700 hover:bg-slate-200'
-                      }`}
-                    >
-                      <acc.icon className="h-3 w-3" />
-                      <span>{isFr ? acc.labelFr : acc.labelEn}</span>
-                    </button>
-                  );
-                })}
-              </div>
-            </div>
           </div>
         </motion.div>
 
