@@ -244,98 +244,98 @@ export function LandingPage() {
   const isFr = locale === 'fr-CA';
 
   const features = [
-    { icon: CalendarRange, fr: 'Répartition multi-camions', en: 'Multi-truck dispatch board', descFr: 'Planboard par camion ou chauffeur, détection de conflits en temps réel et recommandations déterministes.', descEn: 'Truck and driver scheduling lanes, real-time conflict safeguards, and explainable recommendations.' },
-    { icon: MessageSquareText, fr: 'Conversion SMS → Travail', en: 'SMS-to-job conversion', descFr: 'Collez un SMS client (FR/EN) : dates, chantiers, matériaux et camions sont extraits instantanément pour validation.', descEn: 'Paste any client SMS (FR/EN): dates, sites, materials, and equipment are structured for human confirmation.' },
-    { icon: Smartphone, fr: 'Application mobile chauffeur', en: 'Offline-first Driver PWA', descFr: 'Boutons 64px lisibles au soleil, chronomètre en direct, photos de billets et synchronisation hors ligne Dexie.', descEn: 'Large 64px outdoor touch buttons, live ticking timers, camera ticket capture, and Dexie offline sync.' },
-    { icon: FileCheck2, fr: 'Vérification des billets & OCR', en: 'Split-screen ticket verification', descFr: 'Comparez le billet papier numérisé et les heures enregistrées côte à côte avec détection de doublons SHA-256.', descEn: 'Review paper tickets beside app-recorded hours with zoom, rotation, correction logs, and duplicate detection.' },
-    { icon: Clock, fr: 'Feuilles de temps exactes', en: 'Accurate weekly timesheets', descFr: 'Calcul à la seconde près (pauses enregistrées, nuitées, changements d’heure DST) avec verrouillage d’approbation.', descEn: 'Second-accurate net work hours, recorded breaks, overnight shifts, DST handling, and approval locks.' },
-    { icon: Fuel, fr: 'Carburant & dépenses CAD/USD', en: 'Fuel & multi-currency expenses', descFr: 'Arithmétique décimale exacte et préservation des devises d’origine sans conversion implicite.', descEn: 'Decimal-safe accounting that preserves original CAD and USD currencies with approved exchange rates.' },
-    { icon: Wrench, fr: 'Garage & libération superviseur', en: 'Garage & supervisor release', descFr: 'Bons de travail, entretiens préventifs et règle de sécurité : un camion n’est jamais libéré automatiquement.', descEn: 'Work orders, preventive schedules, and mandatory supervisor release before a truck returns to dispatch.' },
-    { icon: MapPin, fr: 'GPS en périodes autorisées', en: 'Privacy-first live GPS', descFr: 'Suivi uniquement pendant un travail actif avec divulgation claire et indicateurs de fraîcheur réels.', descEn: 'Tracks strictly during active work shifts with transparent disclosure and truthful freshness states.' },
-    { icon: BarChart3, fr: 'Exports Excel & audit complet', en: 'Excel exports & audit trail', descFr: 'Exports XLSX/CSV protégés contre l’injection de formules, totaux séparés par unité et journal d’audit immuable.', descEn: 'Formula-guarded ExcelJS XLSX/CSV downloads, unit-safe totals (h/t/trips), and append-only audit logs.' },
+    { icon: CalendarRange, fr: 'Répartition en 11 états', en: '11-State Dispatch Board', descFr: 'Cycle complet de demandé à fermé, recherche rapide chauffeur/véhicule, blocage des conflits et contrôle de concurrence.', descEn: 'Full requested-to-closed lifecycle, searchable driver & vehicle selectors, overlap conflict blocks, and optimistic concurrency.' },
+    { icon: MessageSquareText, fr: 'Portail client & conversion 1 clic', en: 'Client Portal & 1-Click Job Conversion', descFr: 'Les clients soumettent leurs demandes dans un portail isolé; le répartiteur répond et convertit en travail VF-YYYYMMDD-XXXXXX.', descEn: 'Customers submit service requests in an isolated portal; dispatchers reply and convert to a VF-YYYYMMDD-XXXXXX job in one click.' },
+    { icon: Smartphone, fr: 'Portail mobile chauffeur (PWA)', en: 'Mobile-First Driver PWA', descFr: 'Interface cabine 390×844, progression ordonnée en 5 étapes, navigation Google Maps et soumission de reçus photo/PDF.', descEn: 'Cab-ready 390×844 interface with strict 5-step job progression, Google Maps navigation, and camera/PDF receipt uploads.' },
+    { icon: FileCheck2, fr: 'Factures Travaux, Essence & Autres', en: 'Job, Gas & Other Bills (Pont/Péage)', descFr: 'Files séparées pour travaux (heure/tonne/voyage), cartes carburant (litres/CAD) et péages avec approbation immuable.', descEn: 'Dedicated review queues for Job Bills (By Hour/Ton/A Voyage), Gas Bills (fuel cards & litres), and Other Bills (Pont/Péage).' },
+    { icon: Clock, fr: 'Feuilles de temps hebdomadaires', en: 'Exact Weekly Timesheets', descFr: 'Formule transparente (Fin − Début) − Pause sans déduction cachée, cycle de paie complet et cumul automatique des factures approuvées.', descEn: 'Transparent (End − Start) − Break math with zero hidden deductions, 8-state payroll review, and approved-bill rollups.' },
+    { icon: Fuel, fr: 'Opérations Neige Québec', en: 'Quebec Snow Operations', descFr: 'Suivi dédié des routes hivernales, épandage et déneigement liés aux travaux actifs et à votre flotte.', descEn: 'Dedicated winter snow-clearing and salting tracker linked directly to active dispatch jobs and trucks.' },
+    { icon: Wrench, fr: 'Entretien & fenêtres de blocage', en: 'Maintenance & Dispatch Locks', descFr: 'Planifiez les réparations avec fenêtre d’indisponibilité : le véhicule est automatiquement bloqué à la répartition jusqu’à complétion.', descEn: 'Schedule preventive or corrective maintenance windows that automatically block vehicle dispatch until marked complete.' },
+    { icon: MapPin, fr: 'Carte en direct & coffre documents', en: 'Live Operations Map & Private Vault', descFr: 'Carte MapLibre des chantiers actifs et camions en cour, plus stockage privé sans aucune URL publique (12 Mo max).', descEn: 'MapLibre live map plotting job destinations and idle yard trucks, plus private authenticated document storage (12 MB max).' },
+    { icon: BarChart3, fr: 'Rapports, CSV & 6 rôles RBAC', en: 'KPI Reports, CSV Exports & 6-Role RBAC', descFr: 'Indicateurs filtrés par dates, exports CSV sécurisés, vue impression, rôle lecture seule et surcharges auditées Super Admin.', descEn: 'Date-filtered KPI tiles, formula-safe Jobs & Bills CSV exports, print view, read-only Report Viewer, and Super Admin overrides.' },
   ];
 
   const roleCards = [
     {
       roleFr: 'Répartiteurs',
       roleEn: 'Dispatchers',
-      titleFr: 'Assignez deux fois plus vite, sans double réservation',
-      titleEn: 'Assign faster with zero double-bookings',
-      pointsFr: ['Transformez un SMS en brouillon en quelques secondes', 'Avertissements automatiques si camion au garage ou conflit horaire', 'Notification instantanée au chauffeur sans étape d’attente'],
-      pointsEn: ['Convert pasted client SMS into structured drafts in seconds', 'Automatic warnings for garage trucks, overlaps, or equipment mismatch', 'Instant driver notification with zero accept/reject bottleneck'],
+      titleFr: 'Assignez plus vite, sans double réservation',
+      titleEn: 'Dispatch faster with zero double-bookings',
+      pointsFr: ['Convertissez les demandes clients en travaux VF en 1 clic', 'Blocage automatique des chevauchements et véhicules en entretien', 'Sélecteurs avec recherche instantanée pour chauffeurs, camions et clients'],
+      pointsEn: ['Convert Client Portal requests into VF jobs in 1 click', 'Automatic blocks on overlapping shifts and maintenance windows', 'Instant search dropdowns for drivers, vehicles, and clients'],
     },
     {
-      roleFr: 'Bureau & Facturation',
-      roleEn: 'Office & Billing',
-      titleFr: 'Fini la ressaisie manuelle et les billets perdus',
-      titleEn: 'End lost paper tickets and manual re-entry',
-      pointsFr: ['Vérification côte à côte billet papier vs heures chauffeurs', 'Une ligne par billet vérifié — exports Excel prêts à facturer', 'Feuilles de temps hebdomadaires verrouillées après approbation'],
-      pointsEn: ['Side-by-side comparison of paper tickets against recorded hours', 'One row per verified ticket with downloadable ExcelJS files', 'Weekly timesheets locked on approval with audited reopen rules'],
+      roleFr: 'Administration & Paie',
+      roleEn: 'Admin & Back-Office',
+      titleFr: 'Factures vérifiées et paie hebdomadaire exacte',
+      titleEn: 'Verified bills and dispute-free weekly payroll',
+      pointsFr: ['Approuvez ou rejetez (avec motif) les factures Travaux, Essence et Pont/Péage', 'Feuilles hebdomadaires (Fin − Début) − Pause verrouillées après révision', 'Exports CSV Jobs & Factures prêts pour votre comptabilité'],
+      pointsEn: ['Approve or reject (with required reason) Job, Gas, and Pont/Péage bills', 'Exact (End − Start) − Break weekly timesheets locked on review', 'Accounting-ready Jobs CSV & Bills CSV downloads plus print views'],
     },
     {
-      roleFr: 'Chauffeurs',
-      roleEn: 'Drivers',
+      roleFr: 'Chauffeurs (Mobile)',
+      roleEn: 'Drivers (Mobile PWA)',
       titleFr: 'Une interface mobile conçue pour la cabine',
       titleEn: 'A mobile experience built for the cab',
-      pointsFr: ['Gros boutons 64px : Démarrer, Pause, Terminer', 'Fonctionne même sans signal cellulaire sur les chantiers', 'Envoi photo direct des billets signés et reçus de carburant'],
-      pointsEn: ['Oversized 64px buttons: Start, Break, Finish', 'Works offline on remote job sites and syncs automatically', 'Direct camera upload for signed tickets and fuel receipts'],
+      pointsFr: ['Bouton 56px guidé en 5 étapes : Accepter → En route → Arrivé → En cours → Terminé', 'Navigation Google Maps en 1 touche et puces Trajet / Travail', 'Capture photo/PDF des reçus et soumission de la semaine en un clic'],
+      pointsEn: ['56px guided 5-step flow: Accept → En route → Arrived → Working → Completed', 'One-tap Google Maps navigation plus live Travel / Work hour chips', 'Camera/PDF receipt uploads and tap-to-edit weekly timesheet submission'],
     },
     {
-      roleFr: 'Garage & Direction',
-      roleEn: 'Garage & Management',
-      titleFr: 'Contrôle total de la flotte et traçabilité complète',
-      titleEn: 'Full fleet control and complete traceability',
-      pointsFr: ['Statuts camion synchronisés entre garage et répartition', 'Libération explicite requise par un superviseur après réparation', 'Journal d’audit complet et isolation stricte de votre entreprise'],
-      pointsEn: ['Truck availability synced live between garage and dispatch', 'Explicit supervisor release required after work-order completion', 'Full append-only audit trail and strict tenant data isolation'],
+      roleFr: 'Clients, Direction & Audit',
+      roleEn: 'Clients & Executives',
+      titleFr: 'Transparence client et gouvernance complète',
+      titleEn: 'Client self-service and full governance',
+      pointsFr: ['Portail Client isolé pour soumettre et suivre les demandes en direct', 'Rôle Report Viewer lecture seule (Rapports + Carte en direct uniquement)', 'Isolation stricte MySQL, hiérarchie 6 rôles et journal d’audit immuable'],
+      pointsEn: ['Isolated Client Portal to submit service requests and track live updates', 'Read-only Report Viewer role (Reports + Live Map only)', 'Strict MySQL tenant isolation, 6-role RBAC hierarchy, and immutable audit trail'],
     },
   ];
 
   const beforeItems = isFr
     ? [
-        'SMS clients copiés à la main sur papier ou tableaux blancs',
-        'Billets froissés ou perdus en fin de semaine avant la facturation',
-        'Erreurs d’heures sur les quarts de nuit ou pauses non consignées',
-        'Camions envoyés sur un chantier alors qu’ils sont encore au garage',
-        'Feuilles Excel fragiles partagées sans historique des modifications',
+        'Demandes clients éparpillées par téléphone, textos et courriels',
+        'Reçus de carburant, péages et billets perdus avant la fin de semaine',
+        'Disputes sur les heures travaillées et déductions manuelles imprécises',
+        'Camions assignés par erreur pendant une réparation ou un double quart',
+        'Outils séparés pour la répartition, les chauffeurs et la comptabilité',
       ]
     : [
-        'Client SMS orders copied manually onto paper or whiteboards',
-        'Lost or illegible job tickets delaying weekly billing',
-        'Hours disputes on overnight shifts and unrecorded breaks',
-        'Trucks accidentally dispatched while still in maintenance',
-        'Fragile spreadsheets with no version control or audit trail',
+        'Client service requests scattered across calls, texts, and emails',
+        'Lost fuel receipts, toll slips, and job tickets delaying weekly billing',
+        'Weekly timesheet disputes and manual spreadsheet recalculations',
+        'Trucks accidentally double-booked or dispatched during maintenance',
+        'Paying for separate dispatching tools and back-office admin software',
       ];
 
   const afterItems = isFr
     ? [
-        'Extraction SMS bilingue locale + validation humaine en un clic',
-        'Téléversement photo depuis la cabine et vérification côte à côte',
-        'Calcul exact à la seconde (UTC, nuitées, DST) et feuilles verrouillées',
-        'Alerte de conflit immédiate + libération superviseur obligatoire',
-        'Espace entreprise isolé dans MySQL avec exports ExcelJS audités',
+        'Portail Client dédié avec conversion en travail VF en un clic',
+        'Reçus photo/PDF privés (Job, Essence, Pont/Péage) et approbation immuable',
+        'Feuilles de temps exactes (Fin − Début) − Pause et cycle de paie complet',
+        'Blocage automatique des conflits d’horaire et fenêtres d’entretien',
+        'Une seule plateforme unifiée : Répartition, Chauffeurs, Carte, Neige et Rapports',
       ]
     : [
-        'Local bilingual SMS extraction + one-click human confirmation',
-        'In-cab camera upload and split-screen office ticket verification',
-        'Second-accurate time engine (UTC, overnight, DST) + locked timesheets',
-        'Instant dispatch conflict alerts + explicit supervisor truck release',
-        'Isolated MySQL company workspace with audited ExcelJS exports',
+        'Dedicated Client Portal with 1-click conversion into tracked VF jobs',
+        'Private Job, Gas & Pont/Péage receipt uploads with immutable approvals',
+        'Exact (End − Start) − Break weekly timesheets with 8-state payroll flow',
+        'Automatic schedule-overlap protection and maintenance-window locks',
+        'One unified OS: Dispatch, Driver PWA, Live Map, Snow Ops, and CSV Reports',
       ];
 
   const steps = isFr
     ? [
-        'Soumettez votre demande d’accès entreprise',
-        'Vérifiez votre courriel et obtenez l’approbation plateforme',
+        'Soumettez votre demande d’accès entreprise en ligne',
+        'Vérifiez votre courriel et obtenez l’approbation Super Admin',
         'Activez votre espace isolé avec mot de passe sécurisé',
-        'Configurez votre flotte et invitez votre équipe',
-        'Gérez répartition, chauffeurs, billets et garage en direct',
+        'Ajoutez flotte, chauffeurs (avec accès mobile) et clients',
+        'Opérez répartition, portail client, factures, paie et rapports en direct',
       ]
     : [
         'Submit your company access request online',
-        'Verify your email and receive platform approval',
-        'Activate your isolated workspace with a secure password',
-        'Add your fleet and invite dispatchers, office, and drivers',
-        'Run dispatch, driver time, tickets, and garage live',
+        'Verify your email and receive Platform Super Admin approval',
+        'Activate your isolated company workspace with a secure password',
+        'Add your fleet, drivers (with instant mobile logins), and clients',
+        'Run dispatch, Client Portal, Driver PWA, bills, timesheets, and reports live',
       ];
 
   return (
@@ -659,68 +659,68 @@ export function WhyVelocePage() {
 
   const beforeItems = isFr
     ? [
-        'SMS clients copiés à la main sur papier ou tableaux blancs',
-        'Billets froissés ou perdus en fin de semaine avant la facturation',
-        'Erreurs d’heures sur les quarts de nuit ou pauses non consignées',
-        'Camions envoyés sur un chantier alors qu’ils sont encore au garage',
-        'Feuilles Excel fragiles partagées sans historique des modifications',
+        'Demandes clients éparpillées par téléphone, textos et courriels',
+        'Reçus de carburant, péages et billets perdus avant la fin de semaine',
+        'Disputes sur les heures travaillées et déductions manuelles imprécises',
+        'Camions assignés par erreur pendant une réparation ou un double quart',
+        'Outils séparés pour la répartition, les chauffeurs et la comptabilité',
       ]
     : [
-        'Client SMS orders copied manually onto paper or whiteboards',
-        'Lost or illegible job tickets delaying weekly billing',
-        'Hours disputes on overnight shifts and unrecorded breaks',
-        'Trucks accidentally dispatched while still in maintenance',
-        'Fragile spreadsheets with no version control or audit trail',
+        'Client service requests scattered across calls, texts, and emails',
+        'Lost fuel receipts, toll slips, and job tickets delaying weekly billing',
+        'Weekly timesheet disputes and manual spreadsheet recalculations',
+        'Trucks accidentally double-booked or dispatched during maintenance',
+        'Paying for separate dispatching tools and back-office admin software',
       ];
 
   const afterItems = isFr
     ? [
-        'Extraction SMS bilingue locale + validation humaine en un clic',
-        'Téléversement photo depuis la cabine et vérification côte à côte',
-        'Calcul exact à la seconde (UTC, nuitées, DST) et feuilles verrouillées',
-        'Alerte de conflit immédiate + libération superviseur obligatoire',
-        'Espace entreprise isolé dans MySQL avec exports ExcelJS audités',
+        'Portail Client dédié avec conversion en travail VF en un clic',
+        'Reçus photo/PDF privés (Job, Essence, Pont/Péage) et approbation immuable',
+        'Feuilles de temps exactes (Fin − Début) − Pause et cycle de paie complet',
+        'Blocage automatique des conflits d’horaire et fenêtres d’entretien',
+        'Une seule plateforme unifiée : Répartition, Chauffeurs, Carte, Neige et Rapports',
       ]
     : [
-        'Local bilingual SMS extraction + one-click human confirmation',
-        'In-cab camera upload and split-screen office ticket verification',
-        'Second-accurate time engine (UTC, overnight, DST) + locked timesheets',
-        'Instant dispatch conflict alerts + explicit supervisor truck release',
-        'Isolated MySQL company workspace with audited ExcelJS exports',
+        'Dedicated Client Portal with 1-click conversion into tracked VF jobs',
+        'Private Job, Gas & Pont/Péage receipt uploads with immutable approvals',
+        'Exact (End − Start) − Break weekly timesheets with 8-state payroll flow',
+        'Automatic schedule-overlap protection and maintenance-window locks',
+        'One unified OS: Dispatch, Driver PWA, Live Map, Snow Ops, and CSV Reports',
       ];
 
   const roleCards = [
     {
       roleFr: 'Répartiteurs',
       roleEn: 'Dispatchers',
-      titleFr: 'Assignez deux fois plus vite, sans double réservation',
-      titleEn: 'Assign faster with zero double-bookings',
-      pointsFr: ['Transformez un SMS en brouillon en quelques secondes', 'Avertissements automatiques si camion au garage ou conflit horaire', 'Notification instantanée au chauffeur sans étape d’attente'],
-      pointsEn: ['Convert pasted client SMS into structured drafts in seconds', 'Automatic warnings for garage trucks, overlaps, or equipment mismatch', 'Instant driver notification with zero accept/reject bottleneck'],
+      titleFr: 'Assignez plus vite, sans double réservation',
+      titleEn: 'Dispatch faster with zero double-bookings',
+      pointsFr: ['Convertissez les demandes clients en travaux VF en 1 clic', 'Blocage automatique des chevauchements et véhicules en entretien', 'Sélecteurs avec recherche instantanée pour chauffeurs, camions et clients'],
+      pointsEn: ['Convert Client Portal requests into VF jobs in 1 click', 'Automatic blocks on overlapping shifts and maintenance windows', 'Instant search dropdowns for drivers, vehicles, and clients'],
     },
     {
-      roleFr: 'Bureau & Facturation',
-      roleEn: 'Office & Billing',
-      titleFr: 'Fini la ressaisie manuelle et les billets perdus',
-      titleEn: 'End lost paper tickets and manual re-entry',
-      pointsFr: ['Vérification côte à côte billet papier vs heures chauffeurs', 'Une ligne par billet vérifié — exports Excel prêts à facturer', 'Feuilles de temps hebdomadaires verrouillées après approbation'],
-      pointsEn: ['Side-by-side comparison of paper tickets against recorded hours', 'One row per verified ticket with downloadable ExcelJS files', 'Weekly timesheets locked on approval with audited reopen rules'],
+      roleFr: 'Administration & Paie',
+      roleEn: 'Admin & Back-Office',
+      titleFr: 'Factures vérifiées et paie hebdomadaire exacte',
+      titleEn: 'Verified bills and dispute-free weekly payroll',
+      pointsFr: ['Approuvez ou rejetez (avec motif) les factures Travaux, Essence et Pont/Péage', 'Feuilles hebdomadaires (Fin − Début) − Pause verrouillées après révision', 'Exports CSV Jobs & Factures prêts pour votre comptabilité'],
+      pointsEn: ['Approve or reject (with required reason) Job, Gas, and Pont/Péage bills', 'Exact (End − Start) − Break weekly timesheets locked on review', 'Accounting-ready Jobs CSV & Bills CSV downloads plus print views'],
     },
     {
-      roleFr: 'Chauffeurs',
-      roleEn: 'Drivers',
+      roleFr: 'Chauffeurs (Mobile)',
+      roleEn: 'Drivers (Mobile PWA)',
       titleFr: 'Une interface mobile conçue pour la cabine',
       titleEn: 'A mobile experience built for the cab',
-      pointsFr: ['Gros boutons 64px : Démarrer, Pause, Terminer', 'Fonctionne même sans signal cellulaire sur les chantiers', 'Envoi photo direct des billets signés et reçus de carburant'],
-      pointsEn: ['Oversized 64px buttons: Start, Break, Finish', 'Works offline on remote job sites and syncs automatically', 'Direct camera upload for signed tickets and fuel receipts'],
+      pointsFr: ['Bouton 56px guidé en 5 étapes : Accepter → En route → Arrivé → En cours → Terminé', 'Navigation Google Maps en 1 touche et puces Trajet / Travail', 'Capture photo/PDF des reçus et soumission de la semaine en un clic'],
+      pointsEn: ['56px guided 5-step flow: Accept → En route → Arrived → Working → Completed', 'One-tap Google Maps navigation plus live Travel / Work hour chips', 'Camera/PDF receipt uploads and tap-to-edit weekly timesheet submission'],
     },
     {
-      roleFr: 'Garage & Direction',
-      roleEn: 'Garage & Management',
-      titleFr: 'Contrôle total de la flotte et traçabilité complète',
-      titleEn: 'Full fleet control and complete traceability',
-      pointsFr: ['Statuts camion synchronisés entre garage et répartition', 'Libération explicite requise par un superviseur après réparation', 'Journal d’audit complet et isolation stricte de votre entreprise'],
-      pointsEn: ['Truck availability synced live between garage and dispatch', 'Explicit supervisor release required after work-order completion', 'Full append-only audit trail and strict tenant data isolation'],
+      roleFr: 'Clients, Direction & Audit',
+      roleEn: 'Clients & Executives',
+      titleFr: 'Transparence client et gouvernance complète',
+      titleEn: 'Client self-service and full governance',
+      pointsFr: ['Portail Client isolé pour soumettre et suivre les demandes en direct', 'Rôle Report Viewer lecture seule (Rapports + Carte en direct uniquement)', 'Isolation stricte MySQL, hiérarchie 6 rôles et journal d’audit immuable'],
+      pointsEn: ['Isolated Client Portal to submit service requests and track live updates', 'Read-only Report Viewer role (Reports + Live Map only)', 'Strict MySQL tenant isolation, 6-role RBAC hierarchy, and immutable audit trail'],
     },
   ];
 
@@ -821,15 +821,15 @@ export function ModulesPage() {
   const isFr = locale === 'fr-CA';
 
   const features = [
-    { icon: CalendarRange, fr: 'Répartition multi-camions', en: 'Multi-truck dispatch board', descFr: 'Planboard par camion ou chauffeur, détection de conflits en temps réel et recommandations déterministes.', descEn: 'Truck and driver scheduling lanes, real-time conflict safeguards, and explainable recommendations.' },
-    { icon: MessageSquareText, fr: 'Conversion SMS → Travail', en: 'SMS-to-job conversion', descFr: 'Collez un SMS client (FR/EN) : dates, chantiers, matériaux et camions sont extraits instantanément pour validation.', descEn: 'Paste any client SMS (FR/EN): dates, sites, materials, and equipment are structured for human confirmation.' },
-    { icon: Smartphone, fr: 'Application mobile chauffeur', en: 'Offline-first Driver PWA', descFr: 'Boutons 64px lisibles au soleil, chronomètre en direct, photos de billets et synchronisation hors ligne Dexie.', descEn: 'Large 64px outdoor touch buttons, live ticking timers, camera ticket capture, and Dexie offline sync.' },
-    { icon: FileCheck2, fr: 'Vérification des billets & OCR', en: 'Split-screen ticket verification', descFr: 'Comparez le billet papier numérisé et les heures enregistrées côte à côte avec détection de doublons SHA-256.', descEn: 'Review paper tickets beside app-recorded hours with zoom, rotation, correction logs, and duplicate detection.' },
-    { icon: Clock, fr: 'Feuilles de temps exactes', en: 'Accurate weekly timesheets', descFr: 'Calcul à la seconde près (pauses enregistrées, nuitées, changements d’heure DST) avec verrouillage d’approbation.', descEn: 'Second-accurate net work hours, recorded breaks, overnight shifts, DST handling, and approval locks.' },
-    { icon: Fuel, fr: 'Carburant & dépenses CAD/USD', en: 'Fuel & multi-currency expenses', descFr: 'Arithmétique décimale exacte et préservation des devises d’origine sans conversion implicite.', descEn: 'Decimal-safe accounting that preserves original CAD and USD currencies with approved exchange rates.' },
-    { icon: Wrench, fr: 'Garage & libération superviseur', en: 'Garage & supervisor release', descFr: 'Bons de travail, entretiens préventifs et règle de sécurité : un camion n’est jamais libéré automatiquement.', descEn: 'Work orders, preventive schedules, and mandatory supervisor release before a truck returns to dispatch.' },
-    { icon: MapPin, fr: 'GPS en périodes autorisées', en: 'Privacy-first live GPS', descFr: 'Suivi uniquement pendant un travail actif avec divulgation claire et indicateurs de fraîcheur réels.', descEn: 'Tracks strictly during active work shifts with transparent disclosure and truthful freshness states.' },
-    { icon: BarChart3, fr: 'Exports Excel & audit complet', en: 'Excel exports & audit trail', descFr: 'Exports XLSX/CSV protégés contre l’injection de formules, totaux séparés par unité et journal d’audit immuable.', descEn: 'Formula-guarded ExcelJS XLSX/CSV downloads, unit-safe totals (h/t/trips), and append-only audit logs.' },
+    { icon: CalendarRange, fr: 'Répartition en 11 états', en: '11-State Dispatch Board', descFr: 'Cycle complet de demandé à fermé, recherche rapide chauffeur/véhicule, blocage des conflits et contrôle de concurrence.', descEn: 'Full requested-to-closed lifecycle, searchable driver & vehicle selectors, overlap conflict blocks, and optimistic concurrency.' },
+    { icon: MessageSquareText, fr: 'Portail client & conversion 1 clic', en: 'Client Portal & 1-Click Job Conversion', descFr: 'Les clients soumettent leurs demandes dans un portail isolé; le répartiteur répond et convertit en travail VF-YYYYMMDD-XXXXXX.', descEn: 'Customers submit service requests in an isolated portal; dispatchers reply and convert to a VF-YYYYMMDD-XXXXXX job in one click.' },
+    { icon: Smartphone, fr: 'Portail mobile chauffeur (PWA)', en: 'Mobile-First Driver PWA', descFr: 'Interface cabine 390×844, progression ordonnée en 5 étapes, navigation Google Maps et soumission de reçus photo/PDF.', descEn: 'Cab-ready 390×844 interface with strict 5-step job progression, Google Maps navigation, and camera/PDF receipt uploads.' },
+    { icon: FileCheck2, fr: 'Factures Travaux, Essence & Autres', en: 'Job, Gas & Other Bills (Pont/Péage)', descFr: 'Files séparées pour travaux (heure/tonne/voyage), cartes carburant (litres/CAD) et péages avec approbation immuable.', descEn: 'Dedicated review queues for Job Bills (By Hour/Ton/A Voyage), Gas Bills (fuel cards & litres), and Other Bills (Pont/Péage).' },
+    { icon: Clock, fr: 'Feuilles de temps hebdomadaires', en: 'Exact Weekly Timesheets', descFr: 'Formule transparente (Fin − Début) − Pause sans déduction cachée, cycle de paie complet et cumul automatique des factures approuvées.', descEn: 'Transparent (End − Start) − Break math with zero hidden deductions, 8-state payroll review, and approved-bill rollups.' },
+    { icon: Fuel, fr: 'Opérations Neige Québec', en: 'Quebec Snow Operations', descFr: 'Suivi dédié des routes hivernales, épandage et déneigement liés aux travaux actifs et à votre flotte.', descEn: 'Dedicated winter snow-clearing and salting tracker linked directly to active dispatch jobs and trucks.' },
+    { icon: Wrench, fr: 'Entretien & fenêtres de blocage', en: 'Maintenance & Dispatch Locks', descFr: 'Planifiez les réparations avec fenêtre d’indisponibilité : le véhicule est automatiquement bloqué à la répartition jusqu’à complétion.', descEn: 'Schedule preventive or corrective maintenance windows that automatically block vehicle dispatch until marked complete.' },
+    { icon: MapPin, fr: 'Carte en direct & coffre documents', en: 'Live Operations Map & Private Vault', descFr: 'Carte MapLibre des chantiers actifs et camions en cour, plus stockage privé sans aucune URL publique (12 Mo max).', descEn: 'MapLibre live map plotting job destinations and idle yard trucks, plus private authenticated document storage (12 MB max).' },
+    { icon: BarChart3, fr: 'Rapports, CSV & 6 rôles RBAC', en: 'KPI Reports, CSV Exports & 6-Role RBAC', descFr: 'Indicateurs filtrés par dates, exports CSV sécurisés, vue impression, rôle lecture seule et surcharges auditées Super Admin.', descEn: 'Date-filtered KPI tiles, formula-safe Jobs & Bills CSV exports, print view, read-only Report Viewer, and Super Admin overrides.' },
   ];
 
   return (
@@ -844,8 +844,8 @@ export function ModulesPage() {
           </h1>
           <p className="text-sm sm:text-base text-zinc-400 max-w-2xl mx-auto">
             {isFr
-              ? 'Chaque module est connecté à la même base MySQL isolée par entreprise — sans frais d’API IA externe.'
-              : 'Every module shares your isolated company MySQL workspace — with local rule/OCR intelligence and zero paid AI API lock-in.'}
+              ? 'Chaque module est connecté à votre espace entreprise isolé dans MySQL 8 — avec sécurité RBAC serveur et zéro outil dispersé.'
+              : 'Every module shares your isolated company MySQL 8 workspace — with server-enforced 6-role RBAC and zero fragmented tools.'}
           </p>
         </div>
       </section>
@@ -889,15 +889,15 @@ export function HowItWorksPage() {
         { title: 'Demande d’accès entreprise', desc: 'Remplissez le formulaire public avec les informations de votre flotte et votre administrateur principal.' },
         { title: 'Vérification & approbation plateforme', desc: 'Vérifiez votre courriel; notre administrateur plateforme examine et approuve votre espace dédié.' },
         { title: 'Activation sécurisée du compte', desc: 'Utilisez votre lien d’activation à usage unique pour créer votre mot de passe et accéder à votre espace.' },
-        { title: 'Configuration flotte & équipe', desc: 'Suivez l’assistant d’onboarding pour ajouter vos camions, clients, répartiteurs, personnel de bureau et chauffeurs.' },
-        { title: 'Opérations en direct', desc: 'Répartissez vos travaux, suivez les heures et billets des chauffeurs sur mobile et exportez vers Excel.' },
+        { title: 'Configuration flotte & équipe', desc: 'Ajoutez vos camions, clients, répartiteurs, lecteurs de rapports et chauffeurs (avec accès mobile instantané).' },
+        { title: 'Opérations en direct', desc: 'Gérez le portail client, la répartition en 11 états, les reçus photo/PDF, les feuilles hebdomadaires, la carte en direct et les exports CSV.' },
       ]
     : [
         { title: 'Submit Company Access Request', desc: 'Complete the public access request with your company details, fleet profile, and proposed Company Owner.' },
         { title: 'Email Verification & Platform Review', desc: 'Verify your email address; our Platform Super Administrator reviews and approves your isolated workspace.' },
         { title: 'Secure Single-Use Activation', desc: 'Receive your one-time activation link, set a strong password, and enter your dedicated tenant URL.' },
-        { title: 'Guided Fleet & Team Setup', desc: 'Use the onboarding checklist to add trucks, clients, dispatchers, office staff, garage supervisors, and drivers.' },
-        { title: 'Run Live Operations', desc: 'Dispatch jobs, track driver hours and tickets offline on mobile, and generate audited ExcelJS exports.' },
+        { title: 'Guided Fleet & Team Setup', desc: 'Add trucks, clients, dispatchers, report viewers, and drivers (with instant Mobile PWA credentials).' },
+        { title: 'Run Live Operations', desc: 'Operate Client Portal requests, 11-state dispatch, Driver PWA, bills, weekly timesheets, Live Map, and formula-safe CSV exports.' },
       ];
 
   return (
