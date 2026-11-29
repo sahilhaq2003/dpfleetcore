@@ -371,8 +371,11 @@ export function DriverPwaPage({ standalone = false }: { standalone?: boolean }) 
     <div className="min-h-screen bg-[#E9ECEF] flex justify-center">
       {/* Native Mobile App Container */}
       <div className="w-full max-w-md min-h-screen bg-[#F8FAFC] text-[#0F172A] flex flex-col relative shadow-2xl">
-        {/* Fixed Mobile App Top Bar (Deep Royal Navy) */}
-        <header className="sticky top-0 z-30 bg-[#0F172A] text-white px-4 pt-3.5 pb-4 rounded-b-3xl shadow-md">
+        {/* Fixed Mobile App Top Bar (Deep Royal Navy with iOS Safe-Area Top Inset) */}
+        <header
+          className="sticky top-0 z-30 bg-[#0F172A] text-white px-4 pb-4 rounded-b-3xl shadow-md"
+          style={{ paddingTop: 'calc(env(safe-area-inset-top, 0px) + 14px)' }}
+        >
           <div className="flex items-center justify-between gap-2">
             <div className="flex items-center gap-2.5 min-w-0">
               {!standalone && (
@@ -994,8 +997,11 @@ export function DriverPwaPage({ standalone = false }: { standalone?: boolean }) 
           )}
         </main>
 
-        {/* Fixed Floating Bottom Pill Navigation Bar */}
-        <div className="fixed bottom-0 inset-x-0 z-30 flex justify-center px-4 pb-3 pt-2 pointer-events-none">
+        {/* Fixed Floating Bottom Pill Navigation Bar (with iOS Home Indicator Safe-Area Inset) */}
+        <div
+          className="fixed bottom-0 inset-x-0 z-30 flex justify-center px-4 pt-2 pointer-events-none"
+          style={{ paddingBottom: 'calc(env(safe-area-inset-bottom, 0px) + 12px)' }}
+        >
           <nav className="pointer-events-auto w-full max-w-md rounded-full bg-[#0F172A]/95 backdrop-blur-md border border-white/15 shadow-[0_12px_36px_rgba(15,23,42,0.35)] p-1.5 grid grid-cols-4 gap-1">
             {[
               { id: 'jobs' as const, icon: Truck, label: isFr ? 'Travaux' : 'Jobs' },
