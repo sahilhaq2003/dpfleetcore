@@ -106,10 +106,10 @@ function PublicHeader({ floating = false }: { floating?: boolean }) {
           <motion.div whileHover={{ scale: 1.03 }} whileTap={{ scale: 0.97 }} transition={{ type: 'spring', stiffness: 450, damping: 25 }}>
             <Link
               to="/request-access"
-              className={`group px-4 py-2 rounded-full text-xs font-semibold flex items-center gap-1.5 shadow-md transition-colors ${
+              className={`group px-4 py-2 rounded-full text-xs font-bold flex items-center gap-1.5 shadow-md transition-colors ${
                 pathname === '/request-access'
-                  ? 'bg-[#F59E0B] text-[#0F172A] ring-2 ring-[#F59E0B]/40'
-                  : 'bg-zinc-700 hover:bg-zinc-600 text-white border border-white/15'
+                  ? 'bg-[#F59E0B] text-[#0F172A] ring-2 ring-[#F59E0B]/50'
+                  : 'bg-[#F59E0B] hover:bg-[#D97706] text-[#0F172A]'
               }`}
             >
               <span>{isFr ? 'Demander l’accès' : 'Get started'}</span>
@@ -409,7 +409,7 @@ export function LandingPage() {
           >
             <Link
               to="/request-access"
-              className="group px-6 py-3 rounded-xl bg-zinc-700 hover:bg-zinc-600 border border-white/15 text-white font-semibold text-sm flex items-center gap-2 shadow-lg transition hover:-translate-y-0.5"
+              className="group px-6 py-3 rounded-xl bg-[#F59E0B] hover:bg-[#D97706] text-[#0F172A] font-bold text-sm flex items-center gap-2 shadow-lg transition hover:-translate-y-0.5"
             >
               <span>{isFr ? 'Demander l’accès entreprise' : 'Request Company Access'}</span>
               <ArrowRight className="h-4 w-4 transition-transform group-hover:translate-x-0.5" />
