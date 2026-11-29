@@ -1,4 +1,4 @@
-import { useState, type FormEvent } from 'react';
+import { useEffect, useState, type FormEvent } from 'react';
 import { Link, useNavigate } from 'react-router';
 import { motion, AnimatePresence } from 'framer-motion';
 import {
@@ -20,8 +20,15 @@ import { apiFetch, ApiClientError } from '../services/api/client.ts';
 import { useAuthStore, type AuthUser } from '../stores/authStore.ts';
 
 export function LoginPage() {
-  const { setSession, locale, setLocale } = useAuthStore();
+  const { user, setSession, locale, setLocale } = useAuthStore();
   const navigate = useNavigate();
+
+  // If a driver is already signed in (e.g., launching the installed iOS/Android PWA), go straight to Driver Dashboard
+  useEffect(() => {
+    if (user?.role === 'driver' && user.activeCompany?.slug) {
+      navigate(`/app/${user.activeCompany.slug}/driver`, { replace: true });
+    }
+  }, [user, navigate]);
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [rememberMe, setRememberMe] = useState(true);
@@ -60,11 +67,11 @@ export function LoginPage() {
     setError(null);
     setLoading(true);
     try {
-      const res = await apiFetch<{ accessToken: string; user: AuthUser }>('/api/v1/auth/login', {
+      const res = await apiFetch<{ accessToken: string; refreshToken?: string; user: AuthUser }>('/api/v1/auth/login', {
         method: 'POST',
         body: JSON.stringify({ email, password, rememberMe }),
       });
-      setSession(res.accessToken, res.user);
+      setSession(res.accessToken, res.user, res.refreshToken ?? null);
       if (res.user.isPlatformAdmin) {
         navigate('/platform/dashboard');
       } else if (res.user.activeCompany?.slug) {

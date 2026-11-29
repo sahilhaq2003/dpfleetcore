@@ -39,6 +39,7 @@ export interface AuthUser {
 }
 
 const STORAGE_KEY = 'veloce_fleet_session';
+const DRIVER_PERSIST_KEY = 'veloce_fleet_driver_session';
 const LOCALE_STORAGE_KEY = 'veloce_fleet_locale';
 const FONT_SCALE_STORAGE_KEY = 'veloce_fleet_font_scale';
 
@@ -96,23 +97,29 @@ function saveStoredLocale(locale: 'fr-CA' | 'en-CA'): void {
   }
 }
 
-function loadStored(): { accessToken: string | null; user: AuthUser | null } {
+function loadStored(): { accessToken: string | null; refreshToken: string | null; user: AuthUser | null } {
   try {
-    const raw = sessionStorage.getItem(STORAGE_KEY);
-    if (!raw) return { accessToken: null, user: null };
-    return JSON.parse(raw) as { accessToken: string | null; user: AuthUser | null };
+    const raw = sessionStorage.getItem(STORAGE_KEY) || localStorage.getItem(DRIVER_PERSIST_KEY);
+    if (!raw) return { accessToken: null, refreshToken: null, user: null };
+    const parsed = JSON.parse(raw) as { accessToken?: string | null; refreshToken?: string | null; user?: AuthUser | null };
+    return {
+      accessToken: parsed.accessToken ?? null,
+      refreshToken: parsed.refreshToken ?? null,
+      user: parsed.user ?? null,
+    };
   } catch {
-    return { accessToken: null, user: null };
+    return { accessToken: null, refreshToken: null, user: null };
   }
 }
 
 interface AuthState {
   accessToken: string | null;
+  refreshToken: string | null;
   user: AuthUser | null;
   locale: 'fr-CA' | 'en-CA';
   dark: boolean;
   fontScale: FontScale;
-  setSession: (accessToken: string, user: AuthUser) => void;
+  setSession: (accessToken: string, user: AuthUser, refreshToken?: string | null) => void;
   updateActiveCompany: (accessToken: string, activeCompany: ActiveCompany) => void;
   clearSession: () => void;
   setLocale: (locale: 'fr-CA' | 'en-CA') => void;
@@ -130,39 +137,69 @@ if (typeof document !== 'undefined') {
 
 export const useAuthStore = create<AuthState>((set, get) => ({
   accessToken: initial.accessToken,
+  refreshToken: initial.refreshToken,
   user: initial.user,
   locale: initialLocale,
   dark: false,
   fontScale: initialFontScale,
-  setSession: (accessToken, user) => {
+  setSession: (accessToken, user, refreshToken) => {
     const resolvedLocale = user.locale ?? loadStoredLocale() ?? 'en-CA';
     const nextUser: AuthUser = { ...user, locale: resolvedLocale };
+    const nextRefresh = refreshToken !== undefined ? refreshToken : get().refreshToken;
+    const payload = JSON.stringify({ accessToken, refreshToken: nextRefresh, user: nextUser });
     try {
-      sessionStorage.setItem(STORAGE_KEY, JSON.stringify({ accessToken, user: nextUser }));
+      sessionStorage.setItem(STORAGE_KEY, payload);
+      // Persist driver sessions across mobile PWA restarts until explicit Sign Out
+      if (nextUser.role === 'driver') {
+        localStorage.setItem(DRIVER_PERSIST_KEY, payload);
+      } else {
+        localStorage.removeItem(DRIVER_PERSIST_KEY);
+      }
     } catch {
       /* ignore */
     }
     saveStoredLocale(resolvedLocale);
-    set({ accessToken, user: nextUser, locale: resolvedLocale });
+    set({ accessToken, refreshToken: nextRefresh, user: nextUser, locale: resolvedLocale });
   },
   updateActiveCompany: (accessToken, activeCompany) =>
     set((s) => {
       if (!s.user) return s;
       const nextUser: AuthUser = { ...s.user, activeCompany, companyRole: activeCompany.roleKey };
+      const payload = JSON.stringify({ accessToken, refreshToken: s.refreshToken, user: nextUser });
       try {
-        sessionStorage.setItem(STORAGE_KEY, JSON.stringify({ accessToken, user: nextUser }));
+        sessionStorage.setItem(STORAGE_KEY, payload);
+        if (nextUser.role === 'driver') {
+          localStorage.setItem(DRIVER_PERSIST_KEY, payload);
+        }
       } catch {
         /* ignore */
       }
       return { accessToken, user: nextUser };
     }),
   clearSession: () => {
+    const prevRefresh = get().refreshToken;
     try {
       sessionStorage.removeItem(STORAGE_KEY);
+      localStorage.removeItem(DRIVER_PERSIST_KEY);
     } catch {
       /* ignore */
     }
-    set({ accessToken: null, user: null });
+    // Revoke server session best-effort on explicit Sign Out
+    try {
+      const apiBase =
+        (import.meta.env.VITE_API_BASE_URL as string | undefined) ||
+        (import.meta.env.VITE_API_URL as string | undefined) ||
+        '';
+      void fetch(`${apiBase}/api/v1/auth/logout`, {
+        method: 'POST',
+        credentials: 'include',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(prevRefresh ? { refreshToken: prevRefresh } : {}),
+      });
+    } catch {
+      /* ignore */
+    }
+    set({ accessToken: null, refreshToken: null, user: null });
   },
   setLocale: (locale) => {
     saveStoredLocale(locale);

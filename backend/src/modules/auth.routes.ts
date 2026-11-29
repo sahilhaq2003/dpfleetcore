@@ -27,12 +27,12 @@ const prefSchema = z.object({
   theme: z.enum(['light', 'dark', 'system']).optional(),
 });
 
-function setRefreshCookie(res: import('express').Response, token: string): void {
+function setRefreshCookie(res: import('express').Response, token: string, ttlDays = env.REFRESH_TOKEN_TTL_DAYS): void {
   res.cookie(REFRESH_COOKIE, token, {
     httpOnly: true,
-    sameSite: 'lax',
+    sameSite: env.NODE_ENV === 'production' ? 'none' : 'lax',
     secure: env.NODE_ENV === 'production',
-    maxAge: env.REFRESH_TOKEN_TTL_DAYS * 86400 * 1000,
+    maxAge: ttlDays * 86400 * 1000,
     path: '/api/v1/auth',
   });
 }
@@ -111,7 +111,8 @@ authRouter.post('/auth/login', async (req, res, next) => {
     );
 
     const refreshToken = generateRefreshToken();
-    const expiresAt = new Date(Date.now() + env.REFRESH_TOKEN_TTL_DAYS * 86400 * 1000);
+    const ttlDays = role === 'driver' ? 365 : env.REFRESH_TOKEN_TTL_DAYS;
+    const expiresAt = new Date(Date.now() + ttlDays * 86400 * 1000);
     await prisma.authSession.create({
       data: {
         id: ulid(),
@@ -122,10 +123,11 @@ authRouter.post('/auth/login', async (req, res, next) => {
         expiresAt,
       },
     });
-    setRefreshCookie(res, refreshToken);
+    setRefreshCookie(res, refreshToken, ttlDays);
 
     res.json({
       accessToken,
+      ...(role === 'driver' ? { refreshToken } : {}),
       user: {
         id: user.id,
         email: user.email,
@@ -167,7 +169,10 @@ authRouter.post('/auth/login', async (req, res, next) => {
 
 authRouter.post('/auth/refresh', async (req, res, next) => {
   try {
-    const rawToken = req.cookies?.[REFRESH_COOKIE] as string | undefined;
+    const bodyToken = typeof (req.body as { refreshToken?: unknown } | undefined)?.refreshToken === 'string'
+      ? (req.body as { refreshToken: string }).refreshToken
+      : undefined;
+    const rawToken = (req.cookies?.[REFRESH_COOKIE] as string | undefined) || bodyToken;
     if (!rawToken) throw new AppError(401, 'REFRESH_REQUIRED', 'auth.unauthorized');
 
     const session = await prisma.authSession.findFirst({
@@ -212,8 +217,15 @@ authRouter.post('/auth/refresh', async (req, res, next) => {
       env.ACCESS_TOKEN_TTL_SECONDS,
     );
 
+    if (role === 'driver') {
+      const extended = new Date(Date.now() + 365 * 86400 * 1000);
+      await prisma.authSession.update({ where: { id: session.id }, data: { expiresAt: extended } });
+      setRefreshCookie(res, rawToken, 365);
+    }
+
     res.json({
       accessToken,
+      ...(role === 'driver' ? { refreshToken: rawToken } : {}),
       user: {
         id: user.id,
         email: user.email,
@@ -463,14 +475,21 @@ authRouter.post('/auth/activate-invitation', async (req, res, next) => {
 
 authRouter.post('/auth/logout', async (req, res, next) => {
   try {
-    const token = req.cookies?.[REFRESH_COOKIE] as string | undefined;
+    const bodyToken = typeof (req.body as { refreshToken?: unknown } | undefined)?.refreshToken === 'string'
+      ? (req.body as { refreshToken: string }).refreshToken
+      : undefined;
+    const token = (req.cookies?.[REFRESH_COOKIE] as string | undefined) || bodyToken;
     if (token) {
       await prisma.authSession.updateMany({
         where: { refreshTokenHash: sha256Hex(token), revokedAt: null },
         data: { revokedAt: new Date(), revokedReason: 'LOGOUT' },
       });
     }
-    res.clearCookie(REFRESH_COOKIE, { path: '/api/v1/auth' });
+    res.clearCookie(REFRESH_COOKIE, {
+      path: '/api/v1/auth',
+      sameSite: env.NODE_ENV === 'production' ? 'none' : 'lax',
+      secure: env.NODE_ENV === 'production',
+    });
     res.status(204).end();
   } catch (err) {
     next(err);

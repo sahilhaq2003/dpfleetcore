@@ -33,15 +33,17 @@ async function tryRefreshAccessToken(): Promise<string | null> {
   if (!inflightRefresh) {
     inflightRefresh = (async () => {
       try {
+        const storedRefresh = useAuthStore.getState().refreshToken;
         const res = await fetch(`${API_BASE}/api/v1/auth/refresh`, {
           method: 'POST',
           credentials: 'include',
           headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(storedRefresh ? { refreshToken: storedRefresh } : {}),
         });
         if (!res.ok) return null;
-        const data = (await res.json()) as { accessToken: string; user: AuthUser };
+        const data = (await res.json()) as { accessToken: string; refreshToken?: string; user: AuthUser };
         if (!data?.accessToken || !data?.user) return null;
-        useAuthStore.getState().setSession(data.accessToken, data.user);
+        useAuthStore.getState().setSession(data.accessToken, data.user, data.refreshToken);
         return data.accessToken;
       } catch {
         return null;
@@ -71,13 +73,14 @@ export async function apiFetch<T>(
 
   let res = await doRequest(token);
 
-  // If access token expired (401), automatically refresh once using the httpOnly cookie
+  // If access token expired (401), automatically refresh once using cookie or persisted driver refreshToken
   const isAuthEndpoint = path.startsWith('/api/v1/auth/login') || path.startsWith('/api/v1/auth/refresh');
   if (res.status === 401 && token && !isAuthEndpoint) {
     const freshToken = await tryRefreshAccessToken();
     if (freshToken) {
       res = await doRequest(freshToken);
-    } else {
+    } else if (useAuthStore.getState().user?.role !== 'driver') {
+      // Never auto-logout a driver on mobile; drivers only log out via explicit Sign Out button
       useAuthStore.getState().clearSession();
     }
   }
