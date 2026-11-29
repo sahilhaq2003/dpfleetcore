@@ -20,6 +20,9 @@ import {
   Search,
   Check,
   RefreshCw,
+  Download,
+  Smartphone,
+  Share,
 } from 'lucide-react';
 import { apiFetch, ApiClientError } from '../services/api/client.ts';
 import { useAuthStore } from '../stores/authStore.ts';
@@ -229,6 +232,49 @@ export function DriverPwaPage({ standalone = false }: { standalone?: boolean }) 
   }
 
   const [autoBuiltWeek, setAutoBuiltWeek] = useState(false);
+  const [installPrompt, setInstallPrompt] = useState<
+    (Event & { prompt: () => Promise<void>; userChoice: Promise<{ outcome: string }> }) | null
+  >(null);
+  const [isInstalled, setIsInstalled] = useState(false);
+  const [isIos, setIsIos] = useState(false);
+  const [showIosGuide, setShowIosGuide] = useState(false);
+
+  useEffect(() => {
+    const standaloneMode =
+      window.matchMedia('(display-mode: standalone)').matches ||
+      Boolean((window.navigator as unknown as { standalone?: boolean }).standalone);
+    setIsInstalled(standaloneMode);
+    setIsIos(/iphone|ipad|ipod/i.test(window.navigator.userAgent));
+
+    const onBeforeInstall = (e: Event) => {
+      e.preventDefault();
+      setInstallPrompt(e as Event & { prompt: () => Promise<void>; userChoice: Promise<{ outcome: string }> });
+    };
+    const onInstalled = () => {
+      setIsInstalled(true);
+      setInstallPrompt(null);
+    };
+    window.addEventListener('beforeinstallprompt', onBeforeInstall);
+    window.addEventListener('appinstalled', onInstalled);
+    return () => {
+      window.removeEventListener('beforeinstallprompt', onBeforeInstall);
+      window.removeEventListener('appinstalled', onInstalled);
+    };
+  }, []);
+
+  async function triggerInstallApp() {
+    if (installPrompt) {
+      await installPrompt.prompt();
+      const choice = await installPrompt.userChoice;
+      if (choice.outcome === 'accepted') {
+        setIsInstalled(true);
+        setInstallPrompt(null);
+        showToast(isFr ? 'Application installée !' : 'App installed on your phone!');
+      }
+      return;
+    }
+    setShowIosGuide((v) => !v);
+  }
 
   async function buildCurrentWeek(silent = false) {
     if (!accessToken) return;
@@ -890,6 +936,56 @@ export function DriverPwaPage({ standalone = false }: { standalone?: boolean }) 
                   </button>
                 </div>
               </div>
+              {!isInstalled && (
+                <div className="rounded-3xl border border-[#2563EB]/25 bg-gradient-to-br from-[#0F172A] to-[#1E293B] text-white p-4 space-y-3 shadow-md">
+                  <div className="flex items-center gap-3">
+                    <div className="h-11 w-11 rounded-2xl bg-[#F59E0B] text-[#0F172A] flex items-center justify-center shrink-0 shadow">
+                      <Smartphone className="h-5 w-5" />
+                    </div>
+                    <div className="min-w-0">
+                      <div className="font-extrabold text-sm">
+                        {isFr ? 'Installer l’app DP FleetCore' : 'Install DP FleetCore App'}
+                      </div>
+                      <div className="text-[11px] text-slate-300">
+                        {isFr
+                          ? 'Accès plein écran sur votre écran d’accueil iOS ou Android.'
+                          : 'Add to your iOS or Android home screen for full-screen cab access.'}
+                      </div>
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => void triggerInstallApp()}
+                    className="w-full py-2.5 px-4 rounded-xl bg-[#F59E0B] hover:bg-[#D97706] text-[#0F172A] text-xs font-extrabold flex items-center justify-center gap-2 cursor-pointer transition"
+                  >
+                    {installPrompt ? <Download className="h-4 w-4" /> : <Share className="h-4 w-4" />}
+                    <span>
+                      {installPrompt
+                        ? isFr ? 'Télécharger / Installer sur Android' : 'Download / Install App'
+                        : isIos
+                          ? isFr ? 'Comment installer sur iPhone (iOS)' : 'How to Install on iPhone (iOS)'
+                          : isFr ? 'Ajouter à l’écran d’accueil' : 'Add to Home Screen'}
+                    </span>
+                  </button>
+                  {showIosGuide && !installPrompt && (
+                    <div className="rounded-2xl bg-white/10 border border-white/15 p-3 text-[11px] text-slate-200 space-y-1.5">
+                      {isIos ? (
+                        <>
+                          <div><strong>1.</strong> {isFr ? 'Touchez le bouton Partager (⬆️) en bas de Safari.' : 'Tap the Share button (⬆️) at the bottom of Safari.'}</div>
+                          <div><strong>2.</strong> {isFr ? 'Faites défiler et touchez « Sur l’écran d’accueil ».' : 'Scroll down and tap "Add to Home Screen".'}</div>
+                          <div><strong>3.</strong> {isFr ? 'Touchez « Ajouter » — l’icône DP FleetCore apparaîtra.' : 'Tap "Add" — DP FleetCore will launch like a native app.'}</div>
+                        </>
+                      ) : (
+                        <>
+                          <div><strong>1.</strong> {isFr ? 'Ouvrez le menu du navigateur (⋮).' : 'Open your browser menu (⋮).'}</div>
+                          <div><strong>2.</strong> {isFr ? 'Sélectionnez « Installer l’application » ou « Ajouter à l’écran d’accueil ».' : 'Tap "Install app" or "Add to Home screen".'}</div>
+                        </>
+                      )}
+                    </div>
+                  )}
+                </div>
+              )}
+
               <div className="rounded-2xl bg-white border border-zinc-200 p-4 text-[11px] text-zinc-500 flex items-center gap-2">
                 <Check className="h-4 w-4 text-emerald-600 shrink-0" />
                 <span>{isFr ? 'Votre préférence de langue est enregistrée automatiquement sur votre compte.' : 'Your language preference is saved automatically to your account.'}</span>
