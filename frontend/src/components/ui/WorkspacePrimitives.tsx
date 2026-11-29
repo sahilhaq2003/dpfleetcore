@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
-import { Check, ChevronDown, Plus, Search, X } from 'lucide-react';
+import { Check, ChevronDown, FileText, Plus, Search, Upload, X } from 'lucide-react';
 
 export const fieldInput =
   'w-full rounded-xl border border-[var(--border)] bg-[var(--bg)]/50 px-3 py-2 text-xs text-[var(--text)] placeholder:text-[var(--text-muted)] focus:bg-[var(--surface)] focus:outline-none focus:ring-2 focus:ring-[var(--primary)]/20 focus:border-[var(--primary)] transition';
@@ -297,6 +297,82 @@ export function SearchableSelect({
             )}
           </div>
         </div>
+      )}
+    </div>
+  );
+}
+
+export function FileUploadPicker({
+  file,
+  onChange,
+  accept = 'image/*,application/pdf',
+  required = false,
+  placeholder = 'Upload Image or PDF',
+  hint = 'PNG, JPG, PDF · max 12 MB',
+}: {
+  file: File | null;
+  onChange: (file: File | null) => void;
+  accept?: string;
+  required?: boolean;
+  placeholder?: string;
+  hint?: string;
+}) {
+  const inputRef = useRef<HTMLInputElement>(null);
+
+  const fmtSize = (bytes: number) =>
+    bytes >= 1024 * 1024 ? `${(bytes / (1024 * 1024)).toFixed(1)} MB` : `${Math.max(1, Math.round(bytes / 1024))} KB`;
+
+  return (
+    <div className="relative">
+      <input
+        ref={inputRef}
+        type="file"
+        accept={accept}
+        required={required && !file}
+        className="sr-only"
+        onChange={(e) => onChange(e.target.files?.[0] ?? null)}
+      />
+      {file ? (
+        <div className="flex items-center justify-between gap-2 rounded-xl border border-[#2563EB]/40 bg-blue-50/60 px-3 py-2 text-xs">
+          <button
+            type="button"
+            onClick={() => inputRef.current?.click()}
+            className="flex items-center gap-2 min-w-0 text-left cursor-pointer"
+          >
+            <span className="h-6 w-6 rounded-lg bg-[#2563EB] text-white flex items-center justify-center shrink-0">
+              <FileText className="h-3.5 w-3.5" />
+            </span>
+            <span className="min-w-0">
+              <span className="block font-semibold text-[var(--text)] truncate max-w-[160px]">{file.name}</span>
+              <span className="block text-[10px] text-[var(--text-muted)]">{fmtSize(file.size)}</span>
+            </span>
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              onChange(null);
+              if (inputRef.current) inputRef.current.value = '';
+            }}
+            className="p-1 rounded-lg text-[var(--text-muted)] hover:bg-white hover:text-red-600 cursor-pointer shrink-0"
+            title="Remove file"
+          >
+            <X className="h-3.5 w-3.5" />
+          </button>
+        </div>
+      ) : (
+        <button
+          type="button"
+          onClick={() => inputRef.current?.click()}
+          className="w-full flex items-center gap-2.5 rounded-xl border border-dashed border-slate-300 bg-[var(--bg)]/50 hover:bg-blue-50/40 hover:border-[#2563EB] px-3 py-2 text-left transition cursor-pointer group"
+        >
+          <span className="h-7 w-7 rounded-lg bg-slate-100 group-hover:bg-[#2563EB] text-slate-600 group-hover:text-white flex items-center justify-center shrink-0 transition">
+            <Upload className="h-3.5 w-3.5" />
+          </span>
+          <span className="min-w-0">
+            <span className="block text-xs font-semibold text-[var(--text)] truncate">{placeholder}</span>
+            <span className="block text-[10px] text-[var(--text-muted)] truncate">{hint}</span>
+          </span>
+        </button>
       )}
     </div>
   );

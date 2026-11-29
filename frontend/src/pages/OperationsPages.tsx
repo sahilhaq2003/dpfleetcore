@@ -10,6 +10,7 @@ import {
   fieldInput,
   fieldLabel,
   fieldSelect,
+  FileUploadPicker,
   KpiStrip,
   PageHeader,
   primaryBtn,
@@ -573,9 +574,14 @@ export function BillsPage({ category }: { category: 'job' | 'gas' | 'other' }) {
               </label>
             </>
           )}
-          <div>
+          <div className="sm:col-span-2">
             <label className={fieldLabel}>{fr ? 'Reçu (Image/PDF)' : 'Receipt (Image/PDF)'}</label>
-            <input type="file" accept="image/*,application/pdf" className="text-xs" onChange={(e) => setFile(e.target.files?.[0] ?? null)} />
+            <FileUploadPicker
+              file={file}
+              onChange={setFile}
+              placeholder={fr ? 'Téléverser un reçu (Image ou PDF)' : 'Upload Receipt (Image or PDF)'}
+              hint={fr ? 'PNG, JPG, PDF · max 12 Mo' : 'PNG, JPG, PDF · max 12 MB'}
+            />
           </div>
           <div className="sm:col-span-4 flex justify-end gap-2 pt-2 border-t border-[var(--border)]">
             <button type="button" onClick={() => setFormOpen(false)} className={secondaryBtn}>{fr ? 'Annuler' : 'Cancel'}</button>
@@ -1262,7 +1268,13 @@ export function DocumentsPage() {
           </div>
           <div>
             <label className={fieldLabel}>{fr ? 'Fichier (Image / PDF, max 12 Mo)' : 'File (Image / PDF, max 12 MB)'}</label>
-            <input type="file" required accept="image/*,application/pdf" className="text-xs" onChange={(e) => setFile(e.target.files?.[0] ?? null)} />
+            <FileUploadPicker
+              file={file}
+              onChange={setFile}
+              required
+              placeholder={fr ? 'Choisir un fichier' : 'Choose Document'}
+              hint={fr ? 'PNG, JPG, PDF · max 12 Mo' : 'PNG, JPG, PDF · max 12 MB'}
+            />
           </div>
           <div>
             <button type="submit" className={`${primaryBtn} w-full`}><Upload className="h-3.5 w-3.5" />{fr ? 'Téléverser' : 'Upload'}</button>
