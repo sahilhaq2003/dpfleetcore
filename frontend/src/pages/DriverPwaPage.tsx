@@ -83,9 +83,9 @@ const GAS_CARDS = ['SuperPass', 'PETRO', 'AMEX', 'VISA', 'TD VISA', 'MasterCard'
 const WORKFLOW_STEPS = ['accepted', 'en_route', 'arrived', 'working', 'completed'] as const;
 
 const mobileInput =
-  'w-full rounded-2xl border border-zinc-200 bg-zinc-50 px-3.5 py-3 text-sm text-zinc-900 placeholder:text-zinc-400 focus:bg-white focus:outline-none focus:ring-2 focus:ring-zinc-700/20 focus:border-zinc-700 transition';
+  'block w-full min-w-0 max-w-full appearance-none rounded-xl border border-slate-200 bg-white px-3 py-2.5 text-sm text-slate-900 placeholder:text-slate-400 focus:bg-white focus:outline-none focus:ring-2 focus:ring-[#2563EB]/20 focus:border-[#2563EB] transition';
 const mobileSelect =
-  'w-full rounded-2xl border border-zinc-200 bg-white px-3.5 py-3 text-sm text-zinc-900 focus:outline-none focus:ring-2 focus:ring-zinc-700/20 focus:border-zinc-700 transition';
+  'block w-full min-w-0 max-w-full rounded-xl border border-slate-200 bg-white px-3 py-2.5 text-sm text-slate-900 focus:outline-none focus:ring-2 focus:ring-[#2563EB]/20 focus:border-[#2563EB] transition';
 
 export function DriverPwaPage({ standalone = false }: { standalone?: boolean }) {
   const { user, accessToken, clearSession, locale, setLocale } = useAuthStore();
@@ -369,7 +369,7 @@ export function DriverPwaPage({ standalone = false }: { standalone?: boolean }) 
         </header>
 
         {/* Scrollable Content */}
-        <main className="flex-1 px-4 pt-4 pb-28 space-y-4 overflow-y-auto no-scrollbar">
+        <main className="flex-1 px-4 pt-4 pb-36 space-y-4 overflow-y-auto no-scrollbar">
           <AnimatePresence>
             {toast && (
               <motion.div
@@ -776,37 +776,47 @@ export function DriverPwaPage({ standalone = false }: { standalone?: boolean }) 
                   </div>
 
                   {editLine && editLine.sheetId === s.id && (
-                    <form onSubmit={saveDayLine} className="rounded-2xl border border-[#2563EB]/30 bg-blue-50/40 p-3.5 space-y-2.5">
-                      <div className="font-bold text-xs text-[#0F172A]">{isFr ? 'Modifier' : 'Edit'} · {editLine.label}</div>
-                      <div className="grid grid-cols-2 gap-2">
-                        <label className="text-[11px] font-medium">
-                          {isFr ? 'Début' : 'Start'}
-                          <input type="time" required value={editLine.startTime} onChange={(e) => setEditLine({ ...editLine, startTime: e.target.value })} className={`${mobileInput} mt-1 py-2`} />
+                    <form onSubmit={saveDayLine} className="rounded-2xl border border-[#2563EB]/30 bg-slate-50/90 p-4 space-y-3 overflow-hidden">
+                      <div className="flex items-center justify-between border-b border-slate-200 pb-2">
+                        <div className="font-bold text-xs text-[#0F172A]">{isFr ? 'Modifier' : 'Edit'} · {editLine.label}</div>
+                        <span className="text-[10px] font-medium text-slate-500">
+                          {isFr ? '(Fin − Début) − Pause' : '(End − Start) − Break'}
+                        </span>
+                      </div>
+                      <div className="grid grid-cols-2 gap-3">
+                        <label className="block min-w-0 text-[11px] font-semibold text-slate-600">
+                          <span className="block mb-1">{isFr ? 'Début' : 'Start'}</span>
+                          <input type="time" required value={editLine.startTime} onChange={(e) => setEditLine({ ...editLine, startTime: e.target.value })} className={`${mobileInput} h-10`} />
                         </label>
-                        <label className="text-[11px] font-medium">
-                          {isFr ? 'Fin' : 'End'}
-                          <input type="time" required value={editLine.endTime} onChange={(e) => setEditLine({ ...editLine, endTime: e.target.value })} className={`${mobileInput} mt-1 py-2`} />
+                        <label className="block min-w-0 text-[11px] font-semibold text-slate-600">
+                          <span className="block mb-1">{isFr ? 'Fin' : 'End'}</span>
+                          <input type="time" required value={editLine.endTime} onChange={(e) => setEditLine({ ...editLine, endTime: e.target.value })} className={`${mobileInput} h-10`} />
                         </label>
-                        <label className="text-[11px] font-medium">
-                          {isFr ? 'Pause (min)' : 'Break (min)'}
-                          <input type="number" min={0} max={240} value={editLine.breakMinutes} onChange={(e) => setEditLine({ ...editLine, breakMinutes: Number(e.target.value) })} className={`${mobileInput} mt-1 py-2`} />
+                        <label className="block min-w-0 text-[11px] font-semibold text-slate-600">
+                          <span className="block mb-1">{isFr ? 'Pause (min)' : 'Break (min)'}</span>
+                          <input type="number" min={0} max={240} value={editLine.breakMinutes} onChange={(e) => setEditLine({ ...editLine, breakMinutes: Number(e.target.value) })} className={`${mobileInput} h-10`} />
                         </label>
-                        <label className="text-[11px] font-medium">
-                          {isFr ? 'Dépl. (h)' : 'Travel (h)'}
-                          <input type="number" step="0.25" min={0} max={24} value={editLine.travelHours} onChange={(e) => setEditLine({ ...editLine, travelHours: e.target.value })} className={`${mobileInput} mt-1 py-2`} />
+                        <label className="block min-w-0 text-[11px] font-semibold text-slate-600">
+                          <span className="block mb-1">{isFr ? 'Dépl. (h)' : 'Travel (h)'}</span>
+                          <input type="number" step="0.25" min={0} max={24} value={editLine.travelHours} onChange={(e) => setEditLine({ ...editLine, travelHours: e.target.value })} className={`${mobileInput} h-10`} />
                         </label>
                       </div>
-                      <input
-                        value={editLine.observations}
-                        onChange={(e) => setEditLine({ ...editLine, observations: e.target.value })}
-                        placeholder={isFr ? 'Observations…' : 'Observations…'}
-                        className={`${mobileInput} py-2`}
-                      />
-                      <div className="flex justify-end gap-2">
-                        <button type="button" onClick={() => setEditLine(null)} className="px-3 py-1.5 rounded-xl border border-zinc-200 bg-white text-xs font-semibold cursor-pointer">
+                      <div className="min-w-0">
+                        <label className="block mb-1 text-[11px] font-semibold text-slate-600">
+                          {isFr ? 'Observations' : 'Observations'}
+                        </label>
+                        <input
+                          value={editLine.observations}
+                          onChange={(e) => setEditLine({ ...editLine, observations: e.target.value })}
+                          placeholder={isFr ? 'Notes sur la journée…' : 'Daily notes…'}
+                          className={`${mobileInput} h-10`}
+                        />
+                      </div>
+                      <div className="grid grid-cols-2 gap-2.5 pt-1">
+                        <button type="button" onClick={() => setEditLine(null)} className="h-10 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-xs font-semibold text-slate-700 cursor-pointer">
                           {isFr ? 'Annuler' : 'Cancel'}
                         </button>
-                        <button type="submit" className="px-3.5 py-1.5 rounded-xl bg-[#2563EB] text-white text-xs font-bold cursor-pointer">
+                        <button type="submit" className="h-10 rounded-xl bg-[#2563EB] hover:bg-[#1D4ED8] text-white text-xs font-bold cursor-pointer shadow-xs">
                           {isFr ? 'Enregistrer' : 'Save Day'}
                         </button>
                       </div>

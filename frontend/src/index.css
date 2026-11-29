@@ -84,6 +84,18 @@ button:active:not(:disabled) {
   display: none;
 }
 
+/* iOS Safari date/time input overflow prevention across all mobile & desktop forms */
+input[type='date'],
+input[type='time'],
+input[type='datetime-local'] {
+  min-width: 0;
+  max-width: 100%;
+  width: 100%;
+  box-sizing: border-box;
+  -webkit-appearance: none;
+  appearance: none;
+}
+
 @media (prefers-reduced-motion: reduce) {
   html,
   .scroll-smooth-panel {
