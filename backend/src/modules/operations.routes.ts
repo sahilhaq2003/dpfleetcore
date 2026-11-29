@@ -669,10 +669,63 @@ operationsRouter.patch('/maintenance-records/:id', requireAuth, requireTenant, r
   try { const body = maintenanceInput.partial().parse(req.body); const recordId = id.parse(req.params.id); const found = await prisma.maintenanceRecord.findFirst({ where: { id: recordId, companyId: req.tenant!.companyId } }); if (!found) throw new AppError(404, 'MAINTENANCE_NOT_FOUND', 'maintenance.notFound'); const data: Prisma.MaintenanceRecordUpdateInput = { ...body, ...(body.serviceDate ? { serviceDate: new Date(`${body.serviceDate}T00:00:00.000Z`) } : {}), ...(body.nextServiceDate !== undefined ? { nextServiceDate: body.nextServiceDate ? new Date(`${body.nextServiceDate}T00:00:00.000Z`) : null } : {}), ...(body.unavailableStart !== undefined ? { unavailableStart: body.unavailableStart ? new Date(body.unavailableStart) : null } : {}), ...(body.unavailableEnd !== undefined ? { unavailableEnd: body.unavailableEnd ? new Date(body.unavailableEnd) : null } : {}) }; res.json(await prisma.maintenanceRecord.update({ where: { id: found.id }, data })); } catch (error) { next(error); }
 });
 
+operationsRouter.post('/live-map/ping', requireAuth, requireTenant, async (req, res, next) => {
+  try {
+    const companyId = req.tenant!.companyId;
+    const driverId = req.principal!.driverId;
+    if (!driverId) throw new AppError(403, 'DRIVER_ONLY', 'auth.driverOnly');
+
+    const body = z.object({
+      latitude: z.number().min(-90).max(90),
+      longitude: z.number().min(-180).max(180),
+      accuracyM: z.number().min(0).max(100_000).nullable().optional(),
+      jobId: id.nullable().optional(),
+      truckId: id.nullable().optional(),
+      source: z.enum(['BROWSER', 'NATIVE_BG', 'TIME_EVENT']).default('BROWSER'),
+    }).parse(req.body);
+
+    let resolvedJobId = body.jobId ?? null;
+    let resolvedTruckId = body.truckId ?? null;
+    if (!resolvedJobId || !resolvedTruckId) {
+      const activeJob = await prisma.job.findFirst({
+        where: {
+          companyId,
+          assignedDriverId: driverId,
+          status: { in: [AssignmentStatus.WORKING, AssignmentStatus.EN_ROUTE, AssignmentStatus.ARRIVED, AssignmentStatus.ACCEPTED, AssignmentStatus.ASSIGNED] },
+        },
+        orderBy: { updatedAt: 'desc' },
+        select: { id: true, assignedVehicleId: true },
+      });
+      if (!resolvedJobId && activeJob) resolvedJobId = activeJob.id;
+      if (!resolvedTruckId && activeJob?.assignedVehicleId) resolvedTruckId = activeJob.assignedVehicleId;
+    }
+
+    const ping = await prisma.gpsLocation.create({
+      data: {
+        id: ulid(),
+        companyId,
+        driverId,
+        assignmentId: resolvedJobId,
+        truckId: resolvedTruckId,
+        latitude: body.latitude.toFixed(6),
+        longitude: body.longitude.toFixed(6),
+        accuracyM: body.accuracyM != null ? body.accuracyM.toFixed(2) : null,
+        deviceAt: new Date(),
+        source: body.source,
+        idempotencyKey: ulid(),
+      },
+      select: { id: true, serverAt: true },
+    });
+
+    res.status(201).json({ ok: true, id: ping.id, serverAt: ping.serverAt.toISOString() });
+  } catch (error) { next(error); }
+});
+
 operationsRouter.get('/live-map', requireAuth, requireTenant, requireAbility('live_map'), async (req, res, next) => {
   try {
     const companyId = req.tenant!.companyId;
-    const [jobs, yard, drivers, trucks] = await Promise.all([
+    const since24h = new Date(Date.now() - 24 * 60 * 60 * 1000);
+    const [jobs, yard, drivers, trucks, recentPings] = await Promise.all([
       prisma.job.findMany({
         where: { companyId, status: { in: [AssignmentStatus.ASSIGNED, AssignmentStatus.ACCEPTED, AssignmentStatus.EN_ROUTE, AssignmentStatus.ARRIVED, AssignmentStatus.WORKING] } },
         include: { client: { select: { id: true, name: true } } },
@@ -681,9 +734,20 @@ operationsRouter.get('/live-map', requireAuth, requireTenant, requireAbility('li
       prisma.appSetting.findFirst({ where: { companyId, key: 'company_yard' } }),
       prisma.driver.findMany({ where: { companyId }, select: { id: true, fullName: true, phoneE164: true } }),
       prisma.truck.findMany({ where: { companyId, active: true }, select: { id: true, unitNumber: true, plate: true, status: true } }),
+      prisma.gpsLocation.findMany({
+        where: { companyId, serverAt: { gte: since24h } },
+        orderBy: { serverAt: 'desc' },
+        take: 300,
+      }),
     ]);
     const driverMap = new Map(drivers.map((d) => [d.id, d]));
     const truckMap = new Map(trucks.map((t) => [t.id, t]));
+    const jobByDriver = new Map<string, (typeof jobs)[number]>();
+    for (const j of jobs) {
+      if (j.assignedDriverId && !jobByDriver.has(j.assignedDriverId)) {
+        jobByDriver.set(j.assignedDriverId, j);
+      }
+    }
     const activeVehicleIds = new Set(jobs.map((j) => j.assignedVehicleId).filter(Boolean));
     const items = jobs.map((job) => ({
       id: job.id,
@@ -699,8 +763,59 @@ operationsRouter.get('/live-map', requireAuth, requireTenant, requireAbility('li
       coordinates: coordinatesFromGoogleMapsUrl(job.googleMapsUrl),
       navigationUrl: mapsNavigationUrl(job.location ?? '', job.googleMapsUrl),
     }));
+
+    // Deduplicate latest live GPS ping per driver
+    const seenDrivers = new Set<string>();
+    const liveDrivers: Array<{
+      driverId: string;
+      driverName: string;
+      phoneE164: string | null;
+      truckId: string | null;
+      truckUnit: string | null;
+      truckPlate: string | null;
+      jobId: string | null;
+      jobNumber: string | null;
+      jobStatus: string | null;
+      latitude: number;
+      longitude: number;
+      accuracyM: number | null;
+      updatedAt: string;
+      isOnline: boolean;
+      googleMapsUrl: string;
+    }> = [];
+    const nowMs = Date.now();
+    for (const ping of recentPings) {
+      if (seenDrivers.has(ping.driverId)) continue;
+      seenDrivers.add(ping.driverId);
+      const driver = driverMap.get(ping.driverId);
+      if (!driver) continue;
+      const activeJob = jobByDriver.get(ping.driverId);
+      const truckId = ping.truckId ?? activeJob?.assignedVehicleId ?? null;
+      const truck = truckId ? (truckMap.get(truckId) ?? null) : null;
+      const lat = Number(ping.latitude);
+      const lng = Number(ping.longitude);
+      if (!Number.isFinite(lat) || !Number.isFinite(lng)) continue;
+      liveDrivers.push({
+        driverId: driver.id,
+        driverName: driver.fullName,
+        phoneE164: driver.phoneE164 ?? null,
+        truckId,
+        truckUnit: truck?.unitNumber ?? null,
+        truckPlate: truck?.plate ?? null,
+        jobId: ping.assignmentId ?? activeJob?.id ?? null,
+        jobNumber: activeJob?.jobNumber ?? null,
+        jobStatus: activeJob ? activeJob.status.toLowerCase() : null,
+        latitude: lat,
+        longitude: lng,
+        accuracyM: ping.accuracyM != null ? Number(ping.accuracyM) : null,
+        updatedAt: ping.serverAt.toISOString(),
+        isOnline: nowMs - ping.serverAt.getTime() < 120_000,
+        googleMapsUrl: `https://www.google.com/maps/search/?api=1&query=${lat},${lng}`,
+      });
+    }
+
     const yardVehicles = trucks.filter((t) => !activeVehicleIds.has(t.id));
-    res.json({ yard: yard?.value ?? null, items, yardVehicles });
+    res.json({ yard: yard?.value ?? null, items, liveDrivers, yardVehicles });
   } catch (error) { next(error); }
 });
 

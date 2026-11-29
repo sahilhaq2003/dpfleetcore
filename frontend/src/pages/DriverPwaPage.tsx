@@ -1,4 +1,4 @@
-import { useEffect, useState, type FormEvent } from 'react';
+import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { useNavigate } from 'react-router';
 import { AnimatePresence, motion } from 'framer-motion';
 import {
@@ -23,7 +23,6 @@ import {
   Download,
   Smartphone,
   Share,
-  Loader2,
 } from 'lucide-react';
 import { apiFetch, ApiClientError } from '../services/api/client.ts';
 import { useLiveRefresh } from '../hooks/useLiveRefresh.ts';
@@ -140,6 +139,92 @@ export function DriverPwaPage({ standalone = false }: { standalone?: boolean }) 
   const [editLine, setEditLine] = useState<{ sheetId: string; lineId: string; label: string; startTime: string; endTime: string; breakMinutes: number; travelHours: string; observations: string } | null>(null);
   const [toast, setToast] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [gpsState, setGpsState] = useState<'starting' | 'live' | 'denied' | 'paused' | 'unsupported'>('starting');
+  const [gpsEnabled, setGpsEnabled] = useState(true);
+  const lastPingAtRef = useRef(0);
+  const lastCoordsRef = useRef<{ lat: number; lng: number; accuracy?: number } | null>(null);
+  const jobsRef = useRef<DriverJob[]>([]);
+  jobsRef.current = jobs;
+
+  async function sendGpsPing(lat: number, lng: number, accuracyM?: number, source: 'BROWSER' | 'TIME_EVENT' = 'BROWSER', jobIdOverride?: string) {
+    if (!accessToken) return;
+    const apiBase =
+      (import.meta.env.VITE_API_BASE_URL as string | undefined) ||
+      (import.meta.env.VITE_API_URL as string | undefined) ||
+      '';
+    const activeJob =
+      (jobIdOverride ? jobsRef.current.find((j) => j.id === jobIdOverride) : null) ??
+      jobsRef.current.find((j) => ['working', 'en_route', 'arrived', 'accepted', 'assigned'].includes(j.status));
+    try {
+      await fetch(`${apiBase}/api/v1/live-map/ping`, {
+        method: 'POST',
+        credentials: 'include',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${accessToken}`,
+        },
+        body: JSON.stringify({
+          latitude: lat,
+          longitude: lng,
+          accuracyM: accuracyM ?? null,
+          jobId: activeJob?.id ?? null,
+          truckId: activeJob?.assignedVehicle?.id ?? null,
+          source,
+        }),
+      });
+    } catch {
+      /* ignore transient offline GPS ping errors */
+    }
+  }
+
+  useEffect(() => {
+    if (!accessToken) return;
+    if (!gpsEnabled) {
+      setGpsState('paused');
+      return;
+    }
+    if (typeof navigator === 'undefined' || !navigator.geolocation) {
+      setGpsState('unsupported');
+      return;
+    }
+
+    setGpsState('starting');
+    const watchId = navigator.geolocation.watchPosition(
+      (pos) => {
+        const lat = pos.coords.latitude;
+        const lng = pos.coords.longitude;
+        const acc = Number.isFinite(pos.coords.accuracy) ? pos.coords.accuracy : undefined;
+        lastCoordsRef.current = { lat, lng, accuracy: acc };
+        setGpsState('live');
+        const now = Date.now();
+        if (now - lastPingAtRef.current >= 15_000) {
+          lastPingAtRef.current = now;
+          void sendGpsPing(lat, lng, acc, 'BROWSER');
+        }
+      },
+      (err) => {
+        if (err.code === err.PERMISSION_DENIED) {
+          setGpsState('denied');
+        }
+      },
+      { enableHighAccuracy: true, maximumAge: 10_000, timeout: 15_000 },
+    );
+
+    // Heartbeat every 20s using latest coordinates so admin map keeps driver online
+    const heartbeat = window.setInterval(() => {
+      if (document.visibilityState !== 'visible') return;
+      const cur = lastCoordsRef.current;
+      if (cur && Date.now() - lastPingAtRef.current >= 18_000) {
+        lastPingAtRef.current = Date.now();
+        void sendGpsPing(cur.lat, cur.lng, cur.accuracy, 'BROWSER');
+      }
+    }, 20_000);
+
+    return () => {
+      navigator.geolocation.clearWatch(watchId);
+      window.clearInterval(heartbeat);
+    };
+  }, [accessToken, gpsEnabled]);
 
   function showToast(msg: string) {
     setToast(msg);
@@ -186,6 +271,10 @@ export function DriverPwaPage({ standalone = false }: { standalone?: boolean }) 
       });
       setStepNote((prev) => ({ ...prev, [job.id]: '' }));
       setNoteOpenId(null);
+      if (lastCoordsRef.current) {
+        lastPingAtRef.current = Date.now();
+        void sendGpsPing(lastCoordsRef.current.lat, lastCoordsRef.current.lng, lastCoordsRef.current.accuracy, 'TIME_EVENT', job.id);
+      }
       showToast(`${job.jobNumber} → ${job.nextDriverStatus.replace('_', ' ')}`);
       await loadAll();
     } catch (err) {
@@ -412,9 +501,35 @@ export function DriverPwaPage({ standalone = false }: { standalone?: boolean }) 
               </div>
               <div className="min-w-0">
                 <div className="font-bold text-sm truncate">{user?.displayName ?? 'Driver'}</div>
-                <div className="text-[11px] text-zinc-300 flex items-center gap-1.5">
-                  <span className="h-2 w-2 rounded-full bg-emerald-400" />
-                  <span>{isFr ? 'Portail Chauffeur' : 'Driver Portal'}</span>
+                <div className="text-[11px] text-zinc-300 flex items-center gap-1.5 flex-wrap">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      if (gpsState === 'denied') {
+                        showToast(isFr ? 'Activez la localisation dans les réglages du navigateur.' : 'Please allow Location access in your browser/phone settings.');
+                      } else {
+                        setGpsEnabled((v) => !v);
+                      }
+                    }}
+                    className={`inline-flex items-center gap-1.5 rounded-full px-2 py-0.5 text-[10px] font-semibold cursor-pointer ${
+                      gpsState === 'live'
+                        ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-400/30'
+                        : gpsState === 'denied'
+                          ? 'bg-amber-500/20 text-amber-200 border border-amber-400/30'
+                          : 'bg-white/10 text-zinc-300 border border-white/15'
+                    }`}
+                  >
+                    <span className={`h-1.5 w-1.5 rounded-full ${gpsState === 'live' ? 'bg-emerald-400 animate-pulse' : gpsState === 'denied' ? 'bg-amber-400' : 'bg-zinc-400'}`} />
+                    <span>
+                      {gpsState === 'live'
+                        ? 'GPS Live'
+                        : gpsState === 'denied'
+                          ? (isFr ? 'Activer GPS' : 'Enable GPS')
+                          : gpsState === 'paused'
+                            ? (isFr ? 'GPS en pause' : 'GPS Paused')
+                            : (isFr ? 'GPS…' : 'GPS…')}
+                    </span>
+                  </button>
                 </div>
               </div>
             </div>
@@ -639,14 +754,7 @@ export function DriverPwaPage({ standalone = false }: { standalone?: boolean }) 
                 );
               })}
 
-              {loading && jobs.length === 0 && (
-                <div className="rounded-3xl border border-zinc-200 bg-white p-10 flex flex-col items-center justify-center gap-2.5 text-xs text-zinc-500">
-                  <Loader2 className="h-7 w-7 animate-spin text-[#2563EB]" />
-                  <span>{isFr ? 'Chargement des travaux…' : 'Loading assigned jobs…'}</span>
-                </div>
-              )}
-
-              {!loading && filteredJobs.length === 0 && (
+              {filteredJobs.length === 0 && (
                 <div className="rounded-3xl border border-zinc-200 bg-white p-10 text-center space-y-2">
                   <Truck className="h-8 w-8 mx-auto text-zinc-300" />
                   <div className="font-bold text-sm text-zinc-700">{isFr ? 'Aucun travail trouvé' : 'No jobs in this view'}</div>

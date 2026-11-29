@@ -1122,6 +1122,33 @@ interface MapItem {
   coordinates: { latitude: number; longitude: number } | null;
 }
 
+interface LiveDriverPin {
+  driverId: string;
+  driverName: string;
+  phoneE164: string | null;
+  truckId: string | null;
+  truckUnit: string | null;
+  truckPlate: string | null;
+  jobId: string | null;
+  jobNumber: string | null;
+  jobStatus: string | null;
+  latitude: number;
+  longitude: number;
+  accuracyM: number | null;
+  updatedAt: string;
+  isOnline: boolean;
+  googleMapsUrl: string;
+}
+
+function timeAgoLabel(iso: string, fr: boolean): string {
+  const diffSec = Math.max(0, Math.floor((Date.now() - new Date(iso).getTime()) / 1000));
+  if (diffSec < 60) return fr ? `il y a ${diffSec}s` : `${diffSec}s ago`;
+  const diffMin = Math.floor(diffSec / 60);
+  if (diffMin < 60) return fr ? `il y a ${diffMin} min` : `${diffMin}m ago`;
+  const diffHr = Math.floor(diffMin / 60);
+  return fr ? `il y a ${diffHr} h` : `${diffHr}h ago`;
+}
+
 export function LiveMapPage() {
   const { accessToken, locale } = useAuthStore();
   const fr = locale === 'fr-CA';
@@ -1131,14 +1158,17 @@ export function LiveMapPage() {
   const gMap = useRef<any>(null);
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const gMarkers = useRef<Array<{ id: string; marker: any; info: any }>>([]);
+  const hasAutoFitRef = useRef(false);
   const [mapEngine, setMapEngine] = useState<'google' | 'maplibre'>('google');
   const [items, setItems] = useState<MapItem[]>([]);
+  const [liveDrivers, setLiveDrivers] = useState<LiveDriverPin[]>([]);
   const [yardVehicles, setYardVehicles] = useState<Array<{ id: string; unitNumber: string; plate: string; status: string }>>([]);
 
   async function loadMap() {
     if (!accessToken) return;
-    const r = await apiFetch<{ items: MapItem[]; yardVehicles?: typeof yardVehicles }>('/api/v1/live-map', { token: accessToken });
+    const r = await apiFetch<{ items: MapItem[]; liveDrivers?: LiveDriverPin[]; yardVehicles?: typeof yardVehicles }>('/api/v1/live-map', { token: accessToken });
     setItems(r.items);
+    setLiveDrivers(r.liveDrivers ?? []);
     setYardVehicles(r.yardVehicles ?? []);
   }
 
@@ -1146,7 +1176,7 @@ export function LiveMapPage() {
     void loadMap();
   }, [accessToken]);
 
-  useLiveRefresh(loadMap, 12_000, Boolean(accessToken));
+  useLiveRefresh(loadMap, 8_000, Boolean(accessToken));
 
   useEffect(() => {
     let cancelled = false;
@@ -1190,10 +1220,58 @@ export function LiveMapPage() {
       gMarkers.current.forEach((entry) => entry.marker.setMap(null));
       gMarkers.current = [];
       const bounds = new g.LatLngBounds();
+      let pinCount = 0;
 
+      // 1. Live Fleet / Driver GPS Pins (Green = online <2m, Blue = recent)
+      for (const d of liveDrivers) {
+        const pos = { lat: d.latitude, lng: d.longitude };
+        bounds.extend(pos);
+        pinCount += 1;
+        const badgeText = d.truckUnit || d.driverName.slice(0, 2).toUpperCase();
+        const marker = new g.Marker({
+          position: pos,
+          map: gMap.current,
+          zIndex: 1000,
+          title: `${d.driverName}${d.truckUnit ? ` · ${d.truckUnit}` : ''} (${d.isOnline ? 'LIVE' : 'Recent'})`,
+          icon: {
+            path: g.SymbolPath.CIRCLE,
+            scale: 13,
+            fillColor: d.isOnline ? '#10B981' : '#2563EB',
+            fillOpacity: 1,
+            strokeColor: '#FFFFFF',
+            strokeWeight: 3,
+          },
+          label: {
+            text: badgeText.slice(0, 4),
+            color: '#FFFFFF',
+            fontSize: '9px',
+            fontWeight: '700',
+          },
+        });
+        const info = new g.InfoWindow({
+          content: `<div style="font-family:Inter,sans-serif;font-size:12px;color:#0F172A;max-width:240px;line-height:1.45">
+            <div style="display:flex;align-items:center;gap:6px">
+              <span style="display:inline-block;width:8px;height:8px;border-radius:9999px;background:${d.isOnline ? '#10B981' : '#2563EB'}"></span>
+              <span style="font-weight:800">${d.driverName}</span>
+            </div>
+            <div style="color:#334155;font-size:11px;margin-top:3px;font-weight:600">${d.truckUnit ? `🚛 ${d.truckUnit}${d.truckPlate ? ` (${d.truckPlate})` : ''}` : '📱 Driver Mobile GPS'}</div>
+            ${d.jobNumber ? `<div style="color:#2563EB;font-size:11px;font-family:monospace;margin-top:2px">${d.jobNumber} · ${(d.jobStatus ?? '').toUpperCase()}</div>` : ''}
+            <div style="color:#64748B;font-size:10px;margin-top:4px">${d.isOnline ? 'LIVE GPS' : 'Last GPS'} · ${timeAgoLabel(d.updatedAt, fr)}${d.accuracyM ? ` · ±${Math.round(d.accuracyM)}m` : ''}</div>
+            <a href="${d.googleMapsUrl}" target="_blank" rel="noreferrer" style="display:inline-block;margin-top:6px;color:#2563EB;font-weight:700;text-decoration:none">Open in Google Maps →</a>
+          </div>`,
+        });
+        marker.addListener('click', () => {
+          gMarkers.current.forEach((e) => e.info.close());
+          info.open(gMap.current, marker);
+        });
+        gMarkers.current.push({ id: `driver:${d.driverId}`, marker, info });
+      }
+
+      // 2. Active Job Destination Pins
       for (const x of pinned) {
         const pos = { lat: x.coordinates!.latitude, lng: x.coordinates!.longitude };
         bounds.extend(pos);
+        pinCount += 1;
         const marker = new g.Marker({
           position: pos,
           map: gMap.current,
@@ -1215,25 +1293,54 @@ export function LiveMapPage() {
         gMarkers.current.push({ id: x.id, marker, info });
       }
 
-      if (pinned.length === 1) {
-        gMap.current.setCenter({ lat: pinned[0]!.coordinates!.latitude, lng: pinned[0]!.coordinates!.longitude });
-        gMap.current.setZoom(13);
-      } else if (pinned.length > 1) {
-        gMap.current.fitBounds(bounds, 50);
+      if (!hasAutoFitRef.current && pinCount > 0) {
+        hasAutoFitRef.current = true;
+        if (pinCount === 1) {
+          const only = liveDrivers[0]
+            ? { lat: liveDrivers[0].latitude, lng: liveDrivers[0].longitude }
+            : { lat: pinned[0]!.coordinates!.latitude, lng: pinned[0]!.coordinates!.longitude };
+          gMap.current.setCenter(only);
+          gMap.current.setZoom(14);
+        } else {
+          gMap.current.fitBounds(bounds, 50);
+        }
       }
       return;
     }
 
     if (mlMap.current) {
-      const markers = pinned.map((x) =>
+      const jobMarkers = pinned.map((x) =>
         new maplibregl.Marker()
           .setLngLat([x.coordinates!.longitude, x.coordinates!.latitude])
           .setPopup(new maplibregl.Popup().setText(`${x.jobNumber} · ${x.status} · ${x.driver?.fullName ?? ''}`))
           .addTo(mlMap.current!),
       );
-      return () => markers.forEach((m) => m.remove());
+      const driverMarkers = liveDrivers.map((d) =>
+        new maplibregl.Marker({ color: d.isOnline ? '#10B981' : '#2563EB' })
+          .setLngLat([d.longitude, d.latitude])
+          .setPopup(new maplibregl.Popup().setText(`${d.driverName}${d.truckUnit ? ` · ${d.truckUnit}` : ''}`))
+          .addTo(mlMap.current!),
+      );
+      return () => {
+        jobMarkers.forEach((m) => m.remove());
+        driverMarkers.forEach((m) => m.remove());
+      };
     }
-  }, [items, mapEngine]);
+  }, [items, liveDrivers, mapEngine]);
+
+  function focusDriverOnMap(d: LiveDriverPin) {
+    if (mapEngine === 'google' && gMap.current) {
+      gMap.current.panTo({ lat: d.latitude, lng: d.longitude });
+      gMap.current.setZoom(15);
+      const found = gMarkers.current.find((m) => m.id === `driver:${d.driverId}`);
+      if (found) {
+        gMarkers.current.forEach((e) => e.info.close());
+        found.info.open(gMap.current, found.marker);
+      }
+    } else if (mlMap.current) {
+      mlMap.current.flyTo({ center: [d.longitude, d.latitude], zoom: 14 });
+    }
+  }
 
   function focusJobOnMap(job: MapItem) {
     if (!job.coordinates) return;
@@ -1250,20 +1357,91 @@ export function LiveMapPage() {
     }
   }
 
+  const onlineDriverCount = liveDrivers.filter((d) => d.isOnline).length;
+
   return (
     <div className="space-y-5 max-w-7xl mx-auto">
       <PageHeader
-        title={fr ? 'Carte des chantiers & cour' : 'Live Map (Job Destinations & Yard)'}
+        title={fr ? 'Carte en direct — Flotte GPS & Chantiers' : 'Live Fleet Tracking & Job Map'}
         subtitle={
-          mapEngine === 'google'
-            ? fr ? 'Propulsé par Google Maps — cliquez sur un chantier pour centrer la carte.' : 'Powered by Google Maps — click any job card to focus on the map.'
-            : fr ? 'Positionnement des destinations via URL Google Maps et véhicules à la cour.' : 'Plots active job destinations from Google Maps URLs and idle yard vehicles.'
+          fr
+            ? `${onlineDriverCount} chauffeur(s) GPS en direct · cliquez sur un camion ou chantier pour centrer la carte.`
+            : `${onlineDriverCount} live driver(s) sharing GPS · click any truck or job card to focus on the map.`
         }
       />
-      <div ref={container} className="h-[52vh] rounded-2xl border border-[var(--border)] overflow-hidden shadow-2xs" />
+      <div className="relative">
+        <div ref={container} className="h-[52vh] rounded-2xl border border-[var(--border)] overflow-hidden shadow-2xs" />
+        <div className="pointer-events-none absolute bottom-3 left-3 flex flex-wrap items-center gap-2 rounded-xl bg-white/95 dark:bg-slate-900/95 px-3 py-1.5 text-[11px] font-semibold shadow-md border border-[var(--border)]">
+          <span className="inline-flex items-center gap-1.5"><span className="h-2.5 w-2.5 rounded-full bg-emerald-500" /> {fr ? 'Flotte en direct' : 'Live Truck / Driver'}</span>
+          <span className="inline-flex items-center gap-1.5"><span className="h-2.5 w-2.5 rounded-full bg-[#2563EB]" /> {fr ? 'Position récente' : 'Recent GPS'}</span>
+          <span className="inline-flex items-center gap-1.5"><span className="h-2.5 w-2.5 rounded-full bg-red-500" /> {fr ? 'Chantier' : 'Job Site'}</span>
+        </div>
+      </div>
+
+      {/* Live Fleet & Drivers GPS Strip */}
+      <div className="space-y-2.5">
+        <div className="flex items-center justify-between">
+          <h2 className="text-sm font-bold flex items-center gap-2">
+            <span className="h-2 w-2 rounded-full bg-emerald-500 animate-pulse" />
+            {fr ? 'Flotte & Chauffeurs en direct (GPS mobile)' : 'Live Fleet & Drivers (Mobile GPS)'} ({liveDrivers.length})
+          </h2>
+          <span className="text-[11px] text-[var(--text-muted)]">
+            {fr ? 'Actualisation auto 8s' : 'Auto-updating every 8s'}
+          </span>
+        </div>
+        {liveDrivers.length === 0 ? (
+          <div className="rounded-2xl border border-dashed border-[var(--border)] bg-[var(--surface)] p-4 text-xs text-[var(--text-muted)]">
+            {fr
+              ? 'Aucune position GPS mobile reçue au cours des dernières 24 heures. Dès qu’un chauffeur ouvre son application mobile avec la localisation activée, son camion apparaît ici en temps réel.'
+              : 'No live mobile GPS pings received yet in the last 24 hours. As soon as a driver opens the Driver App with Location enabled, their live truck location appears here automatically.'}
+          </div>
+        ) : (
+          <div className="grid sm:grid-cols-2 lg:grid-cols-3 gap-2.5">
+            {liveDrivers.map((d) => (
+              <div
+                key={d.driverId}
+                onClick={() => focusDriverOnMap(d)}
+                className="rounded-2xl border border-[var(--border)] bg-[var(--surface)] hover:border-emerald-500/60 p-3.5 text-xs space-y-1.5 shadow-2xs cursor-pointer transition"
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-2 min-w-0">
+                    <span className={`h-2.5 w-2.5 rounded-full shrink-0 ${d.isOnline ? 'bg-emerald-500 animate-pulse' : 'bg-blue-500'}`} />
+                    <strong className="truncate">{d.driverName}</strong>
+                  </div>
+                  <span className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${d.isOnline ? 'bg-emerald-100 text-emerald-700' : 'bg-slate-100 text-slate-600'}`}>
+                    {d.isOnline ? 'LIVE' : timeAgoLabel(d.updatedAt, fr)}
+                  </span>
+                </div>
+                <div className="text-[11px] font-medium text-[var(--text)]">
+                  {d.truckUnit ? `${d.truckUnit}${d.truckPlate ? ` (${d.truckPlate})` : ''}` : (fr ? 'Mobile Chauffeur' : 'Driver Mobile')}
+                  {d.jobNumber && (
+                    <span className="ml-1.5 font-mono text-[#2563EB]">· {d.jobNumber}</span>
+                  )}
+                </div>
+                <div className="flex items-center justify-between text-[11px] text-[var(--text-muted)]">
+                  <span className="font-mono">
+                    {d.latitude.toFixed(4)}, {d.longitude.toFixed(4)}
+                    {d.accuracyM ? ` (±${Math.round(d.accuracyM)}m)` : ''}
+                  </span>
+                  <a
+                    href={d.googleMapsUrl}
+                    target="_blank"
+                    rel="noreferrer"
+                    onClick={(e) => e.stopPropagation()}
+                    className="inline-flex items-center gap-1 text-[var(--primary)] font-semibold hover:underline"
+                  >
+                    <ExternalLink className="h-3 w-3" /> Maps
+                  </a>
+                </div>
+              </div>
+            ))}
+          </div>
+        )}
+      </div>
+
       <div className="grid lg:grid-cols-3 gap-4">
         <div className="lg:col-span-2 space-y-2.5">
-          <h2 className="text-sm font-bold">{fr ? 'Travaux actifs' : 'Active Jobs'} ({items.length})</h2>
+          <h2 className="text-sm font-bold">{fr ? 'Chantiers actifs' : 'Active Job Destinations'} ({items.length})</h2>
           <div className="grid sm:grid-cols-2 gap-2.5">
             {items.map((x) => (
               <div

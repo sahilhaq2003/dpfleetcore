@@ -1,15 +1,24 @@
 import { useEffect, useState } from 'react';
+import { useLocation } from 'react-router';
 import { Loader2 } from 'lucide-react';
 import { subscribeApiLoading } from '../../services/api/client.ts';
+import { useAuthStore } from '../../stores/authStore.ts';
 
 /**
  * Subtle global loading bar + spinning icon whenever live content is loading.
- * Never blocks interaction or reloads the page.
+ * Hidden inside the Driver Mobile App to keep the cab UI distraction-free.
  */
 export function LiveLoadingIndicator() {
+  const { pathname } = useLocation();
+  const userRole = useAuthStore((s) => s.user?.role);
+  const isDriverApp = userRole === 'driver' || pathname.endsWith('/driver') || pathname.includes('/driver/');
   const [visible, setVisible] = useState(false);
 
   useEffect(() => {
+    if (isDriverApp) {
+      setVisible(false);
+      return;
+    }
     let hideTimer: number | null = null;
     return subscribeApiLoading((isLoading) => {
       if (isLoading) {
@@ -25,9 +34,9 @@ export function LiveLoadingIndicator() {
         }, 180);
       }
     });
-  }, []);
+  }, [isDriverApp]);
 
-  if (!visible) return null;
+  if (isDriverApp || !visible) return null;
 
   return (
     <div className="pointer-events-none fixed inset-x-0 top-0 z-[70]" aria-live="polite" aria-label="Loading content">
