@@ -23,6 +23,7 @@ import {
   Download,
   Smartphone,
   Share,
+  Loader2,
 } from 'lucide-react';
 import { apiFetch, ApiClientError } from '../services/api/client.ts';
 import { useLiveRefresh } from '../hooks/useLiveRefresh.ts';
@@ -638,7 +639,14 @@ export function DriverPwaPage({ standalone = false }: { standalone?: boolean }) 
                 );
               })}
 
-              {filteredJobs.length === 0 && (
+              {loading && jobs.length === 0 && (
+                <div className="rounded-3xl border border-zinc-200 bg-white p-10 flex flex-col items-center justify-center gap-2.5 text-xs text-zinc-500">
+                  <Loader2 className="h-7 w-7 animate-spin text-[#2563EB]" />
+                  <span>{isFr ? 'Chargement des travaux…' : 'Loading assigned jobs…'}</span>
+                </div>
+              )}
+
+              {!loading && filteredJobs.length === 0 && (
                 <div className="rounded-3xl border border-zinc-200 bg-white p-10 text-center space-y-2">
                   <Truck className="h-8 w-8 mx-auto text-zinc-300" />
                   <div className="font-bold text-sm text-zinc-700">{isFr ? 'Aucun travail trouvé' : 'No jobs in this view'}</div>

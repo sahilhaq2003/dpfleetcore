@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { useNavigate } from 'react-router';
-import { Truck, CheckCircle2, Wrench, AlertTriangle, FileCheck2, Download, Plus, MapPin, RefreshCw, Activity, CalendarRange } from 'lucide-react';
+import { Truck, CheckCircle2, Wrench, AlertTriangle, FileCheck2, Download, Plus, MapPin, RefreshCw, Activity, CalendarRange, Loader2 } from 'lucide-react';
 import { ResponsiveContainer, BarChart, Bar, XAxis, YAxis, Tooltip } from 'recharts';
 import { apiFetch } from '../services/api/client.ts';
 import { useLiveRefresh } from '../hooks/useLiveRefresh.ts';
@@ -123,6 +123,15 @@ export function DashboardPage() {
   });
 
   const jobChartData = Object.entries(overview?.jobsByStatus ?? {}).map(([status, count]) => ({ status, count }));
+
+  if (loading && !overview) {
+    return (
+      <div className="flex flex-col items-center justify-center py-24 gap-3 text-xs text-[var(--text-muted)]">
+        <Loader2 className="h-7 w-7 animate-spin text-[#2563EB]" />
+        <span>{isFr ? 'Chargement du tableau de bord…' : 'Loading dashboard…'}</span>
+      </div>
+    );
+  }
 
   return (
     <div className="space-y-4 sm:space-y-6 max-w-7xl mx-auto">

@@ -14,6 +14,7 @@ import {
   Trash2,
   Search,
   X,
+  Loader2,
 } from 'lucide-react';
 import { apiFetch, ApiClientError } from '../services/api/client.ts';
 import { useLiveRefresh } from '../hooks/useLiveRefresh.ts';
@@ -92,6 +93,7 @@ export function DispatchPage() {
   const [overrideReason, setOverrideReason] = useState('');
   const [error, setError] = useState<string | null>(null);
   const [toast, setToast] = useState<string | null>(null);
+  const [initialLoading, setInitialLoading] = useState(true);
 
   // Create/Edit job form state
   const [title, setTitle] = useState('');
@@ -128,6 +130,7 @@ export function DispatchPage() {
     setDrivers(dRes.items);
     setTrucks(tRes.items);
     if (!clientId && cRes.items[0]) setClientId(cRes.items[0].id);
+    setInitialLoading(false);
   }
 
   useEffect(() => {
@@ -364,6 +367,13 @@ export function DispatchPage() {
       )}
 
       {/* Mobile Job Cards (hidden on md+ desktop) */}
+      {initialLoading ? (
+        <div className="rounded-xl border border-[var(--border)] bg-[var(--surface)] p-12 flex flex-col items-center justify-center gap-2.5 text-xs text-[var(--text-muted)]">
+          <Loader2 className="h-6 w-6 animate-spin text-[#2563EB]" />
+          <span>{isFr ? 'Chargement des travaux…' : 'Loading jobs…'}</span>
+        </div>
+      ) : (
+      <>
       <div className="md:hidden space-y-3">
         {filtered.map((job) => {
           const actions = staffActionsFor(job);
@@ -599,6 +609,8 @@ export function DispatchPage() {
           </tbody>
         </table>
       </div>
+      </>
+      )}
 
       {/* Create / Edit Modal */}
       {createOpen && (

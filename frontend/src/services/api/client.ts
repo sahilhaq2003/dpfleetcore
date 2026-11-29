@@ -28,6 +28,21 @@ export class ApiClientError extends Error {
 }
 
 let inflightRefresh: Promise<string | null> | null = null;
+let activeRequests = 0;
+const loadingListeners = new Set<(loading: boolean) => void>();
+
+function notifyLoading() {
+  const isLoading = activeRequests > 0;
+  for (const listener of loadingListeners) listener(isLoading);
+}
+
+export function subscribeApiLoading(listener: (loading: boolean) => void): () => void {
+  loadingListeners.add(listener);
+  listener(activeRequests > 0);
+  return () => {
+    loadingListeners.delete(listener);
+  };
+}
 
 async function tryRefreshAccessToken(): Promise<string | null> {
   if (!inflightRefresh) {
@@ -71,26 +86,33 @@ export async function apiFetch<T>(
       },
     });
 
-  let res = await doRequest(token);
+  activeRequests += 1;
+  notifyLoading();
+  try {
+    let res = await doRequest(token);
 
-  // If access token expired (401), automatically refresh once using cookie or persisted driver refreshToken
-  const isAuthEndpoint = path.startsWith('/api/v1/auth/login') || path.startsWith('/api/v1/auth/refresh');
-  if (res.status === 401 && token && !isAuthEndpoint) {
-    const freshToken = await tryRefreshAccessToken();
-    if (freshToken) {
-      res = await doRequest(freshToken);
-    } else if (useAuthStore.getState().user?.role !== 'driver') {
-      // Never auto-logout a driver on mobile; drivers only log out via explicit Sign Out button
-      useAuthStore.getState().clearSession();
+    // If access token expired (401), automatically refresh once using cookie or persisted driver refreshToken
+    const isAuthEndpoint = path.startsWith('/api/v1/auth/login') || path.startsWith('/api/v1/auth/refresh');
+    if (res.status === 401 && token && !isAuthEndpoint) {
+      const freshToken = await tryRefreshAccessToken();
+      if (freshToken) {
+        res = await doRequest(freshToken);
+      } else if (useAuthStore.getState().user?.role !== 'driver') {
+        // Never auto-logout a driver on mobile; drivers only log out via explicit Sign Out button
+        useAuthStore.getState().clearSession();
+      }
     }
-  }
 
-  if (res.status === 204) return undefined as T;
+    if (res.status === 204) return undefined as T;
 
-  const data = (await res.json().catch(() => null)) as T | ApiErrorPayload | null;
-  if (!res.ok) {
-    const err = (data as ApiErrorPayload | null)?.error;
-    throw new ApiClientError(res.status, err?.code ?? 'HTTP_ERROR', err?.messageKey ?? `HTTP ${res.status}`);
+    const data = (await res.json().catch(() => null)) as T | ApiErrorPayload | null;
+    if (!res.ok) {
+      const err = (data as ApiErrorPayload | null)?.error;
+      throw new ApiClientError(res.status, err?.code ?? 'HTTP_ERROR', err?.messageKey ?? `HTTP ${res.status}`);
+    }
+    return data as T;
+  } finally {
+    activeRequests = Math.max(0, activeRequests - 1);
+    notifyLoading();
   }
-  return data as T;
 }
