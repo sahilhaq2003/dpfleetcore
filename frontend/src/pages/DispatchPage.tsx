@@ -579,6 +579,7 @@ export function DispatchPage() {
                 <LocationSearchInput
                   required
                   value={location}
+                  googleMapsUrl={googleMapsUrl}
                   onChange={setLocation}
                   onSelectPlace={(p) => {
                     if (p.googleMapsUrl) setGoogleMapsUrl(p.googleMapsUrl);

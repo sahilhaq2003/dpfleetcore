@@ -250,6 +250,7 @@ export function ClientRequestsPage({ portal = false }: { portal?: boolean }) {
             <LocationSearchInput
               required
               value={form.location}
+              googleMapsUrl={form.googleMapsUrl}
               onChange={(val) => setForm({ ...form, location: val })}
               onSelectPlace={(p) => setForm((prev) => ({ ...prev, location: p.address || prev.location, googleMapsUrl: p.googleMapsUrl || prev.googleMapsUrl }))}
               placeholder={fr ? 'Rechercher une adresse…' : 'Search site address…'}
