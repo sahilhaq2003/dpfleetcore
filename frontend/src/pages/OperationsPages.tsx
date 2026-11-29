@@ -5,6 +5,8 @@ import { Download, Printer, ExternalLink, Upload, CheckCircle2, FileText, Shield
 import { apiFetch, ApiClientError } from '../services/api/client.ts';
 import { useAuthStore } from '../stores/authStore.ts';
 import { StatusBadge } from '../components/ui/StatusBadge.tsx';
+import { LocationSearchInput } from '../components/ui/LocationSearchInput.tsx';
+import { loadGoogleMaps } from '../utils/googleMaps.ts';
 import {
   CollapsibleFormPanel,
   fieldInput,
@@ -244,8 +246,15 @@ export function ClientRequestsPage({ portal = false }: { portal?: boolean }) {
             <input type="time" className={fieldInput} value={form.requestedTime} onChange={(e) => setForm({ ...form, requestedTime: e.target.value })} />
           </div>
           <div>
-            <label className={fieldLabel}>{fr ? 'Lieu / Chantier *' : 'Location / Site *'}</label>
-            <input required className={fieldInput} value={form.location} onChange={(e) => setForm({ ...form, location: e.target.value })} />
+            <label className={fieldLabel}>{fr ? 'Lieu / Chantier * (recherche Google)' : 'Location / Site * (Google Search)'}</label>
+            <LocationSearchInput
+              required
+              value={form.location}
+              onChange={(val) => setForm({ ...form, location: val })}
+              onSelectPlace={(p) => setForm((prev) => ({ ...prev, location: p.address || prev.location, googleMapsUrl: p.googleMapsUrl || prev.googleMapsUrl }))}
+              placeholder={fr ? 'Rechercher une adresse…' : 'Search site address…'}
+              className="rounded-xl border border-[var(--border)] bg-[var(--bg)]/50 py-2 text-xs text-[var(--text)] placeholder:text-[var(--text-muted)] focus:bg-[var(--surface)] focus:outline-none focus:ring-2 focus:ring-[var(--primary)]/20 focus:border-[var(--primary)] transition"
+            />
           </div>
           <div className="sm:col-span-3">
             <label className={fieldLabel}>Google Maps URL</label>
@@ -1115,7 +1124,12 @@ export function LiveMapPage() {
   const { accessToken, locale } = useAuthStore();
   const fr = locale === 'fr-CA';
   const container = useRef<HTMLDivElement>(null);
-  const map = useRef<maplibregl.Map | null>(null);
+  const mlMap = useRef<maplibregl.Map | null>(null);
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const gMap = useRef<any>(null);
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const gMarkers = useRef<Array<{ id: string; marker: any; info: any }>>([]);
+  const [mapEngine, setMapEngine] = useState<'google' | 'maplibre'>('google');
   const [items, setItems] = useState<MapItem[]>([]);
   const [yardVehicles, setYardVehicles] = useState<Array<{ id: string; unitNumber: string; plate: string; status: string }>>([]);
 
@@ -1128,38 +1142,116 @@ export function LiveMapPage() {
   }, [accessToken]);
 
   useEffect(() => {
-    if (!container.current || map.current) return;
-    map.current = new maplibregl.Map({
-      container: container.current,
-      center: [-73.5673, 45.5017],
-      zoom: 9,
-      style: {
-        version: 8,
-        sources: { osm: { type: 'raster', tiles: ['https://tile.openstreetmap.org/{z}/{x}/{y}.png'], tileSize: 256, attribution: '© OpenStreetMap contributors' } },
-        layers: [{ id: 'osm', type: 'raster', source: 'osm' }],
-      },
+    let cancelled = false;
+    void loadGoogleMaps().then((g) => {
+      if (cancelled || !container.current) return;
+      if (g?.maps) {
+        setMapEngine('google');
+        gMap.current = new g.maps.Map(container.current, {
+          center: { lat: 45.5017, lng: -73.5673 },
+          zoom: 10,
+          mapTypeControl: true,
+          streetViewControl: false,
+          fullscreenControl: true,
+        });
+      } else {
+        setMapEngine('maplibre');
+        mlMap.current = new maplibregl.Map({
+          container: container.current,
+          center: [-73.5673, 45.5017],
+          zoom: 9,
+          style: {
+            version: 8,
+            sources: { osm: { type: 'raster', tiles: ['https://tile.openstreetmap.org/{z}/{x}/{y}.png'], tileSize: 256, attribution: '© OpenStreetMap contributors' } },
+            layers: [{ id: 'osm', type: 'raster', source: 'osm' }],
+          },
+        });
+      }
     });
-    return () => { map.current?.remove(); map.current = null; };
+    return () => {
+      cancelled = true;
+      mlMap.current?.remove();
+      mlMap.current = null;
+      gMap.current = null;
+    };
   }, []);
 
   useEffect(() => {
-    if (!map.current) return;
-    const markers = items
-      .filter((x) => x.coordinates)
-      .map((x) =>
+    const pinned = items.filter((x) => x.coordinates);
+    if (mapEngine === 'google' && gMap.current && window.google?.maps) {
+      const g = window.google.maps;
+      gMarkers.current.forEach((entry) => entry.marker.setMap(null));
+      gMarkers.current = [];
+      const bounds = new g.LatLngBounds();
+
+      for (const x of pinned) {
+        const pos = { lat: x.coordinates!.latitude, lng: x.coordinates!.longitude };
+        bounds.extend(pos);
+        const marker = new g.Marker({
+          position: pos,
+          map: gMap.current,
+          title: `${x.jobNumber} · ${x.title ?? ''}`,
+        });
+        const info = new g.InfoWindow({
+          content: `<div style="font-family:Inter,sans-serif;font-size:12px;color:#0F172A;max-width:220px;line-height:1.45">
+            <div style="font-weight:800;font-family:monospace">${x.jobNumber}</div>
+            <div style="font-weight:600;margin-top:2px">${x.title ?? ''}</div>
+            <div style="color:#475569;font-size:11px;margin-top:2px">${x.location ?? ''}</div>
+            <div style="color:#334155;font-size:11px;margin-top:4px">${x.driver?.fullName ?? 'Unassigned'}${x.vehicle ? ` · ${x.vehicle.unitNumber}` : ''}</div>
+            <a href="${x.navigationUrl}" target="_blank" rel="noreferrer" style="display:inline-block;margin-top:6px;color:#2563EB;font-weight:700;text-decoration:none">Open in Google Maps →</a>
+          </div>`,
+        });
+        marker.addListener('click', () => {
+          gMarkers.current.forEach((e) => e.info.close());
+          info.open(gMap.current, marker);
+        });
+        gMarkers.current.push({ id: x.id, marker, info });
+      }
+
+      if (pinned.length === 1) {
+        gMap.current.setCenter({ lat: pinned[0]!.coordinates!.latitude, lng: pinned[0]!.coordinates!.longitude });
+        gMap.current.setZoom(13);
+      } else if (pinned.length > 1) {
+        gMap.current.fitBounds(bounds, 50);
+      }
+      return;
+    }
+
+    if (mlMap.current) {
+      const markers = pinned.map((x) =>
         new maplibregl.Marker()
           .setLngLat([x.coordinates!.longitude, x.coordinates!.latitude])
           .setPopup(new maplibregl.Popup().setText(`${x.jobNumber} · ${x.status} · ${x.driver?.fullName ?? ''}`))
-          .addTo(map.current!),
+          .addTo(mlMap.current!),
       );
-    return () => markers.forEach((m) => m.remove());
-  }, [items]);
+      return () => markers.forEach((m) => m.remove());
+    }
+  }, [items, mapEngine]);
+
+  function focusJobOnMap(job: MapItem) {
+    if (!job.coordinates) return;
+    if (mapEngine === 'google' && gMap.current) {
+      gMap.current.panTo({ lat: job.coordinates.latitude, lng: job.coordinates.longitude });
+      gMap.current.setZoom(14);
+      const found = gMarkers.current.find((m) => m.id === job.id);
+      if (found) {
+        gMarkers.current.forEach((e) => e.info.close());
+        found.info.open(gMap.current, found.marker);
+      }
+    } else if (mlMap.current) {
+      mlMap.current.flyTo({ center: [job.coordinates.longitude, job.coordinates.latitude], zoom: 13 });
+    }
+  }
 
   return (
     <div className="space-y-5 max-w-7xl mx-auto">
       <PageHeader
         title={fr ? 'Carte des chantiers & cour' : 'Live Map (Job Destinations & Yard)'}
-        subtitle={fr ? 'Positionnement des destinations via URL Google Maps et véhicules à la cour.' : 'Plots active job destinations from Google Maps URLs and idle yard vehicles.'}
+        subtitle={
+          mapEngine === 'google'
+            ? fr ? 'Propulsé par Google Maps — cliquez sur un chantier pour centrer la carte.' : 'Powered by Google Maps — click any job card to focus on the map.'
+            : fr ? 'Positionnement des destinations via URL Google Maps et véhicules à la cour.' : 'Plots active job destinations from Google Maps URLs and idle yard vehicles.'
+        }
       />
       <div ref={container} className="h-[52vh] rounded-2xl border border-[var(--border)] overflow-hidden shadow-2xs" />
       <div className="grid lg:grid-cols-3 gap-4">
@@ -1167,7 +1259,11 @@ export function LiveMapPage() {
           <h2 className="text-sm font-bold">{fr ? 'Travaux actifs' : 'Active Jobs'} ({items.length})</h2>
           <div className="grid sm:grid-cols-2 gap-2.5">
             {items.map((x) => (
-              <div key={x.id} className="rounded-2xl border border-[var(--border)] bg-[var(--surface)] p-3.5 text-xs space-y-1 shadow-2xs">
+              <div
+                key={x.id}
+                onClick={() => focusJobOnMap(x)}
+                className="rounded-2xl border border-[var(--border)] bg-[var(--surface)] hover:border-[#2563EB]/60 p-3.5 text-xs space-y-1 shadow-2xs cursor-pointer transition"
+              >
                 <div className="flex items-center justify-between">
                   <strong className="font-mono">{x.jobNumber}</strong>
                   <StatusBadge status={(x.status ?? 'assigned').toUpperCase()} locale={locale} />
@@ -1177,7 +1273,7 @@ export function LiveMapPage() {
                 <div className="text-[11px] text-[var(--text-muted)]">
                   {x.driver?.fullName ?? '—'} {x.driver?.phoneE164 ? `(${x.driver.phoneE164})` : ''} · {x.vehicle ? `${x.vehicle.unitNumber} (${x.vehicle.plate})` : '—'}
                 </div>
-                <a href={x.navigationUrl} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 text-[var(--primary)] font-semibold pt-1 hover:underline">
+                <a href={x.navigationUrl} target="_blank" rel="noreferrer" onClick={(e) => e.stopPropagation()} className="inline-flex items-center gap-1 text-[var(--primary)] font-semibold pt-1 hover:underline">
                   <ExternalLink className="h-3 w-3" /> Google Maps
                 </a>
               </div>

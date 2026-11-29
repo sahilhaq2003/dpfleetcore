@@ -43,18 +43,22 @@ jobs:
     steps:
       - name: Deploy Frontend over SSH
         uses: appleboy/ssh-action@v1.2.2
+        env:
+          VITE_GOOGLE_MAPS_API_KEY: ${{ secrets.VITE_GOOGLE_MAPS_API_KEY }}
         with:
           host: 162.0.237.197
           username: dpfleetcore
           key: ${{ secrets.SSH_PRIVATE_KEY }}
-          script_stop: true
+          envs: VITE_GOOGLE_MAPS_API_KEY
           script: |
+            set -e
             export PATH="$HOME/.nvm/versions/node/v24.22.3/bin:$PATH"
             cd /home/dpfleetcore/htdocs/www.dpfleetcore.com
             git fetch origin main
             git reset --hard origin/main
-            cat > frontend/.env.production <<'EOF'
+            cat > frontend/.env.production <<EOF
             VITE_API_BASE_URL=https://api.dpfleetcore.com
+            VITE_GOOGLE_MAPS_API_KEY=${VITE_GOOGLE_MAPS_API_KEY}
             EOF
             cd frontend
             npm ci

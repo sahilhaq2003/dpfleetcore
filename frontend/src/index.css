@@ -96,6 +96,21 @@ input[type='datetime-local'] {
   appearance: none;
 }
 
+/* Ensure Google Places Autocomplete dropdown appears cleanly above modals */
+.pac-container {
+  z-index: 99999 !important;
+  border-radius: 12px !important;
+  border: 1px solid #e2e8f0 !important;
+  box-shadow: 0 12px 32px rgba(15, 23, 42, 0.14) !important;
+  font-family: 'Inter', system-ui, sans-serif !important;
+  margin-top: 4px !important;
+}
+.pac-item {
+  padding: 6px 10px !important;
+  font-size: 12px !important;
+  cursor: pointer !important;
+}
+
 @media (prefers-reduced-motion: reduce) {
   html,
   .scroll-smooth-panel {

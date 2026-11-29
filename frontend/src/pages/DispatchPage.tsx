@@ -1,5 +1,6 @@
 import { useEffect, useState, type FormEvent } from 'react';
 import { SearchableSelect } from '../components/ui/WorkspacePrimitives.tsx';
+import { LocationSearchInput } from '../components/ui/LocationSearchInput.tsx';
 import {
   Plus,
   Truck,
@@ -574,8 +575,17 @@ export function DispatchPage() {
                 </div>
               </div>
               <div className="sm:col-span-2">
-                <label className="block mb-1 font-medium">{isFr ? 'Adresse / Lieu *' : 'Location *'}</label>
-                <input required value={location} onChange={(e) => setLocation(e.target.value)} placeholder="400 Boul. Côte-Vertu, Dorval, QC" className="w-full px-2.5 py-1.5 rounded border border-[var(--border)] bg-transparent" />
+                <label className="block mb-1 font-medium">{isFr ? 'Adresse / Lieu * (recherche Google Maps)' : 'Location * (Google Maps search)'}</label>
+                <LocationSearchInput
+                  required
+                  value={location}
+                  onChange={setLocation}
+                  onSelectPlace={(p) => {
+                    if (p.googleMapsUrl) setGoogleMapsUrl(p.googleMapsUrl);
+                  }}
+                  placeholder={isFr ? 'Rechercher une adresse ou un chantier…' : 'Search address or job site…'}
+                  className="py-1.5 rounded border border-[var(--border)] bg-transparent"
+                />
               </div>
               <div className="sm:col-span-2">
                 <label className="block mb-1 font-medium">Google Maps URL</label>
