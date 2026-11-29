@@ -220,17 +220,17 @@ function PublicCtaCard() {
     >
       <div className="space-y-1.5 text-center sm:text-left">
         <h3 className="text-xl sm:text-2xl font-bold">
-          {isFr ? 'Prêt à centraliser vos opérations de transport ?' : 'Ready to centralize your trucking operations?'}
+          {isFr ? 'Prêt à unifier votre répartition et votre administration ?' : 'Ready to unify your dispatch and back-office?'}
         </h3>
         <p className="text-xs sm:text-sm text-zinc-400">
-          {isFr ? 'Soumettez votre demande d’accès pour obtenir un espace entreprise dédié et sécurisé.' : 'Submit your company request to receive your own approved, isolated workspace.'}
+          {isFr ? 'Demandez l’accès à DP FleetCore (par Dulan Progiciel) pour obtenir votre espace entreprise isolé.' : 'Request access to DP FleetCore (by Dulan Progiciel) for your own approved, isolated workspace.'}
         </p>
       </div>
       <div className="flex flex-wrap gap-3 shrink-0">
-        <Link to="/request-access" className="px-5 py-3 rounded-xl bg-white hover:bg-zinc-200 text-zinc-900 text-xs font-bold flex items-center gap-1.5">
-          {isFr ? 'Demander l’accès' : 'Request Access'} <ArrowRight className="h-4 w-4" />
+        <Link to="/request-access" className="px-5 py-3 rounded-xl bg-[#F59E0B] hover:bg-[#D97706] text-[#0F172A] text-xs font-bold flex items-center gap-1.5 transition">
+          {isFr ? 'Demander l’accès' : 'Get started'} <ArrowRight className="h-4 w-4" />
         </Link>
-        <Link to="/application-status" className="px-5 py-3 rounded-xl border border-white/20 hover:bg-white/10 text-white text-xs font-semibold">
+        <Link to="/application-status" className="px-5 py-3 rounded-xl border border-white/20 hover:bg-white/10 text-white text-xs font-semibold transition">
           {isFr ? 'Suivre une demande' : 'Track Application'}
         </Link>
       </div>
@@ -736,8 +736,8 @@ export function WhyVelocePage() {
           </h1>
           <p className="text-sm sm:text-base text-zinc-400 max-w-2xl mx-auto">
             {isFr
-              ? 'Découvrez comment chaque équipe — répartition, chauffeurs, bureau et garage — gagne en vitesse, en précision et en traçabilité.'
-              : 'See how dispatchers, drivers, office staff, and garage supervisors replace manual bottlenecks with one isolated operational platform.'}
+              ? 'Découvrez comment répartiteurs, chauffeurs, clients et administrateurs remplacent les outils dispersés par une seule plateforme isolée.'
+              : 'See how dispatchers, drivers, clients, and back-office administrators replace fragmented tools with one isolated operating system.'}
           </p>
         </div>
       </section>
@@ -939,6 +939,22 @@ export function HowItWorksPage() {
               </div>
             </motion.div>
           ))}
+        </div>
+
+        <div className="rounded-2xl border border-zinc-200 bg-white p-6 space-y-3">
+          <div className="text-xs font-bold uppercase tracking-wider text-zinc-500">
+            {isFr ? 'Cycle opérationnel quotidien intégré' : 'Integrated Daily Operations Loop'}
+          </div>
+          <div className="grid sm:grid-cols-5 gap-2.5 text-xs">
+            {(isFr
+              ? ['1. Portail Client', '2. Dispatch 11 états', '3. Mobile 5 étapes', '4. Factures & Paie', '5. Carte & CSV']
+              : ['1. Client Portal', '2. 11-State Dispatch', '3. 5-Step Driver PWA', '4. Bills & Payroll', '5. Live Map & CSV']
+            ).map((stage) => (
+              <div key={stage} className="rounded-xl bg-zinc-50 border border-zinc-200 px-3 py-2.5 font-semibold text-zinc-800 text-center">
+                {stage}
+              </div>
+            ))}
+          </div>
         </div>
 
         <PublicCtaCard />
@@ -1317,10 +1333,34 @@ export function ApplicationStatusPage() {
               {error}
             </div>
           )}
-          <button type="submit" className="w-full py-3 rounded-xl bg-[#0F172A] hover:bg-zinc-700 text-white text-xs font-semibold flex items-center justify-center gap-2 cursor-pointer transition shadow-sm">
+          <button type="submit" className="w-full py-3 rounded-xl bg-[#F59E0B] hover:bg-[#D97706] text-[#0F172A] text-xs font-bold flex items-center justify-center gap-2 cursor-pointer transition shadow-sm">
             <Search className="h-4 w-4" /> {isFr ? 'Vérifier le statut' : 'Check Application Status'}
           </button>
         </form>
+
+        <div className="rounded-3xl border border-zinc-200 bg-white p-5 space-y-3 text-xs shadow-xs">
+          <div className="font-bold text-zinc-900">
+            {isFr ? 'Étapes d’approbation DP FleetCore' : 'DP FleetCore Review Stages'}
+          </div>
+          <div className="grid sm:grid-cols-2 gap-2.5 text-[11px] text-zinc-600">
+            <div className="rounded-xl bg-zinc-50 border border-zinc-200 p-3">
+              <div className="font-mono font-bold text-zinc-800">PENDING_EMAIL_VERIFICATION</div>
+              <div className="mt-0.5">{isFr ? 'Confirmez votre courriel après soumission.' : 'Confirm your email address after submitting.'}</div>
+            </div>
+            <div className="rounded-xl bg-zinc-50 border border-zinc-200 p-3">
+              <div className="font-mono font-bold text-zinc-800">PENDING_REVIEW</div>
+              <div className="mt-0.5">{isFr ? 'En cours d’examen par le Super Admin plateforme.' : 'Under review by the Platform Super Admin.'}</div>
+            </div>
+            <div className="rounded-xl bg-zinc-50 border border-zinc-200 p-3">
+              <div className="font-mono font-bold text-emerald-700">APPROVED</div>
+              <div className="mt-0.5">{isFr ? 'Lien d’activation unique prêt pour votre espace.' : 'Single-use activation link issued for your workspace.'}</div>
+            </div>
+            <div className="rounded-xl bg-zinc-50 border border-zinc-200 p-3">
+              <div className="font-mono font-bold text-zinc-800">ACTIVATED</div>
+              <div className="mt-0.5">{isFr ? 'Espace entreprise actif — connectez-vous sur /login.' : 'Company workspace live — sign in at /login.'}</div>
+            </div>
+          </div>
+        </div>
 
         {statusData && (
           <motion.div
