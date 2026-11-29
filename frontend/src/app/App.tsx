@@ -1,4 +1,5 @@
 import { BrowserRouter, Navigate, Route, Routes } from 'react-router';
+import { AppSplashScreen } from '../components/ui/AppSplashScreen.tsx';
 import { useAuthStore } from '../stores/authStore.ts';
 import { AppShell } from '../layouts/AppShell.tsx';
 import { LoginPage } from '../pages/LoginPage.tsx';
@@ -105,6 +106,7 @@ function PlatformPortalRoutes() {
 export function App() {
   return (
     <BrowserRouter>
+      <AppSplashScreen />
       <Routes>
         {/* Level 1 — Public SaaS Website (Persistent Animated Navbar Layout) */}
         <Route element={<PublicLayout />}>

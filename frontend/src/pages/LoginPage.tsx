@@ -176,8 +176,20 @@ export function LoginPage() {
         </div>
       </div>
 
-      {/* Right Sign-In Panel */}
-      <div className="lg:col-span-7 xl:col-span-6 flex flex-col justify-between p-6 sm:p-10">
+      {/* Right Sign-In Panel (with iOS Safe-Area Top & Bottom Insets) */}
+      <div
+        className="lg:col-span-7 xl:col-span-6 flex flex-col justify-between px-6 sm:px-10 relative"
+        style={{
+          paddingTop: 'calc(env(safe-area-inset-top, 0px) + 20px)',
+          paddingBottom: 'calc(env(safe-area-inset-bottom, 0px) + 20px)',
+        }}
+      >
+        {/* Solid navy iOS status-bar cap on mobile so white clock/battery stay crisp */}
+        <div
+          aria-hidden="true"
+          className="lg:hidden fixed top-0 inset-x-0 z-40 bg-[#0F172A] pointer-events-none"
+          style={{ height: 'env(safe-area-inset-top, 0px)' }}
+        />
         {/* Top Utility Row */}
         <div className="flex items-center justify-between max-w-md w-full mx-auto">
           <Link to="/" className="lg:hidden flex items-center gap-2">
