@@ -58,12 +58,12 @@ function PublicHeader({ floating = false }: { floating?: boolean }) {
             whileHover={{ rotate: -6, scale: 1.06 }}
             whileTap={{ scale: 0.95 }}
             transition={{ type: 'spring', stiffness: 450, damping: 24 }}
-            className="h-7 w-7 rounded-lg bg-[#2563EB] text-white flex items-center justify-center shadow-sm"
+            className="h-7 w-7 rounded-lg bg-zinc-700 border border-white/15 text-white flex items-center justify-center shadow-sm"
           >
-            <Truck className="h-4 w-4 text-[#F59E0B]" />
+            <Truck className="h-4 w-4 text-zinc-100" />
           </motion.div>
           <span className="text-sm font-extrabold tracking-[0.06em] text-white">
-            DP <span className="text-[#60A5FA] font-bold">FLEETCORE</span>
+            DP <span className="text-zinc-300 font-bold">FLEETCORE</span>
           </span>
         </Link>
 
@@ -109,7 +109,7 @@ function PublicHeader({ floating = false }: { floating?: boolean }) {
               className={`group px-4 py-2 rounded-full text-xs font-semibold flex items-center gap-1.5 shadow-md transition-colors ${
                 pathname === '/request-access'
                   ? 'bg-[#F59E0B] text-[#0F172A] ring-2 ring-[#F59E0B]/40'
-                  : 'bg-[#2563EB] hover:bg-[#1D4ED8] text-white'
+                  : 'bg-zinc-700 hover:bg-zinc-600 text-white border border-white/15'
               }`}
             >
               <span>{isFr ? 'Demander l’accès' : 'Get started'}</span>
@@ -192,7 +192,7 @@ function PublicFooter() {
     <footer className="mt-auto border-t border-white/10 bg-[#0F172A] py-8 px-6 text-xs text-zinc-400">
       <div className="max-w-7xl mx-auto flex flex-wrap items-center justify-between gap-4">
         <div>
-          <span className="font-extrabold tracking-wider text-white">DP <span className="text-[#60A5FA]">FLEETCORE</span></span> · © {new Date().getFullYear()} Dulan Progiciel (Pvt) Ltd · {isFr ? 'Système unifié de flotte et d’administration' : 'Unified Fleet & Office Operating System'}
+          <span className="font-extrabold tracking-wider text-white">DP <span className="text-zinc-300">FLEETCORE</span></span> · © {new Date().getFullYear()} Dulan Progiciel (Pvt) Ltd · {isFr ? 'Système unifié de flotte et d’administration' : 'Unified Fleet & Office Operating System'}
         </div>
         <div className="flex flex-wrap gap-4">
           <Link to="/why-veloce" className="hover:text-white">{isFr ? 'Avantages' : 'Why DP FleetCore'}</Link>
@@ -409,7 +409,7 @@ export function LandingPage() {
           >
             <Link
               to="/request-access"
-              className="group px-6 py-3 rounded-xl bg-[#2563EB] hover:bg-[#1D4ED8] text-white font-semibold text-sm flex items-center gap-2 shadow-lg shadow-blue-900/30 transition hover:-translate-y-0.5"
+              className="group px-6 py-3 rounded-xl bg-zinc-700 hover:bg-zinc-600 border border-white/15 text-white font-semibold text-sm flex items-center gap-2 shadow-lg transition hover:-translate-y-0.5"
             >
               <span>{isFr ? 'Demander l’accès entreprise' : 'Request Company Access'}</span>
               <ArrowRight className="h-4 w-4 transition-transform group-hover:translate-x-0.5" />
@@ -448,7 +448,7 @@ export function LandingPage() {
               {/* Pure Black Mini Sidebar */}
               <div className="hidden sm:flex sm:col-span-3 md:col-span-2 bg-[#0F172A] text-zinc-300 p-4 flex-col gap-2 border-r border-zinc-800">
                 <div className="text-[11px] font-extrabold tracking-[0.08em] text-white mb-2">
-                  DP <span className="text-[#60A5FA]">FLEETCORE</span>
+                  DP <span className="text-zinc-300">FLEETCORE</span>
                 </div>
                 <div className="px-2.5 py-1.5 rounded-lg bg-white text-zinc-900 text-[11px] font-semibold flex items-center gap-2">
                   <LayoutDashboard className="h-3.5 w-3.5" />

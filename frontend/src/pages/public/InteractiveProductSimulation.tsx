@@ -102,7 +102,7 @@ export function InteractiveProductSimulation() {
             <button
               type="button"
               onClick={() => setPlaying((p) => !p)}
-              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-[#2563EB] hover:bg-[#1D4ED8] text-white text-xs font-semibold cursor-pointer transition"
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-zinc-700 hover:bg-zinc-600 text-white text-xs font-semibold cursor-pointer transition"
             >
               {playing ? <Pause className="h-3.5 w-3.5" /> : <Play className="h-3.5 w-3.5" />}
               {playing ? (isFr ? 'Pause' : 'Pause') : (isFr ? 'Lire' : 'Play')}
@@ -143,7 +143,7 @@ export function InteractiveProductSimulation() {
                     type="button"
                     onClick={() => jumpTo(idx)}
                     className={`relative px-3 py-1.5 rounded-full text-[11px] font-semibold flex items-center gap-1.5 cursor-pointer transition-colors ${
-                      active ? 'bg-[#2563EB] text-white' : 'text-zinc-600 hover:bg-zinc-200/70'
+                      active ? 'bg-zinc-700 text-white' : 'text-zinc-600 hover:bg-zinc-200/70'
                     }`}
                   >
                     <s.icon className="h-3.5 w-3.5" />
@@ -157,7 +157,7 @@ export function InteractiveProductSimulation() {
           {/* Progress Bar */}
           <div className="h-1 bg-zinc-100 w-full overflow-hidden">
             <div
-              className="h-full bg-[#2563EB] transition-[width] duration-75 ease-linear"
+              className="h-full bg-zinc-700 transition-[width] duration-75 ease-linear"
               style={{ width: `${progress}%` }}
             />
           </div>
@@ -202,7 +202,7 @@ export function InteractiveProductSimulation() {
                     <motion.div
                       animate={{ x: [0, 5, 0] }}
                       transition={{ repeat: Infinity, duration: 1.5 }}
-                      className="h-10 w-10 rounded-full bg-[#2563EB] text-white flex items-center justify-center shadow"
+                      className="h-10 w-10 rounded-full bg-zinc-700 text-white flex items-center justify-center shadow"
                     >
                       <ArrowRight className="h-4 w-4" />
                     </motion.div>
@@ -234,7 +234,7 @@ export function InteractiveProductSimulation() {
                         </motion.div>
                       ))}
                     </div>
-                    <div className="rounded-xl bg-[#2563EB] text-white text-center py-2 text-xs font-semibold">
+                    <div className="rounded-xl bg-zinc-700 text-white text-center py-2 text-xs font-semibold">
                       {isFr ? '✓ Converti en travail en 1 clic' : '✓ Converted to Job in 1 Click'}
                     </div>
                   </div>
@@ -273,7 +273,7 @@ export function InteractiveProductSimulation() {
                         <div className="text-[11px] text-zinc-500">Jean-Luc Gagnon · {isFr ? 'Assigné' : 'Assigned'}</div>
                       </div>
                       <div className="sm:col-span-8">
-                        <div className="rounded-xl bg-[#2563EB] text-white px-4 py-2.5 flex items-center justify-between text-xs">
+                        <div className="rounded-xl bg-zinc-700 text-white px-4 py-2.5 flex items-center justify-between text-xs">
                           <span className="font-semibold">VF-20261129-000142 · Roxboro · Dorval</span>
                           <span className="font-mono text-[11px] text-blue-100">07:00 – 15:30</span>
                         </div>
@@ -327,7 +327,7 @@ export function InteractiveProductSimulation() {
                     <div className="grid grid-cols-5 gap-1 text-center">
                       {['Accept', 'En route', 'Arrived', 'Working', 'Done'].map((st, idx) => (
                         <div key={st} className="space-y-1">
-                          <div className={`h-1.5 rounded-full ${idx < 4 ? 'bg-[#2563EB]' : 'bg-white/15'}`} />
+                          <div className={`h-1.5 rounded-full ${idx < 4 ? 'bg-zinc-700' : 'bg-white/15'}`} />
                           <div className={`text-[9px] font-semibold ${idx < 4 ? 'text-blue-200' : 'text-slate-400'}`}>{st}</div>
                         </div>
                       ))}
@@ -341,7 +341,7 @@ export function InteractiveProductSimulation() {
                       </span>
                     </div>
 
-                    <div className="rounded-xl bg-[#2563EB] text-white text-center py-2.5 text-xs font-bold shadow">
+                    <div className="rounded-xl bg-zinc-700 text-white text-center py-2.5 text-xs font-bold shadow">
                       {isFr ? '✓ Terminer le travail' : '✓ Complete Job'}
                     </div>
                   </div>
@@ -428,7 +428,7 @@ export function InteractiveProductSimulation() {
                       </p>
                       <div className="flex gap-2">
                         <span className="px-2.5 py-1 rounded-lg bg-[#0F172A] text-white text-[10px] font-semibold">Jobs CSV</span>
-                        <span className="px-2.5 py-1 rounded-lg bg-[#2563EB] text-white text-[10px] font-semibold">Bills CSV</span>
+                        <span className="px-2.5 py-1 rounded-lg bg-zinc-700 text-white text-[10px] font-semibold">Bills CSV</span>
                         <span className="px-2.5 py-1 rounded-lg bg-white border border-zinc-300 text-zinc-700 text-[10px] font-semibold">Print</span>
                       </div>
                     </div>
