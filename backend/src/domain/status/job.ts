@@ -1,0 +1,63 @@
+export const JOB_STATUSES = [
+  'requested', 'scheduled', 'assigned', 'accepted', 'en_route', 'arrived', 'working',
+  'completed', 'approved', 'closed', 'cancelled',
+] as const;
+export type JobStatus = (typeof JOB_STATUSES)[number];
+export type JobActor = 'staff' | 'driver' | 'management' | 'super_admin';
+
+const NORMAL_TRANSITIONS: Readonly<Record<JobStatus, readonly JobStatus[]>> = {
+  requested: ['scheduled', 'cancelled'],
+  scheduled: ['assigned', 'cancelled'],
+  assigned: ['scheduled', 'cancelled', 'accepted'],
+  accepted: ['en_route'],
+  en_route: ['arrived'],
+  arrived: ['working'],
+  working: ['completed'],
+  completed: ['approved'],
+  approved: ['closed'],
+  closed: [],
+  cancelled: [],
+};
+
+const DRIVER_ONLY_FROM: readonly JobStatus[] = ['accepted', 'en_route', 'arrived', 'working'];
+const MANAGEMENT_FROM: readonly JobStatus[] = ['completed', 'approved'];
+
+export type JobTransitionResult =
+  | { ok: true; override: boolean }
+  | { ok: false; code: 'INVALID_TRANSITION' | 'ACTOR_NOT_ALLOWED' | 'OVERRIDE_REASON_REQUIRED'; nextAllowed: readonly JobStatus[] };
+
+export function transitionJob(from: JobStatus, to: JobStatus, actor: JobActor, overrideReason?: string | null): JobTransitionResult {
+  const isNormal = NORMAL_TRANSITIONS[from].includes(to);
+  if (!isNormal) {
+    if (actor === 'super_admin') return overrideReason?.trim()
+      ? { ok: true, override: true }
+      : { ok: false, code: 'OVERRIDE_REASON_REQUIRED', nextAllowed: NORMAL_TRANSITIONS[from] };
+    return { ok: false, code: 'INVALID_TRANSITION', nextAllowed: NORMAL_TRANSITIONS[from] };
+  }
+  const isDriverStep = DRIVER_ONLY_FROM.includes(from) || (from === 'assigned' && to === 'accepted');
+  const allowedActor = isDriverStep
+    ? actor === 'driver'
+    : MANAGEMENT_FROM.includes(from)
+      ? actor === 'management' || actor === 'super_admin'
+      : actor === 'staff' || actor === 'management' || actor === 'super_admin';
+  if (allowedActor) return { ok: true, override: false };
+  if (actor === 'super_admin') return overrideReason?.trim()
+    ? { ok: true, override: true }
+    : { ok: false, code: 'OVERRIDE_REASON_REQUIRED', nextAllowed: NORMAL_TRANSITIONS[from] };
+  return { ok: false, code: 'ACTOR_NOT_ALLOWED', nextAllowed: NORMAL_TRANSITIONS[from] };
+}
+
+export function driverNextStatus(status: JobStatus): JobStatus | null {
+  const next: Partial<Record<JobStatus, JobStatus>> = {
+    assigned: 'accepted', accepted: 'en_route', en_route: 'arrived', arrived: 'working', working: 'completed',
+  };
+  return next[status] ?? null;
+}
+
+export function assignmentsLocked(status: JobStatus): boolean {
+  return ['accepted', 'en_route', 'arrived', 'working', 'completed', 'approved', 'closed', 'cancelled'].includes(status);
+}
+
+export function isActiveJob(status: JobStatus): boolean {
+  return ['assigned', 'accepted', 'en_route', 'arrived', 'working'].includes(status);
+}

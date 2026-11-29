@@ -1,0 +1,303 @@
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { AnimatePresence, motion } from 'framer-motion';
+import { Check, ChevronDown, Plus, Search, X } from 'lucide-react';
+
+export const fieldInput =
+  'w-full rounded-xl border border-[var(--border)] bg-[var(--bg)]/50 px-3 py-2 text-xs text-[var(--text)] placeholder:text-[var(--text-muted)] focus:bg-[var(--surface)] focus:outline-none focus:ring-2 focus:ring-[var(--primary)]/20 focus:border-[var(--primary)] transition';
+
+export const fieldSelect =
+  'w-full rounded-xl border border-[var(--border)] bg-[var(--surface)] px-3 py-2 text-xs text-[var(--text)] focus:outline-none focus:ring-2 focus:ring-[var(--primary)]/20 focus:border-[var(--primary)] transition cursor-pointer';
+
+export const fieldLabel = 'block mb-1 text-[11px] font-semibold text-[var(--text-muted)]';
+
+export const primaryBtn =
+  'inline-flex items-center justify-center gap-1.5 rounded-xl bg-[#2563EB] hover:bg-[#1D4ED8] hover:-translate-y-0.5 hover:shadow-md active:translate-y-0 px-3.5 py-2 text-xs font-semibold text-white shadow-xs disabled:opacity-50 cursor-pointer';
+
+export const secondaryBtn =
+  'inline-flex items-center justify-center gap-1.5 rounded-xl border border-[var(--border)] bg-[var(--surface)] hover:bg-[#F8FAFC] hover:border-[#2563EB]/40 hover:-translate-y-0.5 hover:shadow-xs active:translate-y-0 px-3 py-2 text-xs font-medium text-[var(--text)] cursor-pointer';
+
+export function PageHeader({
+  title,
+  subtitle,
+  actionLabel,
+  formOpen,
+  onToggleForm,
+  extraActions,
+}: {
+  title: string;
+  subtitle?: string;
+  actionLabel?: string;
+  formOpen?: boolean;
+  onToggleForm?: () => void;
+  extraActions?: ReactNode;
+}) {
+  return (
+    <div className="flex flex-wrap items-center justify-between gap-3">
+      <div>
+        <h1 className="text-xl font-bold tracking-tight text-[var(--text)]">{title}</h1>
+        {subtitle && <p className="text-xs text-[var(--text-muted)] mt-0.5">{subtitle}</p>}
+      </div>
+      <div className="flex flex-wrap items-center gap-2">
+        {extraActions}
+        {actionLabel && onToggleForm && (
+          <button type="button" onClick={onToggleForm} className={primaryBtn}>
+            {formOpen ? <X className="h-3.5 w-3.5" /> : <Plus className="h-3.5 w-3.5" />}
+            <span>{actionLabel}</span>
+            <ChevronDown className={`h-3.5 w-3.5 transition-transform ${formOpen ? 'rotate-180' : ''}`} />
+          </button>
+        )}
+      </div>
+    </div>
+  );
+}
+
+export function CollapsibleFormPanel({
+  open,
+  title,
+  subtitle,
+  onClose,
+  children,
+}: {
+  open: boolean;
+  title: string;
+  subtitle?: string;
+  onClose: () => void;
+  children: ReactNode;
+}) {
+  return (
+    <AnimatePresence initial={false}>
+      {open && (
+        <motion.div
+          initial={{ opacity: 0, y: -8, scale: 0.99 }}
+          animate={{ opacity: 1, y: 0, scale: 1 }}
+          exit={{ opacity: 0, y: -8, scale: 0.99 }}
+          transition={{ duration: 0.2, ease: [0.22, 1, 0.36, 1] }}
+          className="rounded-2xl border border-[var(--border)] bg-[var(--surface)] shadow-md overflow-hidden"
+        >
+          <div className="px-5 py-3.5 border-b border-[var(--border)] bg-[var(--bg)]/50 flex items-center justify-between gap-2">
+            <div>
+              <h2 className="text-sm font-bold text-[var(--text)]">{title}</h2>
+              {subtitle && <p className="text-[11px] text-[var(--text-muted)]">{subtitle}</p>}
+            </div>
+            <button
+              type="button"
+              onClick={onClose}
+              className="p-1.5 rounded-lg text-[var(--text-muted)] hover:bg-[var(--bg)] cursor-pointer"
+              aria-label="Close form"
+            >
+              <X className="h-4 w-4" />
+            </button>
+          </div>
+          <div className="p-5">{children}</div>
+        </motion.div>
+      )}
+    </AnimatePresence>
+  );
+}
+
+export function KpiStrip({ items }: { items: Array<{ label: string; value: string | number; hint?: string }> }) {
+  return (
+    <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+      {items.map((item) => (
+        <div key={item.label} className="rounded-2xl border border-[var(--border)] bg-[var(--surface)] px-4 py-3.5 shadow-2xs">
+          <div className="text-[11px] font-semibold uppercase tracking-wide text-[var(--text-muted)]">{item.label}</div>
+          <div className="text-xl font-extrabold font-mono mt-1 text-[var(--text)]">{item.value}</div>
+          {item.hint && <div className="text-[11px] text-[var(--text-muted)] mt-0.5">{item.hint}</div>}
+        </div>
+      ))}
+    </div>
+  );
+}
+
+export interface SearchableOption {
+  value: string;
+  label: string;
+  sublabel?: string;
+  badge?: string;
+  badgeTone?: 'green' | 'blue' | 'amber' | 'red' | 'slate';
+  searchText?: string;
+}
+
+const BADGE_TONE_CLASS: Record<NonNullable<SearchableOption['badgeTone']>, string> = {
+  green: 'bg-emerald-100 text-emerald-700',
+  blue: 'bg-blue-100 text-blue-700',
+  amber: 'bg-amber-100 text-amber-800',
+  red: 'bg-red-100 text-red-700',
+  slate: 'bg-slate-100 text-slate-600',
+};
+
+export function SearchableSelect({
+  value,
+  onChange,
+  options,
+  placeholder = '— None —',
+  searchPlaceholder = 'Search...',
+  emptyLabel = 'No matches found',
+  allowClear = true,
+}: {
+  value: string;
+  onChange: (value: string) => void;
+  options: SearchableOption[];
+  placeholder?: string;
+  searchPlaceholder?: string;
+  emptyLabel?: string;
+  allowClear?: boolean;
+}) {
+  const [open, setOpen] = useState(false);
+  const [query, setQuery] = useState('');
+  const rootRef = useRef<HTMLDivElement>(null);
+  const inputRef = useRef<HTMLInputElement>(null);
+
+  const selected = useMemo(() => options.find((o) => o.value === value) ?? null, [options, value]);
+
+  const filtered = useMemo(() => {
+    const q = query.trim().toLowerCase();
+    if (!q) return options;
+    return options.filter((o) => {
+      const hay = `${o.label} ${o.sublabel ?? ''} ${o.badge ?? ''} ${o.searchText ?? ''}`.toLowerCase();
+      return hay.includes(q);
+    });
+  }, [options, query]);
+
+  useEffect(() => {
+    if (!open) return;
+    const timer = setTimeout(() => inputRef.current?.focus(), 20);
+    const onDocClick = (e: MouseEvent) => {
+      if (rootRef.current && !rootRef.current.contains(e.target as Node)) {
+        setOpen(false);
+      }
+    };
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setOpen(false);
+    };
+    document.addEventListener('mousedown', onDocClick);
+    document.addEventListener('keydown', onKeyDown);
+    return () => {
+      clearTimeout(timer);
+      document.removeEventListener('mousedown', onDocClick);
+      document.removeEventListener('keydown', onKeyDown);
+    };
+  }, [open]);
+
+  function selectValue(next: string) {
+    onChange(next);
+    setOpen(false);
+    setQuery('');
+  }
+
+  return (
+    <div ref={rootRef} className="relative">
+      <button
+        type="button"
+        onClick={() => setOpen((o) => !o)}
+        className="w-full flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg border border-[var(--border)] bg-[var(--surface)] text-left text-xs text-[var(--text)] hover:border-[#2563EB]/60 focus:outline-none focus:ring-2 focus:ring-[#2563EB]/20 transition cursor-pointer"
+      >
+        <span className={`truncate ${selected ? 'font-medium text-[var(--text)]' : 'text-[var(--text-muted)]'}`}>
+          {selected ? (
+            <span className="inline-flex items-center gap-1.5">
+              <span>{selected.label}</span>
+              {selected.sublabel && <span className="text-[10px] text-[var(--text-muted)]">({selected.sublabel})</span>}
+              {selected.badge && (
+                <span className={`px-1.5 py-0.5 rounded-full text-[9px] font-semibold ${BADGE_TONE_CLASS[selected.badgeTone ?? 'slate']}`}>
+                  {selected.badge}
+                </span>
+              )}
+            </span>
+          ) : (
+            placeholder
+          )}
+        </span>
+        <span className="inline-flex items-center gap-1 shrink-0">
+          {allowClear && selected && (
+            <span
+              role="button"
+              tabIndex={-1}
+              onClick={(e) => {
+                e.stopPropagation();
+                selectValue('');
+              }}
+              className="p-0.5 rounded hover:bg-[var(--bg)] text-[var(--text-muted)]"
+              title="Clear"
+            >
+              <X className="h-3 w-3" />
+            </span>
+          )}
+          <ChevronDown className={`h-3.5 w-3.5 text-[var(--text-muted)] transition-transform ${open ? 'rotate-180' : ''}`} />
+        </span>
+      </button>
+
+      {open && (
+        <div className="absolute z-50 mt-1.5 w-full min-w-[220px] rounded-xl border border-[var(--border)] bg-[var(--surface)] shadow-xl overflow-hidden">
+          <div className="p-2 border-b border-[var(--border)] bg-[var(--bg)]/40">
+            <div className="relative">
+              <Search className="h-3.5 w-3.5 text-[var(--text-muted)] absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+              <input
+                ref={inputRef}
+                type="text"
+                value={query}
+                onChange={(e) => setQuery(e.target.value)}
+                placeholder={searchPlaceholder}
+                className="w-full pl-8 pr-7 py-1.5 text-xs rounded-lg border border-[var(--border)] bg-[var(--surface)] text-[var(--text)] placeholder:text-[var(--text-muted)] focus:outline-none focus:border-[#2563EB]"
+              />
+              {query && (
+                <button
+                  type="button"
+                  onClick={() => setQuery('')}
+                  className="absolute right-2 top-1/2 -translate-y-1/2 text-[var(--text-muted)] hover:text-[var(--text)] cursor-pointer"
+                >
+                  <X className="h-3 w-3" />
+                </button>
+              )}
+            </div>
+          </div>
+
+          <div className="max-h-56 overflow-y-auto py-1">
+            {allowClear && !query.trim() && (
+              <button
+                type="button"
+                onClick={() => selectValue('')}
+                className={`w-full flex items-center justify-between px-3 py-1.5 text-xs text-left hover:bg-[var(--bg)] cursor-pointer ${
+                  !value ? 'bg-blue-50/70 font-semibold text-[#2563EB]' : 'text-[var(--text-muted)]'
+                }`}
+              >
+                <span>{placeholder}</span>
+                {!value && <Check className="h-3.5 w-3.5 text-[#2563EB]" />}
+              </button>
+            )}
+
+            {filtered.length === 0 ? (
+              <div className="px-3 py-3 text-center text-[11px] text-[var(--text-muted)]">{emptyLabel}</div>
+            ) : (
+              filtered.map((opt) => {
+                const isActive = opt.value === value;
+                return (
+                  <button
+                    key={opt.value}
+                    type="button"
+                    onClick={() => selectValue(opt.value)}
+                    className={`w-full flex items-center justify-between gap-2 px-3 py-1.5 text-xs text-left hover:bg-[var(--bg)] cursor-pointer ${
+                      isActive ? 'bg-blue-50/70 font-semibold text-[#2563EB]' : 'text-[var(--text)]'
+                    }`}
+                  >
+                    <div className="min-w-0">
+                      <div className="truncate">{opt.label}</div>
+                      {opt.sublabel && <div className="text-[10px] text-[var(--text-muted)] truncate">{opt.sublabel}</div>}
+                    </div>
+                    <div className="inline-flex items-center gap-1.5 shrink-0">
+                      {opt.badge && (
+                        <span className={`px-1.5 py-0.5 rounded-full text-[9px] font-semibold ${BADGE_TONE_CLASS[opt.badgeTone ?? 'slate']}`}>
+                          {opt.badge}
+                        </span>
+                      )}
+                      {isActive && <Check className="h-3.5 w-3.5 text-[#2563EB]" />}
+                    </div>
+                  </button>
+                );
+              })
+            )}
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}

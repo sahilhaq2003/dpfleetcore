@@ -1,0 +1,907 @@
+import { useEffect, useState, type FormEvent } from 'react';
+import { useNavigate } from 'react-router';
+import { AnimatePresence, motion } from 'framer-motion';
+import {
+  Truck,
+  MapPin,
+  Clock,
+  Navigation,
+  CheckCircle2,
+  LogOut,
+  Globe,
+  ArrowLeft,
+  Receipt,
+  FilePlus2,
+  Calendar,
+  Send,
+  User,
+  Camera,
+  ChevronDown,
+  Search,
+  Check,
+  RefreshCw,
+} from 'lucide-react';
+import { apiFetch, ApiClientError } from '../services/api/client.ts';
+import { useAuthStore } from '../stores/authStore.ts';
+import { StatusBadge } from '../components/ui/StatusBadge.tsx';
+
+type DriverTab = 'jobs' | 'bills' | 'timesheet' | 'profile';
+
+interface DriverJob {
+  id: string;
+  jobNumber: string;
+  title: string | null;
+  clientNameSnapshot: string | null;
+  jobType: string | null;
+  serviceDate: string;
+  startTime: string | null;
+  endTime: string | null;
+  status: string;
+  nextDriverStatus: string | null;
+  location: string | null;
+  navigationUrl?: string;
+  instructions: string | null;
+  travelHours: string | null;
+  workHours: string | null;
+  assignedVehicle?: { id: string; unitNumber: string; plate: string } | null;
+  lockVersion: number;
+}
+
+interface WeeklySheet {
+  id: string;
+  weekStart: string;
+  weekEnd: string;
+  status: string;
+  totalNetWorkSec: number;
+  totalTravelSec: number;
+  days: Array<{
+    id: string;
+    date: string;
+    dayName: string | null;
+    firstStart: string | null;
+    lastFinish: string | null;
+    breakSec: number;
+    netWorkSec: number;
+    travelSec: number;
+    observations: string | null;
+  }>;
+}
+
+interface BillRow {
+  id: string;
+  receiptCategory: string;
+  billType: string;
+  billNumber: string | null;
+  billDate: string;
+  vendor: string | null;
+  amount: string | null;
+  litres: string | null;
+  status: string;
+}
+
+const GAS_CARDS = ['SuperPass', 'PETRO', 'AMEX', 'VISA', 'TD VISA', 'MasterCard', 'Cash', 'Other'];
+const WORKFLOW_STEPS = ['accepted', 'en_route', 'arrived', 'working', 'completed'] as const;
+
+const mobileInput =
+  'w-full rounded-2xl border border-zinc-200 bg-zinc-50 px-3.5 py-3 text-sm text-zinc-900 placeholder:text-zinc-400 focus:bg-white focus:outline-none focus:ring-2 focus:ring-zinc-700/20 focus:border-zinc-700 transition';
+const mobileSelect =
+  'w-full rounded-2xl border border-zinc-200 bg-white px-3.5 py-3 text-sm text-zinc-900 focus:outline-none focus:ring-2 focus:ring-zinc-700/20 focus:border-zinc-700 transition';
+
+export function DriverPwaPage({ standalone = false }: { standalone?: boolean }) {
+  const { user, accessToken, clearSession, locale, setLocale } = useAuthStore();
+  const navigate = useNavigate();
+  const isFr = locale === 'fr-CA';
+
+  const [tab, setTab] = useState<DriverTab>('jobs');
+  const [jobScope, setJobScope] = useState<'active' | 'today' | 'all'>('active');
+  const [jobSearch, setJobSearch] = useState('');
+  const [jobs, setJobs] = useState<DriverJob[]>([]);
+  const [bills, setBills] = useState<BillRow[]>([]);
+  const [sheets, setSheets] = useState<WeeklySheet[]>([]);
+  const [loading, setLoading] = useState(false);
+  const [noteOpenId, setNoteOpenId] = useState<string | null>(null);
+  const [stepNote, setStepNote] = useState<Record<string, string>>({});
+
+  // Bill form state
+  const [billFormOpen, setBillFormOpen] = useState(false);
+  const [billJobId, setBillJobId] = useState('');
+  const [billCategory, setBillCategory] = useState<'job' | 'gas' | 'other'>('job');
+  const [billType, setBillType] = useState('by_hour');
+  const [billDate, setBillDate] = useState(() => new Date().toISOString().slice(0, 10));
+  const [billNumber, setBillNumber] = useState('');
+  const [vendor, setVendor] = useState('');
+  const [amount, setAmount] = useState('');
+  const [quantityValue, setQuantityValue] = useState('');
+  const [litres, setLitres] = useState('');
+  const [cardType, setCardType] = useState(GAS_CARDS[0]!);
+  const [cardNumber, setCardNumber] = useState('');
+  const [paidBridge, setPaidBridge] = useState(false);
+  const [billNotes, setBillNotes] = useState('');
+  const [billFile, setBillFile] = useState<File | null>(null);
+  const [editLine, setEditLine] = useState<{ sheetId: string; lineId: string; label: string; startTime: string; endTime: string; breakMinutes: number; travelHours: string; observations: string } | null>(null);
+  const [toast, setToast] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
+
+  function showToast(msg: string) {
+    setToast(msg);
+    setTimeout(() => setToast((cur) => (cur === msg ? null : cur)), 3500);
+  }
+
+  async function loadAll() {
+    if (!accessToken) return;
+    setLoading(true);
+    try {
+      const [jRes, bRes, sRes] = await Promise.all([
+        apiFetch<{ items: DriverJob[] }>('/api/v1/jobs', { token: accessToken }).catch(() => ({ items: [] })),
+        apiFetch<{ items: BillRow[] }>('/api/v1/bills', { token: accessToken }).catch(() => ({ items: [] })),
+        apiFetch<{ items: WeeklySheet[] }>('/api/v1/weekly-timesheets', { token: accessToken }).catch(() => ({ items: [] })),
+      ]);
+      setJobs(jRes.items);
+      setBills(bRes.items);
+      setSheets(sRes.items);
+      const billable = jRes.items.find((j) => ['accepted', 'en_route', 'arrived', 'working', 'completed'].includes(j.status));
+      if (!billJobId && billable) setBillJobId(billable.id);
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  useEffect(() => {
+    void loadAll();
+  }, [accessToken]);
+
+  async function advanceJob(job: DriverJob) {
+    if (!accessToken || !job.nextDriverStatus) return;
+    setError(null);
+    try {
+      await apiFetch(`/api/v1/jobs/${job.id}/status`, {
+        method: 'POST',
+        token: accessToken,
+        body: JSON.stringify({
+          status: job.nextDriverStatus,
+          note: stepNote[job.id]?.trim() || null,
+          lockVersion: job.lockVersion,
+        }),
+      });
+      setStepNote((prev) => ({ ...prev, [job.id]: '' }));
+      setNoteOpenId(null);
+      showToast(`${job.jobNumber} → ${job.nextDriverStatus.replace('_', ' ')}`);
+      await loadAll();
+    } catch (err) {
+      setError(err instanceof ApiClientError ? `${err.code}: ${err.messageKey}` : 'Update failed');
+    }
+  }
+
+  async function submitBill(e: FormEvent) {
+    e.preventDefault();
+    if (!accessToken || !billJobId) return;
+    setError(null);
+    try {
+      const selectedJob = jobs.find((j) => j.id === billJobId);
+      const created = await apiFetch<{ id: string }>('/api/v1/bills', {
+        method: 'POST',
+        token: accessToken,
+        body: JSON.stringify({
+          jobId: billJobId,
+          vehicleId: selectedJob?.assignedVehicle?.id ?? null,
+          receiptCategory: billCategory,
+          billType: billCategory === 'gas' ? 'gas' : billType,
+          jobBillMode: billCategory === 'job' ? billType : null,
+          billNumber: billNumber.trim() || null,
+          billDate,
+          vendor: vendor.trim() || null,
+          amount: amount.trim() || null,
+          quantityValue: billCategory === 'job' && quantityValue.trim() ? quantityValue.trim() : null,
+          quantityUnit: billCategory === 'job' ? (billType === 'by_hour' ? 'hours' : billType === 'by_ton' ? 'tons' : 'voyages') : null,
+          litres: billCategory === 'gas' && litres.trim() ? litres.trim() : null,
+          cardType: billCategory === 'gas' ? cardType : null,
+          cardNumber: billCategory === 'gas' && cardNumber.trim() ? cardNumber.trim() : null,
+          paidBridge: billCategory === 'other' ? paidBridge : false,
+          notes: billNotes.trim() || null,
+        }),
+      });
+
+      if (billFile) {
+        const fd = new FormData();
+        fd.append('file', billFile);
+        const apiBase = (import.meta.env.VITE_API_BASE_URL as string | undefined) ?? 'http://localhost:5000';
+        await fetch(`${apiBase}/api/v1/bills/${created.id}/upload`, {
+          method: 'POST',
+          credentials: 'include',
+          headers: { Authorization: `Bearer ${accessToken}` },
+          body: fd,
+        });
+      }
+
+      setBillNumber('');
+      setVendor('');
+      setAmount('');
+      setQuantityValue('');
+      setLitres('');
+      setBillNotes('');
+      setBillFile(null);
+      setBillFormOpen(false);
+      showToast(isFr ? 'Facture soumise avec succès.' : 'Bill submitted successfully.');
+      await loadAll();
+    } catch (err) {
+      setError(err instanceof ApiClientError ? `${err.code}: ${err.messageKey}` : 'Bill submission failed');
+    }
+  }
+
+  async function buildCurrentWeek() {
+    if (!accessToken) return;
+    setError(null);
+    try {
+      await apiFetch('/api/v1/weekly-timesheets/build', { method: 'POST', token: accessToken, body: JSON.stringify({}) });
+      showToast(isFr ? 'Feuille hebdomadaire actualisée.' : 'Weekly timesheet refreshed.');
+      await loadAll();
+    } catch (err) {
+      setError(err instanceof ApiClientError ? `${err.code}: ${err.messageKey}` : 'Failed to build week');
+    }
+  }
+
+  async function submitWeek(sheetId: string) {
+    if (!accessToken) return;
+    setError(null);
+    try {
+      await apiFetch(`/api/v1/weekly-timesheets/${sheetId}/submit`, { method: 'POST', token: accessToken, body: JSON.stringify({}) });
+      showToast(isFr ? 'Feuille soumise pour approbation.' : 'Weekly timesheet submitted.');
+      await loadAll();
+    } catch (err) {
+      setError(err instanceof ApiClientError ? `${err.code}: ${err.messageKey}` : 'Submission failed');
+    }
+  }
+
+  async function saveDayLine(e: FormEvent) {
+    e.preventDefault();
+    if (!accessToken || !editLine) return;
+    setError(null);
+    try {
+      await apiFetch(`/api/v1/weekly-timesheets/${editLine.sheetId}/lines/${editLine.lineId}`, {
+        method: 'PATCH',
+        token: accessToken,
+        body: JSON.stringify({
+          startTime: editLine.startTime,
+          endTime: editLine.endTime,
+          breakMinutes: Number(editLine.breakMinutes),
+          travelHours: Number(editLine.travelHours || 0),
+          observations: editLine.observations.trim() || null,
+        }),
+      });
+      setEditLine(null);
+      showToast(isFr ? 'Journée mise à jour.' : 'Day hours saved.');
+      await loadAll();
+    } catch (err) {
+      setError(err instanceof ApiClientError ? `${err.code}: ${err.messageKey}` : 'Save failed');
+    }
+  }
+
+  const nextLabel = (next: string) => {
+    const map: Record<string, [string, string]> = {
+      accepted: ['Accepter le travail', 'Accept Job'],
+      en_route: ['Départ · En route', 'Start En Route'],
+      arrived: ['Arrivé au chantier', 'Mark Arrived'],
+      working: ['Démarrer le travail', 'Start Working'],
+      completed: ['Terminer le travail', 'Complete Job'],
+    };
+    const pair = map[next];
+    return pair ? (isFr ? pair[0] : pair[1]) : next;
+  };
+
+  const todayStr = new Date().toISOString().slice(0, 10);
+  const filteredJobs = jobs.filter((j) => {
+    if (jobScope === 'active' && ['closed', 'cancelled'].includes(j.status)) return false;
+    if (jobScope === 'today' && !j.serviceDate.startsWith(todayStr)) return false;
+    if (jobSearch.trim()) {
+      const q = jobSearch.toLowerCase();
+      return (
+        j.jobNumber.toLowerCase().includes(q) ||
+        (j.title ?? '').toLowerCase().includes(q) ||
+        (j.clientNameSnapshot ?? '').toLowerCase().includes(q) ||
+        (j.location ?? '').toLowerCase().includes(q)
+      );
+    }
+    return true;
+  });
+
+  const billableJobs = jobs.filter((j) => ['accepted', 'en_route', 'arrived', 'working', 'completed'].includes(j.status));
+  const activeCount = jobs.filter((j) => !['closed', 'cancelled'].includes(j.status)).length;
+  const currentWeekHours = sheets[0] ? (sheets[0].totalNetWorkSec / 3600).toFixed(1) : '0.0';
+
+  return (
+    <div className="min-h-screen bg-[#E9ECEF] flex justify-center">
+      {/* Native Mobile App Container */}
+      <div className="w-full max-w-md min-h-screen bg-[#F8FAFC] text-[#0F172A] flex flex-col relative shadow-2xl">
+        {/* Fixed Mobile App Top Bar (Deep Royal Navy) */}
+        <header className="sticky top-0 z-30 bg-[#0F172A] text-white px-4 pt-3.5 pb-4 rounded-b-3xl shadow-md">
+          <div className="flex items-center justify-between gap-2">
+            <div className="flex items-center gap-2.5 min-w-0">
+              {!standalone && (
+                <button type="button" onClick={() => navigate(-1)} className="p-2 rounded-xl bg-white/10 hover:bg-white/15 cursor-pointer">
+                  <ArrowLeft className="h-4 w-4" />
+                </button>
+              )}
+              <div className="h-10 w-10 rounded-2xl bg-white text-zinc-900 font-extrabold text-sm flex items-center justify-center shrink-0">
+                {(user?.displayName ?? 'DR').slice(0, 2).toUpperCase()}
+              </div>
+              <div className="min-w-0">
+                <div className="font-bold text-sm truncate">{user?.displayName ?? 'Driver'}</div>
+                <div className="text-[11px] text-zinc-300 flex items-center gap-1.5">
+                  <span className="h-2 w-2 rounded-full bg-emerald-400" />
+                  <span>{isFr ? 'Portail Chauffeur' : 'Driver Portal'}</span>
+                </div>
+              </div>
+            </div>
+            <div className="flex items-center gap-1.5">
+              <button
+                type="button"
+                onClick={() => void loadAll()}
+                className="p-2 rounded-xl bg-white/10 hover:bg-white/15 cursor-pointer"
+                aria-label="Refresh"
+              >
+                <RefreshCw className={`h-4 w-4 ${loading ? 'animate-spin' : ''}`} />
+              </button>
+              <button
+                type="button"
+                onClick={() => setLocale(isFr ? 'en-CA' : 'fr-CA')}
+                className="px-2.5 py-2 rounded-xl bg-white/10 hover:bg-white/15 text-xs font-semibold cursor-pointer flex items-center gap-1"
+              >
+                <Globe className="h-3.5 w-3.5" /> {isFr ? 'EN' : 'FR'}
+              </button>
+            </div>
+          </div>
+
+          {/* Quick Cab Status Strip */}
+          <div className="grid grid-cols-3 gap-2 mt-3.5">
+            <div className="rounded-2xl bg-white/10 px-3 py-2">
+              <div className="text-[10px] uppercase tracking-wider text-zinc-300">{isFr ? 'Actifs' : 'Active'}</div>
+              <div className="text-base font-extrabold font-mono">{activeCount}</div>
+            </div>
+            <div className="rounded-2xl bg-white/10 px-3 py-2">
+              <div className="text-[10px] uppercase tracking-wider text-zinc-300">{isFr ? 'Semaine' : 'Week Hrs'}</div>
+              <div className="text-base font-extrabold font-mono">{currentWeekHours}h</div>
+            </div>
+            <div className="rounded-2xl bg-white/10 px-3 py-2">
+              <div className="text-[10px] uppercase tracking-wider text-zinc-300">{isFr ? 'Factures' : 'Bills'}</div>
+              <div className="text-base font-extrabold font-mono">{bills.length}</div>
+            </div>
+          </div>
+        </header>
+
+        {/* Scrollable Content */}
+        <main className="flex-1 px-4 pt-4 pb-28 space-y-4 overflow-y-auto no-scrollbar">
+          <AnimatePresence>
+            {toast && (
+              <motion.div
+                initial={{ opacity: 0, y: -8 }}
+                animate={{ opacity: 1, y: 0 }}
+                exit={{ opacity: 0, y: -8 }}
+                className="rounded-2xl bg-emerald-600 text-white px-4 py-3 text-xs font-semibold shadow-md flex items-center gap-2"
+              >
+                <CheckCircle2 className="h-4 w-4 shrink-0" />
+                <span>{toast}</span>
+              </motion.div>
+            )}
+            {error && (
+              <motion.div
+                initial={{ opacity: 0, y: -8 }}
+                animate={{ opacity: 1, y: 0 }}
+                exit={{ opacity: 0, y: -8 }}
+                className="rounded-2xl bg-red-50 border border-red-200 text-red-700 px-4 py-3 text-xs font-semibold"
+              >
+                {error}
+              </motion.div>
+            )}
+          </AnimatePresence>
+
+          {/* TAB 1: JOBS */}
+          {tab === 'jobs' && (
+            <div className="space-y-3.5">
+              {/* Filter Pills + Search */}
+              <div className="flex items-center gap-1.5 bg-white p-1 rounded-2xl border border-zinc-200">
+                {(['active', 'today', 'all'] as const).map((sc) => (
+                  <button
+                    key={sc}
+                    type="button"
+                    onClick={() => setJobScope(sc)}
+                    className={`flex-1 py-2 rounded-xl text-xs font-semibold cursor-pointer transition ${
+                      jobScope === sc ? 'bg-[#0F172A] text-white shadow-xs' : 'text-slate-600'
+                    }`}
+                  >
+                    {sc === 'active' ? (isFr ? 'Actifs' : 'Active') : sc === 'today' ? (isFr ? 'Aujourd’hui' : 'Today') : isFr ? 'Tous' : 'All'}
+                  </button>
+                ))}
+              </div>
+
+              <div className="relative">
+                <Search className="h-4 w-4 text-zinc-400 absolute left-3.5 top-3.5" />
+                <input
+                  value={jobSearch}
+                  onChange={(e) => setJobSearch(e.target.value)}
+                  placeholder={isFr ? 'Rechercher un travail ou lieu…' : 'Search job, client, or site…'}
+                  className={`${mobileInput} pl-10 bg-white`}
+                />
+              </div>
+
+              {filteredJobs.map((job) => {
+                const stepIdx = WORKFLOW_STEPS.indexOf(job.status as (typeof WORKFLOW_STEPS)[number]);
+                const canBill = ['accepted', 'en_route', 'arrived', 'working', 'completed'].includes(job.status);
+                return (
+                  <div
+                    key={job.id}
+                    className="rounded-3xl border border-zinc-200 bg-white p-4 space-y-3.5 shadow-sm hover:shadow-md transition-shadow"
+                  >
+                    <div className="flex items-start justify-between gap-2">
+                      <div>
+                        <div className="font-mono text-[11px] font-semibold text-zinc-500">
+                          {job.jobNumber} · {job.serviceDate.slice(0, 10)} {job.startTime ?? ''}
+                        </div>
+                        <h3 className="font-extrabold text-base text-zinc-900 mt-0.5 leading-snug">{job.title}</h3>
+                        <div className="text-xs text-zinc-500 font-medium">{job.clientNameSnapshot}</div>
+                      </div>
+                      <StatusBadge status={(job.status ?? 'assigned').toUpperCase()} locale={locale} />
+                    </div>
+
+                    {/* 5-Step Mobile Progress Bar */}
+                    <div className="grid grid-cols-5 gap-1 pt-0.5">
+                      {WORKFLOW_STEPS.map((st, idx) => {
+                        const done = stepIdx >= idx;
+                        return (
+                          <div key={st} className="space-y-1">
+                            <div className={`h-1.5 rounded-full ${done ? 'bg-[#2563EB]' : 'bg-slate-200'}`} />
+                            <div className={`text-[9px] text-center truncate font-semibold ${done ? 'text-zinc-900' : 'text-zinc-400'}`}>
+                              {st.replace('_', ' ')}
+                            </div>
+                          </div>
+                        );
+                      })}
+                    </div>
+
+                    {/* Info Chips */}
+                    <div className="flex flex-wrap gap-1.5 text-[11px]">
+                      {job.assignedVehicle && (
+                        <span className="px-2.5 py-1 rounded-full bg-zinc-100 text-zinc-800 font-semibold">
+                          <Truck className="h-3 w-3 inline mr-1" /> {job.assignedVehicle.unitNumber} ({job.assignedVehicle.plate})
+                        </span>
+                      )}
+                      <span className="px-2.5 py-1 rounded-full bg-zinc-100 text-zinc-700 font-mono">
+                        {isFr ? 'Dépl' : 'Travel'}: {job.travelHours ?? '0'}h
+                      </span>
+                      <span className="px-2.5 py-1 rounded-full bg-zinc-100 text-zinc-700 font-mono">
+                        {isFr ? 'Travail' : 'Work'}: {job.workHours ?? '0'}h
+                      </span>
+                    </div>
+
+                    {/* Location & Quick Maps / Bill Row */}
+                    {job.location && (
+                      <div className="rounded-2xl bg-zinc-50 border border-zinc-200 p-3 space-y-2.5">
+                        <div className="flex items-start gap-2 text-xs text-zinc-700">
+                          <MapPin className="h-4 w-4 text-zinc-500 shrink-0 mt-0.5" />
+                          <span className="leading-snug">{job.location}</span>
+                        </div>
+                        <div className="grid grid-cols-2 gap-2">
+                          {job.navigationUrl && (
+                            <a
+                              href={job.navigationUrl}
+                              target="_blank"
+                              rel="noreferrer"
+                              className="py-2.5 px-3 rounded-xl bg-white border border-zinc-200 text-zinc-900 text-xs font-bold flex items-center justify-center gap-1.5"
+                            >
+                              <Navigation className="h-3.5 w-3.5" /> {isFr ? 'Itinéraire' : 'Navigate'}
+                            </a>
+                          )}
+                          {canBill && (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setBillJobId(job.id);
+                                setBillFormOpen(true);
+                                setTab('bills');
+                              }}
+                              className="py-2.5 px-3 rounded-xl bg-white border border-zinc-200 text-zinc-900 text-xs font-bold flex items-center justify-center gap-1.5 cursor-pointer"
+                            >
+                              <Receipt className="h-3.5 w-3.5" /> {isFr ? 'Facturer' : 'Add Bill'}
+                            </button>
+                          )}
+                        </div>
+                      </div>
+                    )}
+
+                    {job.instructions && <p className="text-xs text-zinc-600 bg-amber-50/70 border border-amber-200 rounded-xl px-3 py-2">{job.instructions}</p>}
+
+                    {/* Oversized 56px Outdoor Touch Button */}
+                    {job.nextDriverStatus && (
+                      <div className="space-y-2 pt-1">
+                        <button
+                          type="button"
+                          onClick={() => setNoteOpenId(noteOpenId === job.id ? null : job.id)}
+                          className="text-[11px] font-semibold text-zinc-500 flex items-center gap-1 cursor-pointer"
+                        >
+                          <ChevronDown className={`h-3.5 w-3.5 transition-transform ${noteOpenId === job.id ? 'rotate-180' : ''}`} />
+                          {isFr ? 'Ajouter une note (optionnel)' : 'Add step note (optional)'}
+                        </button>
+                        {noteOpenId === job.id && (
+                          <input
+                            value={stepNote[job.id] ?? ''}
+                            onChange={(e) => setStepNote((prev) => ({ ...prev, [job.id]: e.target.value }))}
+                            placeholder={isFr ? 'Ex: Arrivé porte nord…' : 'e.g. Arrived at north gate…'}
+                            className={mobileInput}
+                          />
+                        )}
+                        <motion.button
+                          type="button"
+                          whileTap={{ scale: 0.97 }}
+                          onClick={() => void advanceJob(job)}
+                          className="w-full h-14 rounded-2xl bg-[#2563EB] hover:bg-[#1D4ED8] hover:-translate-y-0.5 hover:shadow-lg text-white text-base font-bold flex items-center justify-center gap-2 cursor-pointer shadow-md"
+                        >
+                          <CheckCircle2 className="h-5 w-5" />
+                          {nextLabel(job.nextDriverStatus)}
+                        </motion.button>
+                      </div>
+                    )}
+                  </div>
+                );
+              })}
+
+              {filteredJobs.length === 0 && (
+                <div className="rounded-3xl border border-zinc-200 bg-white p-10 text-center space-y-2">
+                  <Truck className="h-8 w-8 mx-auto text-zinc-300" />
+                  <div className="font-bold text-sm text-zinc-700">{isFr ? 'Aucun travail trouvé' : 'No jobs in this view'}</div>
+                  <p className="text-xs text-zinc-500">{isFr ? 'Les travaux assignés par votre répartiteur apparaîtront ici.' : 'Jobs assigned by your dispatcher will appear here.'}</p>
+                </div>
+              )}
+            </div>
+          )}
+
+          {/* TAB 2: ON-SITE BILLS */}
+          {tab === 'bills' && (
+            <div className="space-y-4">
+              <button
+                type="button"
+                onClick={() => setBillFormOpen((v) => !v)}
+                className="w-full h-13 rounded-2xl bg-[#2563EB] hover:bg-[#1D4ED8] text-white text-sm font-bold flex items-center justify-center gap-2 cursor-pointer shadow-sm"
+              >
+                <FilePlus2 className="h-4 w-4" />
+                <span>{billFormOpen ? (isFr ? 'Fermer le formulaire' : 'Hide Bill Form') : isFr ? 'Nouvelle facture sur place' : 'New On-Site Bill'}</span>
+                <ChevronDown className={`h-4 w-4 transition-transform ${billFormOpen ? 'rotate-180' : ''}`} />
+              </button>
+
+              <AnimatePresence initial={false}>
+                {billFormOpen && (
+                  <motion.form
+                    initial={{ opacity: 0, y: -8 }}
+                    animate={{ opacity: 1, y: 0 }}
+                    exit={{ opacity: 0, y: -8 }}
+                    onSubmit={submitBill}
+                    className="rounded-3xl border border-zinc-200 bg-white p-4 space-y-3.5 shadow-sm"
+                  >
+                    <div className="grid grid-cols-3 gap-1.5 bg-zinc-100 p-1 rounded-2xl">
+                      {(['job', 'gas', 'other'] as const).map((cat) => (
+                        <button
+                          key={cat}
+                          type="button"
+                          onClick={() => {
+                            setBillCategory(cat);
+                            setBillType(cat === 'job' ? 'by_hour' : cat === 'gas' ? 'gas' : 'toll');
+                          }}
+                          className={`py-2.5 rounded-xl text-xs font-bold cursor-pointer transition ${
+                            billCategory === cat ? 'bg-[#0F172A] text-white shadow-xs' : 'text-slate-600'
+                          }`}
+                        >
+                          {cat === 'job' ? (isFr ? 'Travail' : 'Job') : cat === 'gas' ? (isFr ? 'Carburant' : 'Gas') : isFr ? 'Autre' : 'Other'}
+                        </button>
+                      ))}
+                    </div>
+
+                    <div>
+                      <label className="block mb-1 text-xs font-semibold text-zinc-600">{isFr ? 'Travail assigné *' : 'Assigned Job *'}</label>
+                      <select required value={billJobId} onChange={(e) => setBillJobId(e.target.value)} className={mobileSelect}>
+                        <option value="">{isFr ? '— Choisir un travail —' : '— Select Job —'}</option>
+                        {billableJobs.map((j) => <option key={j.id} value={j.id}>{j.jobNumber} · {j.title}</option>)}
+                      </select>
+                    </div>
+
+                    <div className="grid grid-cols-2 gap-2.5">
+                      <div>
+                        <label className="block mb-1 text-xs font-semibold text-zinc-600">{isFr ? 'Date *' : 'Date *'}</label>
+                        <input type="date" required value={billDate} onChange={(e) => setBillDate(e.target.value)} className={mobileInput} />
+                      </div>
+                      <div>
+                        <label className="block mb-1 text-xs font-semibold text-zinc-600">{isFr ? '# Billet' : 'Bill #'}</label>
+                        <input value={billNumber} onChange={(e) => setBillNumber(e.target.value)} placeholder="1042" className={mobileInput} />
+                      </div>
+                    </div>
+
+                    {billCategory === 'job' && (
+                      <div className="grid grid-cols-2 gap-2.5">
+                        <div>
+                          <label className="block mb-1 text-xs font-semibold text-zinc-600">Mode</label>
+                          <select value={billType} onChange={(e) => setBillType(e.target.value)} className={mobileSelect}>
+                            <option value="by_hour">By Hour</option>
+                            <option value="by_ton">By Ton</option>
+                            <option value="voyage">A Voyage</option>
+                          </select>
+                        </div>
+                        <div>
+                          <label className="block mb-1 text-xs font-semibold text-zinc-600">{isFr ? 'Quantité' : 'Quantity'}</label>
+                          <input value={quantityValue} onChange={(e) => setQuantityValue(e.target.value)} placeholder="8.5" className={mobileInput} />
+                        </div>
+                      </div>
+                    )}
+
+                    {billCategory === 'gas' && (
+                      <div className="grid grid-cols-2 gap-2.5">
+                        <div>
+                          <label className="block mb-1 text-xs font-semibold text-zinc-600">{isFr ? 'Carte' : 'Card'}</label>
+                          <select value={cardType} onChange={(e) => setCardType(e.target.value)} className={mobileSelect}>
+                            {GAS_CARDS.map((c) => <option key={c} value={c}>{c}</option>)}
+                          </select>
+                        </div>
+                        <div>
+                          <label className="block mb-1 text-xs font-semibold text-zinc-600">{isFr ? '# Carte' : 'Card #'}</label>
+                          <input value={cardNumber} onChange={(e) => setCardNumber(e.target.value)} className={mobileInput} />
+                        </div>
+                        <div>
+                          <label className="block mb-1 text-xs font-semibold text-zinc-600">Litres</label>
+                          <input value={litres} onChange={(e) => setLitres(e.target.value)} placeholder="145.5" className={mobileInput} />
+                        </div>
+                        <div>
+                          <label className="block mb-1 text-xs font-semibold text-zinc-600">{isFr ? 'Montant ($)' : 'Amount ($)'}</label>
+                          <input value={amount} onChange={(e) => setAmount(e.target.value)} placeholder="250.00" className={mobileInput} />
+                        </div>
+                      </div>
+                    )}
+
+                    {billCategory === 'other' && (
+                      <div className="grid grid-cols-2 gap-2.5">
+                        <div>
+                          <label className="block mb-1 text-xs font-semibold text-zinc-600">Type</label>
+                          <select value={billType} onChange={(e) => setBillType(e.target.value)} className={mobileSelect}>
+                            <option value="toll">Pont / Péage</option>
+                            <option value="parking">Parking</option>
+                            <option value="repair">Repair</option>
+                            <option value="material">Material</option>
+                            <option value="other">Other</option>
+                          </select>
+                        </div>
+                        <div>
+                          <label className="block mb-1 text-xs font-semibold text-zinc-600">{isFr ? 'Montant ($)' : 'Amount ($)'}</label>
+                          <input value={amount} onChange={(e) => setAmount(e.target.value)} placeholder="35.00" className={mobileInput} />
+                        </div>
+                        <label className="col-span-2 flex items-center gap-2 text-xs font-medium text-zinc-700 py-1">
+                          <input type="checkbox" checked={paidBridge} onChange={(e) => setPaidBridge(e.target.checked)} className="h-4 w-4 accent-zinc-800" />
+                          <span>Pont / Péage (Paid Bridge)</span>
+                        </label>
+                      </div>
+                    )}
+
+                    <div>
+                      <label className="block mb-1 text-xs font-semibold text-zinc-600">{isFr ? 'Fournisseur / Client' : 'Vendor / Client'}</label>
+                      <input value={vendor} onChange={(e) => setVendor(e.target.value)} className={mobileInput} />
+                    </div>
+
+                    <label className="flex items-center justify-center gap-2 rounded-2xl border-2 border-dashed border-zinc-300 bg-zinc-50 py-3.5 px-4 text-xs font-semibold text-zinc-700 cursor-pointer">
+                      <Camera className="h-4 w-4" />
+                      <span className="truncate">{billFile ? billFile.name : isFr ? 'Prendre photo / Joindre PDF' : 'Take Photo / Attach PDF'}</span>
+                      <input type="file" accept="image/*,application/pdf" capture="environment" className="hidden" onChange={(e) => setBillFile(e.target.files?.[0] ?? null)} />
+                    </label>
+
+                    <button type="submit" className="w-full h-13 rounded-2xl bg-[#2563EB] hover:bg-[#1D4ED8] text-white text-sm font-bold cursor-pointer shadow">
+                      {isFr ? 'Envoyer la facture' : 'Submit Bill'}
+                    </button>
+                  </motion.form>
+                )}
+              </AnimatePresence>
+
+              <div className="space-y-2.5">
+                {bills.map((b) => (
+                  <div key={b.id} className="rounded-2xl border border-zinc-200 bg-white p-3.5 text-xs flex justify-between items-center shadow-2xs">
+                    <div>
+                      <div className="font-bold uppercase text-zinc-900">{b.receiptCategory} · {b.billType}</div>
+                      <div className="text-zinc-500 mt-0.5">{b.billDate.slice(0, 10)} · {b.vendor ?? '—'} {b.amount ? `· $${b.amount}` : b.litres ? `· ${b.litres} L` : ''}</div>
+                    </div>
+                    <StatusBadge status={(b.status ?? 'submitted').toUpperCase()} locale={locale} />
+                  </div>
+                ))}
+                {bills.length === 0 && (
+                  <div className="rounded-3xl border border-zinc-200 bg-white p-8 text-center text-xs text-zinc-500">
+                    {isFr ? 'Aucune facture soumise.' : 'No bills submitted yet.'}
+                  </div>
+                )}
+              </div>
+            </div>
+          )}
+
+          {/* TAB 3: WEEKLY TIMESHEET */}
+          {tab === 'timesheet' && (
+            <div className="space-y-3.5">
+              <button
+                type="button"
+                onClick={() => void buildCurrentWeek()}
+                className="w-full h-13 rounded-2xl bg-[#2563EB] hover:bg-[#1D4ED8] text-white text-sm font-bold flex items-center justify-center gap-2 cursor-pointer shadow-sm"
+              >
+                <Calendar className="h-4 w-4" />
+                {isFr ? 'Générer / Actualiser ma semaine' : 'Build / Refresh Current Week'}
+              </button>
+
+              {sheets.map((s) => (
+                <div key={s.id} className="rounded-3xl border border-zinc-200 bg-white p-4 space-y-3.5 shadow-sm text-xs">
+                  <div className="flex items-center justify-between">
+                    <div>
+                      <div className="font-extrabold text-sm text-zinc-900">{s.weekStart.slice(0, 10)} → {s.weekEnd.slice(0, 10)}</div>
+                      <div className="font-mono text-zinc-500 mt-0.5">
+                        Work: {(s.totalNetWorkSec / 3600).toFixed(2)}h · Travel: {(s.totalTravelSec / 3600).toFixed(2)}h
+                      </div>
+                    </div>
+                    <StatusBadge status={(s.status ?? 'draft').toUpperCase()} locale={locale} />
+                  </div>
+
+                  <div className="divide-y divide-zinc-100 rounded-2xl border border-zinc-200 bg-zinc-50/70 px-3">
+                    {s.days.map((d) => {
+                      const canEdit = ['draft', 'submitted'].includes((s.status ?? 'draft').toLowerCase());
+                      return (
+                        <div key={d.id} className="py-2.5 flex justify-between items-center gap-2">
+                          <div>
+                            <span className="font-semibold text-zinc-700">{d.dayName ?? d.date.slice(0, 10)}</span>
+                            {d.firstStart && d.lastFinish && (
+                              <div className="text-[10px] font-mono text-zinc-400">{d.firstStart}–{d.lastFinish}</div>
+                            )}
+                          </div>
+                          <div className="flex items-center gap-2">
+                            <span className="font-mono font-bold text-zinc-900">{(d.netWorkSec / 3600).toFixed(2)} h</span>
+                            {canEdit && (
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  setEditLine({
+                                    sheetId: s.id,
+                                    lineId: d.id,
+                                    label: d.dayName ?? d.date.slice(0, 10),
+                                    startTime: d.firstStart ?? '07:00',
+                                    endTime: d.lastFinish ?? '15:30',
+                                    breakMinutes: Math.round((d.breakSec ?? 0) / 60),
+                                    travelHours: String(Number(((d.travelSec ?? 0) / 3600).toFixed(2))),
+                                    observations: d.observations ?? '',
+                                  })
+                                }
+                                className="px-2 py-1 rounded-lg bg-white border border-zinc-200 text-[10px] font-semibold text-[#2563EB] cursor-pointer"
+                              >
+                                {isFr ? 'Éditer' : 'Edit'}
+                              </button>
+                            )}
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+
+                  {editLine && editLine.sheetId === s.id && (
+                    <form onSubmit={saveDayLine} className="rounded-2xl border border-[#2563EB]/30 bg-blue-50/40 p-3.5 space-y-2.5">
+                      <div className="font-bold text-xs text-[#0F172A]">{isFr ? 'Modifier' : 'Edit'} · {editLine.label}</div>
+                      <div className="grid grid-cols-2 gap-2">
+                        <label className="text-[11px] font-medium">
+                          {isFr ? 'Début' : 'Start'}
+                          <input type="time" required value={editLine.startTime} onChange={(e) => setEditLine({ ...editLine, startTime: e.target.value })} className={`${mobileInput} mt-1 py-2`} />
+                        </label>
+                        <label className="text-[11px] font-medium">
+                          {isFr ? 'Fin' : 'End'}
+                          <input type="time" required value={editLine.endTime} onChange={(e) => setEditLine({ ...editLine, endTime: e.target.value })} className={`${mobileInput} mt-1 py-2`} />
+                        </label>
+                        <label className="text-[11px] font-medium">
+                          {isFr ? 'Pause (min)' : 'Break (min)'}
+                          <input type="number" min={0} max={240} value={editLine.breakMinutes} onChange={(e) => setEditLine({ ...editLine, breakMinutes: Number(e.target.value) })} className={`${mobileInput} mt-1 py-2`} />
+                        </label>
+                        <label className="text-[11px] font-medium">
+                          {isFr ? 'Dépl. (h)' : 'Travel (h)'}
+                          <input type="number" step="0.25" min={0} max={24} value={editLine.travelHours} onChange={(e) => setEditLine({ ...editLine, travelHours: e.target.value })} className={`${mobileInput} mt-1 py-2`} />
+                        </label>
+                      </div>
+                      <input
+                        value={editLine.observations}
+                        onChange={(e) => setEditLine({ ...editLine, observations: e.target.value })}
+                        placeholder={isFr ? 'Observations…' : 'Observations…'}
+                        className={`${mobileInput} py-2`}
+                      />
+                      <div className="flex justify-end gap-2">
+                        <button type="button" onClick={() => setEditLine(null)} className="px-3 py-1.5 rounded-xl border border-zinc-200 bg-white text-xs font-semibold cursor-pointer">
+                          {isFr ? 'Annuler' : 'Cancel'}
+                        </button>
+                        <button type="submit" className="px-3.5 py-1.5 rounded-xl bg-[#2563EB] text-white text-xs font-bold cursor-pointer">
+                          {isFr ? 'Enregistrer' : 'Save Day'}
+                        </button>
+                      </div>
+                    </form>
+                  )}
+
+                  {(s.status ?? 'draft').toLowerCase() === 'draft' && (
+                    <motion.button
+                      type="button"
+                      whileTap={{ scale: 0.98 }}
+                      onClick={() => void submitWeek(s.id)}
+                      className="w-full h-13 rounded-2xl bg-emerald-600 text-white text-sm font-bold cursor-pointer flex items-center justify-center gap-2 shadow"
+                    >
+                      <Send className="h-4 w-4" /> {isFr ? 'Soumettre pour approbation' : 'Submit Weekly Timesheet'}
+                    </motion.button>
+                  )}
+                </div>
+              ))}
+            </div>
+          )}
+
+          {/* TAB 4: PROFILE */}
+          {tab === 'profile' && (
+            <div className="space-y-3.5">
+              <div className="rounded-3xl border border-zinc-200 bg-white p-5 space-y-4 shadow-sm">
+                <div className="flex items-center gap-3">
+                  <div className="h-14 w-14 rounded-2xl bg-[#0F172A] text-white font-extrabold text-lg flex items-center justify-center ring-2 ring-[#F59E0B]/40">
+                    {(user?.displayName ?? 'DR').slice(0, 2).toUpperCase()}
+                  </div>
+                  <div>
+                    <div className="font-extrabold text-base text-zinc-900">{user?.displayName}</div>
+                    <div className="text-xs text-zinc-500 font-mono">{user?.email}</div>
+                    <div className="text-[11px] text-zinc-500 mt-0.5">{user?.activeCompany?.tradingName || user?.activeCompany?.legalName}</div>
+                  </div>
+                </div>
+                <div className="pt-3 border-t border-zinc-100 space-y-2">
+                  <button
+                    type="button"
+                    onClick={() => setLocale(isFr ? 'en-CA' : 'fr-CA')}
+                    className="w-full py-3 px-4 rounded-2xl border border-zinc-200 bg-zinc-50 text-xs font-bold text-zinc-800 flex items-center justify-between cursor-pointer"
+                  >
+                    <span className="flex items-center gap-2"><Globe className="h-4 w-4" /> {isFr ? 'Langue d’affichage' : 'Display Language'}</span>
+                    <span className="px-2.5 py-0.5 rounded-full bg-white border border-zinc-200">{isFr ? 'Français (CA)' : 'English (CA)'}</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => clearSession()}
+                    className="w-full py-3 px-4 rounded-2xl bg-red-50 border border-red-200 text-red-700 text-xs font-bold flex items-center justify-center gap-2 cursor-pointer"
+                  >
+                    <LogOut className="h-4 w-4" /> {isFr ? 'Déconnexion' : 'Sign Out'}
+                  </button>
+                </div>
+              </div>
+              <div className="rounded-2xl bg-white border border-zinc-200 p-4 text-[11px] text-zinc-500 flex items-center gap-2">
+                <Check className="h-4 w-4 text-emerald-600 shrink-0" />
+                <span>{isFr ? 'Votre préférence de langue est enregistrée automatiquement sur votre compte.' : 'Your language preference is saved automatically to your account.'}</span>
+              </div>
+            </div>
+          )}
+        </main>
+
+        {/* Fixed Floating Bottom Pill Navigation Bar */}
+        <div className="fixed bottom-0 inset-x-0 z-30 flex justify-center px-4 pb-3 pt-2 pointer-events-none">
+          <nav className="pointer-events-auto w-full max-w-md rounded-full bg-[#0F172A]/95 backdrop-blur-md border border-white/15 shadow-[0_12px_36px_rgba(15,23,42,0.35)] p-1.5 grid grid-cols-4 gap-1">
+            {[
+              { id: 'jobs' as const, icon: Truck, label: isFr ? 'Travaux' : 'Jobs' },
+              { id: 'bills' as const, icon: Receipt, label: isFr ? 'Factures' : 'Bills' },
+              { id: 'timesheet' as const, icon: Clock, label: isFr ? 'Semaine' : 'Week' },
+              { id: 'profile' as const, icon: User, label: isFr ? 'Profil' : 'Profile' },
+            ].map((t) => {
+              const active = tab === t.id;
+              return (
+                <button
+                  key={t.id}
+                  type="button"
+                  onClick={() => setTab(t.id)}
+                  className={`relative py-2.5 rounded-full flex flex-col items-center justify-center gap-0.5 text-[11px] font-semibold cursor-pointer transition-colors ${
+                    active ? 'text-zinc-900' : 'text-zinc-300'
+                  }`}
+                >
+                  {active && (
+                    <motion.span
+                      layoutId="driver-tab-pill"
+                      transition={{ type: 'spring', stiffness: 420, damping: 32 }}
+                      className="absolute inset-0 rounded-full bg-white shadow-sm"
+                    />
+                  )}
+                  <t.icon className="h-4 w-4 relative z-10" />
+                  <span className="relative z-10">{t.label}</span>
+                </button>
+              );
+            })}
+          </nav>
+        </div>
+      </div>
+    </div>
+  );
+}

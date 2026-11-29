@@ -1,0 +1,200 @@
+import { Router } from 'express';
+import { TruckStatus } from '@prisma/client';
+import { ulid } from 'ulid';
+import { z } from 'zod';
+import { prisma } from '../config/prisma.ts';
+import { workOrderStep, type WorkOrderAction, type WorkOrderStatus } from '../domain/status/workflows.ts';
+import { requireAuth, requirePermission, requireTenant } from '../middleware/auth.ts';
+import { AppError } from '../middleware/errorHandler.ts';
+import { writeAudit } from '../services/audit.ts';
+
+export const garageReportsRouter = Router();
+
+garageReportsRouter.get('/maintenance/work-orders', requireAuth, requireTenant, async (req, res, next) => {
+  try {
+    const companyId = req.tenant!.companyId;
+    const status = req.query.status ? String(req.query.status) : undefined;
+    const items = await prisma.maintenanceWorkOrder.findMany({
+      where: { companyId, ...(status ? { status } : {}) },
+      include: {
+        truck: { include: { equipmentType: true } },
+        parts: true,
+        labour: true,
+      },
+      orderBy: { enteredAt: 'desc' },
+      take: 100,
+    });
+    res.json({ items });
+  } catch (err) {
+    next(err);
+  }
+});
+
+const woCreateSchema = z.object({
+  truckId: z.string().min(1),
+  odometerKm: z.coerce.number().int().min(0).nullable().optional(),
+  reportedIssue: z.string().min(2).max(4000),
+  categoryId: z.string().nullable().optional(),
+  expectedReturnAt: z.string().datetime().nullable().optional(),
+  notes: z.string().max(4000).nullable().optional(),
+});
+
+garageReportsRouter.post('/maintenance/work-orders', requireAuth, requireTenant, requirePermission('maintenance.manage'), async (req, res, next) => {
+  try {
+    const companyId = req.tenant!.companyId;
+    const data = woCreateSchema.parse(req.body);
+    const count = await prisma.maintenanceWorkOrder.count({ where: { companyId } });
+    const number = `WO-${new Date().getUTCFullYear()}-${String(count + 1).padStart(4, '0')}`;
+
+    const created = await prisma.$transaction(async (tx) => {
+      const truck = await tx.truck.findFirst({ where: { id: data.truckId, companyId } });
+      if (!truck) throw new AppError(404, 'TRUCK_NOT_FOUND', 'truck.notFound');
+
+      const wo = await tx.maintenanceWorkOrder.create({
+        data: {
+          id: ulid(),
+          companyId,
+          number,
+          truckId: data.truckId,
+          enteredAt: new Date(),
+          odometerKm: data.odometerKm ?? truck.odometerKm ?? null,
+          reportedIssue: data.reportedIssue,
+          categoryId: data.categoryId ?? null,
+          expectedReturnAt: data.expectedReturnAt ? new Date(data.expectedReturnAt) : null,
+          notes: data.notes ?? null,
+          status: 'OPEN',
+          createdById: req.principal!.userId,
+        },
+        include: { truck: true },
+      });
+
+      if (truck.status !== TruckStatus.IN_GARAGE && truck.status !== TruckStatus.OUT_OF_SERVICE) {
+        await tx.truck.update({ where: { id: truck.id }, data: { status: TruckStatus.IN_GARAGE, version: { increment: 1 } } });
+        await tx.fleetStatusHistory.create({
+          data: {
+            id: ulid(),
+            truckId: truck.id,
+            fromStatus: truck.status,
+            toStatus: TruckStatus.IN_GARAGE,
+            reason: `Work order ${number}`,
+            workOrderId: wo.id,
+            actorId: req.principal!.userId,
+          },
+        });
+      }
+
+      await writeAudit({ req, action: 'WORK_ORDER_CREATED', entityType: 'MaintenanceWorkOrder', entityId: wo.id, newValue: { number, truckId: truck.id } }, tx);
+      return wo;
+    });
+
+    res.status(201).json(created);
+  } catch (err) {
+    next(err);
+  }
+});
+
+garageReportsRouter.post('/maintenance/work-orders/:id/transition', requireAuth, requireTenant, requirePermission('maintenance.manage'), async (req, res, next) => {
+  try {
+    const id = String(req.params.id);
+    const companyId = req.tenant!.companyId;
+    const body = z
+      .object({
+        action: z.enum(['START', 'WAIT_PARTS', 'RESUME', 'COMPLETE']),
+        workPerformed: z.string().max(4000).optional(),
+        totalCost: z.coerce.number().min(0).optional(),
+      })
+      .parse(req.body);
+
+    const wo = await prisma.maintenanceWorkOrder.findFirst({ where: { id, companyId } });
+    if (!wo) throw new AppError(404, 'NOT_FOUND', 'workOrder.notFound');
+
+    const step = workOrderStep(wo.status as WorkOrderStatus, body.action as WorkOrderAction);
+    if (!step.ok) {
+      throw new AppError(409, 'INVALID_TRANSITION', 'workOrder.invalidTransition', { from: wo.status, action: body.action });
+    }
+
+    const updated = await prisma.maintenanceWorkOrder.update({
+      where: { id },
+      data: {
+        status: step.to,
+        ...(body.workPerformed !== undefined ? { workPerformed: body.workPerformed } : {}),
+        ...(body.totalCost !== undefined ? { totalCost: body.totalCost } : {}),
+        ...(step.to === 'COMPLETED' ? { completedAt: new Date() } : {}),
+        version: { increment: 1 },
+      },
+      include: { truck: true },
+    });
+
+    await writeAudit({ req, action: `WORK_ORDER_${body.action}`, entityType: 'MaintenanceWorkOrder', entityId: id, previousValue: { status: wo.status }, newValue: { status: step.to } });
+    res.json(updated);
+  } catch (err) {
+    next(err);
+  }
+});
+
+garageReportsRouter.get('/maintenance/schedules', requireAuth, requireTenant, async (req, res, next) => {
+  try {
+    const items = await prisma.maintenanceSchedule.findMany({
+      where: { active: true, truck: { companyId: req.tenant!.companyId } },
+      include: { truck: { select: { id: true, unitNumber: true, plate: true, odometerKm: true } } },
+      orderBy: { nextDueAt: 'asc' },
+    });
+    res.json({ items });
+  } catch (err) {
+    next(err);
+  }
+});
+
+garageReportsRouter.get('/reports/overview', requireAuth, requireTenant, async (req, res, next) => {
+  try {
+    const companyId = req.tenant!.companyId;
+    const [jobsByStatus, trucksByStatus, verifiedTickets, fuelReceipts, workOrders, pendingTimesheets, pendingDocs] =
+      await Promise.all([
+        prisma.job.groupBy({ by: ['status'], where: { companyId }, _count: { _all: true } }),
+        prisma.truck.groupBy({ by: ['status'], where: { companyId, active: true }, _count: { _all: true } }),
+        prisma.jobTicket.findMany({ where: { companyId, status: 'VERIFIED' }, select: { ticketHours: true, tonnes: true, totalTrips: true } }),
+        prisma.fuelReceipt.findMany({ where: { companyId }, select: { litres: true, total: true, currency: true, status: true } }),
+        prisma.maintenanceWorkOrder.findMany({ where: { companyId }, select: { status: true, totalCost: true } }),
+        prisma.timesheet.count({ where: { companyId, status: 'SUBMITTED' } }),
+        prisma.document.count({ where: { companyId, status: { in: ['UPLOADED', 'REVIEW_REQUIRED'] } } }),
+      ]);
+
+    const verifiedHours = verifiedTickets.reduce((acc, t) => acc + (t.ticketHours ? Number(t.ticketHours) : 0), 0);
+    const verifiedTonnes = verifiedTickets.reduce((acc, t) => acc + (t.tonnes ? Number(t.tonnes) : 0), 0);
+    const verifiedTrips = verifiedTickets.reduce((acc, t) => acc + (t.totalTrips ?? 0), 0);
+
+    const fuelByCurrency: Record<string, { litres: number; total: number }> = {};
+    for (const f of fuelReceipts) {
+      const cur = f.currency ?? 'UNCONFIRMED';
+      const bucket = (fuelByCurrency[cur] ??= { litres: 0, total: 0 });
+      bucket.litres += f.litres ? Number(f.litres) : 0;
+      bucket.total += f.total ? Number(f.total) : 0;
+    }
+
+    const maintenanceCostTotal = workOrders.reduce((acc, w) => acc + Number(w.totalCost ?? 0), 0);
+
+    res.json({
+      companyId,
+      jobsByStatus: Object.fromEntries(jobsByStatus.map((g) => [g.status, g._count._all])),
+      trucksByStatus: Object.fromEntries(trucksByStatus.map((g) => [g.status, g._count._all])),
+      verifiedTotals: {
+        ticketCount: verifiedTickets.length,
+        hours: Number(verifiedHours.toFixed(2)),
+        tonnes: Number(verifiedTonnes.toFixed(3)),
+        trips: verifiedTrips,
+      },
+      fuelByCurrency,
+      maintenance: {
+        totalWorkOrders: workOrders.length,
+        openWorkOrders: workOrders.filter((w) => w.status !== 'COMPLETED').length,
+        totalCostCad: Number(maintenanceCostTotal.toFixed(2)),
+      },
+      pendingApprovals: {
+        timesheets: pendingTimesheets,
+        documents: pendingDocs,
+      },
+    });
+  } catch (err) {
+    next(err);
+  }
+});

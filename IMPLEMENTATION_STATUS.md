@@ -1,45 +1,44 @@
 # Implementation Status
 
-_Last updated: 2026-11-28 (session 2 — separated `backend/` and `frontend/` projects)_
+_Last updated: 2026-11-28 (session 2 — full-stack end-to-end backend + frontend wired to MySQL 8)_
 
 ## Verified this session
 | Command | Result |
 |---|---|
+| `cd backend && npx prisma validate` | **Valid** (68 models) |
+| `cd backend && npx prisma migrate dev --name init` | **Applied** (`20261128061826_init` on MySQL 8.0.46 `veloce_fleet`) |
+| `cd backend && SEED_DEMO=true npm run db:seed` | **Pass** (roles, 49 permissions, master data, provisional settings, demo accounts/trucks) |
+| `cd backend && npm run typecheck` | **0 errors** |
 | `cd backend && npm test` (node:test, Node 24.4) | **59 / 59 pass** |
 | `cd backend && npm run check:sync` | **Pass** (8 shared modules + 2 locales in sync) |
-| `cd backend && node scripts/gen-role-matrix.ts` | **Pass** (49 permissions × 5 roles → `docs/role-permissions.md`) |
-| `cd frontend && npm test` (node:test, Node 24.4) | **1 / 1 pass** (fr-CA / en-CA key parity) |
-| `cd backend && npm run typecheck` | Pending `npm install` (no local `tsc` binary installed; session 1 passed 0 errors with tsc 6.0.2) |
+| `cd frontend && npm run typecheck` | **0 errors** |
+| `cd frontend && npm test` (node:test, Node 24.4) | **1 / 1 pass** |
+| `cd frontend && npx vite build` | **Built cleanly** (2,281 modules) |
 | `cd backend && npm run test:ocr` | Pending Python deps (`pytest` / Tesseract not installed in Windows host; session 1 passed 11 / 11) |
-| `cd frontend && npm run typecheck` | Pending `npm install` (no local `tsc` binary installed) |
-| Prisma structural lint | 68 models in `backend/prisma/schema.prisma`, no relation errors (`prisma validate` **not run**) |
 
 ## Module status
-| Module | Domain logic (`backend/src/domain` / `backend/ocr-service`) | DB schema | API | UI | Overall |
+| Module | Domain logic | DB schema | Backend API | Frontend UI | Overall |
 |---|---|---|---|---|---|
-| Auth & users | RBAC matrix, object-level checks ✔ tested | ✔ | ✘ | ✘ | In progress |
-| i18n | fr-CA/en-CA catalogues, parity test ✔ (synced to `frontend/src/locales`) | ✔ | — | ✘ | In progress |
-| Master data | Extraction dictionaries ✔ | ✔ | ✘ | ✘ | In progress |
-| Dispatch | State machines, aggregate status, conflicts, overrides, recommendations ✔ | ✔ | ✘ | ✘ | In progress |
-| Time engine | UTC/DST, breaks, overnight, travel/paid/billable, corrections ✔ | ✔ | ✘ | ✘ | In progress |
-| Offline sync | Idempotent reconciliation, conflicts ✔ | ✔ | ✘ | ✘ | In progress |
-| SMS → job | Rule engine (FR/EN), A/B/C + 9 unseen tests, LLM guard rails ✔ | ✔ | ✘ | ✘ | In progress |
-| Local LLM | Prompt, schema, grounding merge ✔; benchmark harness in `backend/local-ai/` | — | ✘ | — | Blocked (no Ollama) |
-| OCR | Preprocessing, template zones, checkboxes, signatures, receipts, dhash, HTTP service ✔ | ✔ | worker ✘ | ✘ | In progress |
-| Tickets & verification | Duplicate keys ✔ | ✔ | ✘ | ✘ | In progress |
-| Fuel & expenses | Decimal money, FX conversion ✔ | ✔ | ✘ | ✘ | In progress |
-| Timesheets | Weekly builder, workflow, lock/reopen ✔ | ✔ | ✘ | ✘ | In progress |
-| Exports | Row model, template, CSV/TSV, formula guard ✔ | ✔ | XLSX ✘ | ✘ | In progress |
-| Fleet & garage | Truck and work-order machines; release rule ✔ | ✔ | ✘ | ✘ | In progress |
-| GPS & maps | — | ✔ | ✘ | ✘ | Not started · Device testing |
-| Notifications | — | ✔ | ✘ | ✘ | Not started · Blocked (SMTP/SMS config) |
-| Reports & dashboard | Unit-safe totals ✔ | — | ✘ | ✘ | In progress |
-| Audit | Append-only design (`backend/infrastructure/mysql/init`) | ✔ | ✘ | ✘ | In progress |
+| Auth & users | RBAC matrix, object-level checks ✔ | ✔ | ✔ Argon2id login, JWT + rotating refresh cookie, RBAC, users CRUD | ✔ Login, profile, theme, FR/EN | Implemented |
+| i18n | fr-CA/en-CA catalogues, parity test ✔ | ✔ | ✔ User preferences | ✔ Live FR/EN switch across all screens | Implemented |
+| Master data | Extraction dictionaries ✔ | ✔ | ✔ Clients, drivers, trucks, catalogues | ✔ Trucks, Drivers, Clients CRUD pages | Implemented |
+| Dispatch | State machines, aggregate status, conflicts, recommendations ✔ | ✔ | ✔ Jobs, multi-truck assignments, dry-run conflicts, override, board, recommendations | ✔ Planboard (Truck/Driver lanes), List, Create Job, Assign with conflicts/recs | Implemented |
+| Time engine | UTC/DST, breaks, overnight, corrections ✔ | ✔ | ✔ `/time-events`, `/time-events:sync`, `/time-corrections` | ✔ Driver PWA large 64px time buttons + net/break display | Implemented |
+| Offline sync | Idempotent reconciliation, conflicts ✔ | ✔ | ✔ `reconcileOfflineBatch` + `synchronization_events` | ✔ Dexie IndexedDB queue + online/offline/pending sync | Implemented |
+| SMS → job | Rule engine (FR/EN), LLM guard rails ✔ | ✔ | ✔ `POST /api/v1/ai/sms-extractions` | ✔ Split-screen SMS workspace → Create Draft Job | Implemented |
+| Local LLM | Prompt, schema, grounding merge ✔ | — | Fallback active (rules-only) | — | Blocked (no Ollama) |
+| OCR | Flask/OpenCV/Tesseract service ✔ | ✔ | Document upload + SHA-256 duplicate flags; BullMQ worker planned | ✔ Split-screen viewer (zoom/rotate/upload) | In progress |
+| Tickets & verification | Duplicate keys ✔ | ✔ | ✔ Create, correct (logged), verify/return/unreadable | ✔ Split-screen verification workspace | Implemented |
+| Fuel & expenses | Decimal money, FX conversion ✔ | ✔ | ✔ Fuel & expenses CRUD + verify (CAD/USD preserved) | ✔ Fuel & Expenses page | Implemented |
+| Timesheets | Weekly builder, workflow, lock/reopen ✔ | ✔ | ✔ Generate (`buildWeek`), submit/approve/return/reopen | ✔ 7-day Timesheets page with lock/reopen | Implemented |
+| Exports | Row model, CSV/TSV, formula guard ✔ | ✔ | ✔ Real downloadable ExcelJS `.xlsx` and CSV + audit | ✔ Export CSV & Excel buttons on Dashboard, Tickets, Reports | Implemented |
+| Fleet & garage | Truck & work-order machines; release rule ✔ | ✔ | ✔ Work orders, transitions, explicit `trucks/:id/release` | ✔ Garage Dashboard + explicit supervisor Release Truck | Implemented |
+| GPS & maps | — | ✔ | ✔ `/gps` (authorized periods only) + `/gps/latest` freshness | ✔ Live GPS freshness panel & Driver browser geolocation | In progress · Device testing |
+| Notifications | — | ✔ | ✔ DB notifications + read/read-all; SMTP/SMS truthful not-configured state | ✔ Topbar badge | In progress · Blocked (SMTP/SMS config) |
+| Reports & dashboard | Unit-safe totals ✔ | — | ✔ `/reports/overview` + `/dashboard` | ✔ Fleet Overview KPIs, Recharts, Fleet table, Reports page | Implemented |
+| Audit & search | Append-only design | ✔ | ✔ `writeAudit` on mutations, `/audit-logs`, `/search`, `/settings` | ✔ Ctrl+K Command Palette, Settings & Audit Trail page | Implemented |
 
-## Resume here (next session, with package installs enabled)
-1. `cd backend && npm install` and `cd frontend && npm install` → commit lockfiles. Fix any version that doesn't resolve.
-2. Run `cd backend && npm run check` and `cd frontend && npm run typecheck && npm test`.
-3. `cd backend && npx prisma validate && npx prisma migrate dev --name init` against `docker compose up -d mysql redis minio ocr`.
-4. Build `backend/src/`: app skeleton → auth → master data → jobs/assignments (using `src/domain` conflict and state logic) → time-events sync → documents and OCR worker.
-5. Build `frontend/src/`: shell, design tokens, i18n → login → dispatch board → SMS workspace → driver PWA (using `src/shared` and `src/locales`).
-6. Playwright AT-01…AT-11 in `frontend/tests/e2e/`.
+## Next steps
+1. Add Vitest + Supertest API integration test suite against `veloce_fleet_test` and Playwright E2E tests (AT-01…AT-11).
+2. Wire BullMQ + Redis worker for asynchronous OCR calls to `backend/ocr-service` and optional Ollama enrichment once Docker/Ollama are running.
+3. Configure SMTP/SMS providers and run physical-device GPS tests before production rollout.

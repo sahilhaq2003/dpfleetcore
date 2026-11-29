@@ -6,20 +6,27 @@
 //   - Master data is never hard-deleted when referenced: `active` + `deactivatedAt`.
 //   - Historical labels: jobs snapshot the master-data labels they used (R-MD-05).
 //   - `version` columns provide optimistic concurrency on contended rows.
-// NOTE: not yet validated with `prisma validate` — package installs were unavailable in the build session.
 
 generator client {
   provider = "prisma-client-js"
 }
 
 datasource db {
-  provider = "mysql"
-  url      = env("DATABASE_URL")
+  provider          = "mysql"
+  url               = env("DATABASE_URL")
+  shadowDatabaseUrl = env("SHADOW_DATABASE_URL")
 }
 
 // ───────────────────────── Auth & users ─────────────────────────
 
 enum RoleKey {
+  SUPER_ADMIN
+  ADMIN
+  DISPATCHER
+  CLIENT
+  REPORT_VIEWER
+  COMPANY_OWNER
+  COMPANY_ADMIN
   DISPATCHER_ADMIN
   OFFICE_STAFF
   DRIVER
@@ -32,29 +39,264 @@ enum Locale {
   en_CA
 }
 
-model User {
-  id                String    @id @db.Char(26)
-  email             String?   @unique @db.VarChar(254)
-  emailVerifiedAt   DateTime? @db.DateTime(3)
-  phoneE164         String?   @unique @db.VarChar(20)
-  phoneVerifiedAt   DateTime? @db.DateTime(3)
-  passwordHash      String?   @db.VarChar(255) // argon2id
-  displayName       String    @db.VarChar(120)
-  active            Boolean   @default(true)
-  deactivatedAt     DateTime? @db.DateTime(3)
-  failedLoginCount  Int       @default(0)
-  lockedUntil       DateTime? @db.DateTime(3)
-  createdAt         DateTime  @default(now()) @db.DateTime(3)
-  updatedAt         DateTime  @updatedAt @db.DateTime(3)
+enum CompanyStatus {
+  PROVISIONING
+  PROVISIONING_FAILED
+  AWAITING_ACTIVATION
+  ACTIVE
+  SUSPENDED
+  ARCHIVED
+}
 
-  roles       UserRole[]
-  sessions    AuthSession[]
-  preferences UserPreference?
-  driver      Driver?
-  otps        OtpChallenge[]
-  invitationsSent Invitation[] @relation("InvitedBy")
+enum ApplicationStatus {
+  EMAIL_VERIFICATION_PENDING
+  PENDING_REVIEW
+  UNDER_REVIEW
+  ADDITIONAL_INFORMATION_REQUIRED
+  APPROVED
+  REJECTED
+  WITHDRAWN
+}
+
+enum MembershipStatus {
+  INVITED
+  ACTIVE
+  SUSPENDED
+  REVOKED
+}
+
+model User {
+  id               String    @id @db.Char(26)
+  email            String?   @unique @db.VarChar(254)
+  emailVerifiedAt  DateTime? @db.DateTime(3)
+  phoneE164        String?   @unique @db.VarChar(20)
+  phoneVerifiedAt  DateTime? @db.DateTime(3)
+  passwordHash     String?   @db.VarChar(255) // argon2id
+  displayName      String    @db.VarChar(120)
+  isPlatformAdmin  Boolean   @default(false)
+  active           Boolean   @default(true)
+  deactivatedAt    DateTime? @db.DateTime(3)
+  failedLoginCount Int       @default(0)
+  lockedUntil      DateTime? @db.DateTime(3)
+  createdAt        DateTime  @default(now()) @db.DateTime(3)
+  updatedAt        DateTime  @updatedAt @db.DateTime(3)
+
+  roles           UserRole[]
+  memberships     CompanyMembership[]
+  sessions        AuthSession[]
+  preferences     UserPreference?
+  driver          Driver?
+  otps            OtpChallenge[]
+  invitationsSent Invitation[]        @relation("InvitedBy")
 
   @@map("users")
+}
+
+// ───────────────────────── Multi-Tenant Platform ─────────────────────────
+
+model Company {
+  id                 String        @id @db.Char(26)
+  applicationId      String?       @unique @db.Char(26)
+  legalName          String        @db.VarChar(180)
+  tradingName        String?       @db.VarChar(180)
+  slug               String        @unique @db.VarChar(80)
+  registrationNumber String?       @db.VarChar(64)
+  businessType       String?       @db.VarChar(64)
+  country            String        @default("CA") @db.VarChar(8)
+  provinceOrState    String?       @db.VarChar(64)
+  city               String?       @db.VarChar(120)
+  address            String?       @db.VarChar(255)
+  postalCode         String?       @db.VarChar(24)
+  website            String?       @db.VarChar(255)
+  email              String?       @db.VarChar(254)
+  phone              String?       @db.VarChar(32)
+  logoUrl            String?       @db.VarChar(500)
+  defaultLanguage    Locale        @default(fr_CA)
+  timeZone           String        @default("America/Toronto") @db.VarChar(64)
+  reportingCurrency  String        @default("CAD") @db.Char(3)
+  status             CompanyStatus @default(AWAITING_ACTIVATION)
+  approvedAt         DateTime?     @db.DateTime(3)
+  approvedById       String?       @db.Char(26)
+  activatedAt        DateTime?     @db.DateTime(3)
+  archivedAt         DateTime?     @db.DateTime(3)
+  createdAt          DateTime      @default(now()) @db.DateTime(3)
+  updatedAt          DateTime      @updatedAt @db.DateTime(3)
+
+  memberships     CompanyMembership[]
+  statusHistory   CompanyStatusHistory[]
+  entitlement     CompanyEntitlement?
+  onboarding      CompanyOnboardingProgress?
+  companySettings CompanySetting[]
+
+  @@index([status])
+  @@map("companies")
+}
+
+model CompanyMembership {
+  id                  String           @id @db.Char(26)
+  companyId           String           @db.Char(26)
+  company             Company          @relation(fields: [companyId], references: [id])
+  userId              String           @db.Char(26)
+  user                User             @relation(fields: [userId], references: [id])
+  roleKey             RoleKey
+  status              MembershipStatus @default(INVITED)
+  invitationTokenHash String?          @unique @db.Char(64)
+  invitationExpiresAt DateTime?        @db.DateTime(3)
+  invitedById         String?          @db.Char(26)
+  joinedAt            DateTime?        @db.DateTime(3)
+  createdAt           DateTime         @default(now()) @db.DateTime(3)
+  updatedAt           DateTime         @updatedAt @db.DateTime(3)
+
+  @@unique([companyId, userId])
+  @@index([userId, status])
+  @@index([companyId, status])
+  @@map("company_memberships")
+}
+
+model CompanyStatusHistory {
+  id         String         @id @db.Char(26)
+  companyId  String         @db.Char(26)
+  company    Company        @relation(fields: [companyId], references: [id])
+  fromStatus CompanyStatus?
+  toStatus   CompanyStatus
+  reason     String?        @db.VarChar(1000)
+  actorId    String?        @db.Char(26)
+  at         DateTime       @default(now()) @db.DateTime(3)
+
+  @@index([companyId, at])
+  @@map("company_status_history")
+}
+
+model CompanyEntitlement {
+  id             String   @id @db.Char(26)
+  companyId      String   @unique @db.Char(26)
+  company        Company  @relation(fields: [companyId], references: [id])
+  planName       String   @default("Standard") @db.VarChar(64)
+  maxTrucks      Int? // null = unlimited
+  maxDrivers     Int?
+  maxUsers       Int?
+  maxStorageMb   Int?
+  enabledModules Json     @default("[\"dashboard\",\"dispatch\",\"sms\",\"trucks\",\"drivers\",\"clients\",\"tickets\",\"expenses\",\"timesheets\",\"garage\",\"reports\",\"settings\",\"driver\"]")
+  updatedAt      DateTime @updatedAt @db.DateTime(3)
+
+  @@map("company_entitlements")
+}
+
+model CompanyOnboardingProgress {
+  id             String    @id @db.Char(26)
+  companyId      String    @unique @db.Char(26)
+  company        Company   @relation(fields: [companyId], references: [id])
+  currentStep    Int       @default(1)
+  completedSteps Json      @default("[]")
+  completedAt    DateTime? @db.DateTime(3)
+  updatedAt      DateTime  @updatedAt @db.DateTime(3)
+
+  @@map("company_onboarding_progress")
+}
+
+model CompanySetting {
+  id          String   @id @db.Char(26)
+  companyId   String   @db.Char(26)
+  company     Company  @relation(fields: [companyId], references: [id])
+  key         String   @db.VarChar(96)
+  value       Json
+  provisional Boolean  @default(true)
+  updatedById String?  @db.Char(26)
+  updatedAt   DateTime @updatedAt @db.DateTime(3)
+
+  @@unique([companyId, key])
+  @@map("company_settings")
+}
+
+model CompanyApplication {
+  id                      String            @id @db.Char(26)
+  applicationReference    String            @unique @db.VarChar(32) // VF-APP-2026-000001
+  legalName               String            @db.VarChar(180)
+  tradingName             String?           @db.VarChar(180)
+  registrationNumber      String?           @db.VarChar(64)
+  businessType            String?           @db.VarChar(64)
+  country                 String            @default("CA") @db.VarChar(8)
+  provinceOrState         String?           @db.VarChar(64)
+  city                    String?           @db.VarChar(120)
+  address                 String?           @db.VarChar(255)
+  postalCode              String?           @db.VarChar(24)
+  website                 String?           @db.VarChar(255)
+  companyEmail            String            @db.VarChar(254)
+  companyPhone            String            @db.VarChar(32)
+  fleetInformation        Json // trucks, drivers, officeStaff, activities, regions, modules
+  proposedOwnerFirstName  String            @db.VarChar(80)
+  proposedOwnerLastName   String            @db.VarChar(80)
+  proposedOwnerTitle      String?           @db.VarChar(80)
+  proposedOwnerEmail      String            @db.VarChar(254)
+  proposedOwnerPhone      String            @db.VarChar(32)
+  preferredLanguage       Locale            @default(fr_CA)
+  emailVerified           Boolean           @default(false)
+  emailVerifyTokenHash    String?           @unique @db.Char(64)
+  emailVerifyExpiresAt    DateTime?         @db.DateTime(3)
+  statusTokenHash         String?           @unique @db.Char(64)
+  status                  ApplicationStatus @default(EMAIL_VERIFICATION_PENDING)
+  assignedReviewerId      String?           @db.Char(26)
+  rejectionReason         String?           @db.VarChar(1000)
+  applicantMessage        String?           @db.VarChar(2000)
+  additionalInfoRequested String?           @db.VarChar(2000)
+  additionalInfoResponse  Json?
+  consentAcceptedAt       DateTime          @default(now()) @db.DateTime(3)
+  policyVersion           String            @default("2026-01") @db.VarChar(32)
+  provisionedCompanyId    String?           @db.Char(26)
+  submittedAt             DateTime          @default(now()) @db.DateTime(3)
+  reviewedAt              DateTime?         @db.DateTime(3)
+  updatedAt               DateTime          @updatedAt @db.DateTime(3)
+
+  statusHistory ApplicationStatusHistory[]
+  notes         ApplicationReviewNote[]
+
+  @@index([status, submittedAt])
+  @@index([proposedOwnerEmail])
+  @@map("company_applications")
+}
+
+model ApplicationStatusHistory {
+  id            String             @id @db.Char(26)
+  applicationId String             @db.Char(26)
+  application   CompanyApplication @relation(fields: [applicationId], references: [id])
+  fromStatus    ApplicationStatus?
+  toStatus      ApplicationStatus
+  note          String?            @db.VarChar(1000)
+  actorId       String?            @db.Char(26)
+  at            DateTime           @default(now()) @db.DateTime(3)
+
+  @@index([applicationId, at])
+  @@map("application_status_history")
+}
+
+model ApplicationReviewNote {
+  id            String             @id @db.Char(26)
+  applicationId String             @db.Char(26)
+  application   CompanyApplication @relation(fields: [applicationId], references: [id])
+  body          String             @db.Text
+  authorId      String             @db.Char(26)
+  createdAt     DateTime           @default(now()) @db.DateTime(3)
+
+  @@index([applicationId, createdAt])
+  @@map("application_review_notes")
+}
+
+model PlatformAuditLog {
+  id            BigInt   @id @default(autoincrement())
+  actorId       String?  @db.Char(26)
+  action        String   @db.VarChar(64)
+  entityType    String   @db.VarChar(48)
+  entityId      String?  @db.VarChar(64)
+  companyId     String?  @db.Char(26)
+  previousValue Json?
+  newValue      Json?
+  reason        String?  @db.VarChar(1000)
+  correlationId String   @db.VarChar(64)
+  at            DateTime @default(now()) @db.DateTime(3)
+
+  @@index([entityType, entityId, at])
+  @@index([companyId, at])
+  @@map("platform_audit_logs")
 }
 
 model Role {
@@ -113,16 +355,16 @@ model Invitation {
 }
 
 model OtpChallenge {
-  id          String    @id @db.Char(26)
-  userId      String    @db.Char(26)
-  user        User      @relation(fields: [userId], references: [id])
-  purpose     String    @db.VarChar(24) // LOGIN | VERIFY_PHONE | VERIFY_EMAIL | PASSWORD_RESET
-  codeHash    String    @db.Char(64)
-  attempts    Int       @default(0)
-  expiresAt   DateTime  @db.DateTime(3)
-  consumedAt  DateTime? @db.DateTime(3)
-  deliveryId  String?   @db.Char(26)
-  createdAt   DateTime  @default(now()) @db.DateTime(3)
+  id         String    @id @db.Char(26)
+  userId     String    @db.Char(26)
+  user       User      @relation(fields: [userId], references: [id])
+  purpose    String    @db.VarChar(24) // LOGIN | VERIFY_PHONE | VERIFY_EMAIL | PASSWORD_RESET
+  codeHash   String    @db.Char(64)
+  attempts   Int       @default(0)
+  expiresAt  DateTime  @db.DateTime(3)
+  consumedAt DateTime? @db.DateTime(3)
+  deliveryId String?   @db.Char(26)
+  createdAt  DateTime  @default(now()) @db.DateTime(3)
 
   @@index([userId, purpose, createdAt])
   @@map("otp_challenges")
@@ -146,14 +388,14 @@ model AuthSession {
 }
 
 model UserPreference {
-  userId        String  @id @db.Char(26)
-  user          User    @relation(fields: [userId], references: [id])
-  locale        Locale  @default(fr_CA)
-  timeZone      String  @default("America/Toronto") @db.VarChar(64)
-  theme         String  @default("system") @db.VarChar(8)
-  notifyEmail   Boolean @default(true)
-  notifySms     Boolean @default(false)
-  notifyPush    Boolean @default(true)
+  userId      String  @id @db.Char(26)
+  user        User    @relation(fields: [userId], references: [id])
+  locale      Locale  @default(fr_CA)
+  timeZone    String  @default("America/Toronto") @db.VarChar(64)
+  theme       String  @default("system") @db.VarChar(8)
+  notifyEmail Boolean @default(true)
+  notifySms   Boolean @default(false)
+  notifyPush  Boolean @default(true)
 
   @@map("user_preferences")
 }
@@ -161,75 +403,93 @@ model UserPreference {
 // ───────────────────────── Master data ─────────────────────────
 
 model Client {
-  id            String    @id @db.Char(26)
-  name          String    @db.VarChar(160)
-  aliases       Json      // extraction aliases, e.g. ["darche"]
-  billingNotes  String?   @db.Text
-  active        Boolean   @default(true)
-  deactivatedAt DateTime? @db.DateTime(3)
-  createdAt     DateTime  @default(now()) @db.DateTime(3)
-  updatedAt     DateTime  @updatedAt @db.DateTime(3)
+  id            String       @id @db.Char(26)
+  companyId     String?      @db.Char(26)
+  name          String       @db.VarChar(160)
+  userId        String?      @unique @db.Char(26)
+  contactName   String?      @db.VarChar(160)
+  phone         String?      @db.VarChar(32)
+  email         String?      @db.VarChar(254)
+  address       String?      @db.VarChar(500)
+  notes         String?      @db.Text
+  status        String       @default("active") @db.VarChar(16)
+  aliases       Json // extraction aliases, e.g. ["darche"]
+  billingNotes  String?      @db.Text
+  active        Boolean      @default(true)
+  deactivatedAt DateTime?    @db.DateTime(3)
+  createdAt     DateTime     @default(now()) @db.DateTime(3)
+  updatedAt     DateTime     @updatedAt @db.DateTime(3)
   jobs          Job[]
   rates         ClientRate[]
 
-  @@unique([name])
+  @@unique([companyId, name])
+  @@index([companyId])
   @@map("clients")
 }
 
 /// Approved rates only; a rate row is usable once approvedById is set (R-BIL-04, R-DASH-04).
 model ClientRate {
-  id             String        @id @db.Char(26)
-  clientId       String        @db.Char(26)
-  client         Client        @relation(fields: [clientId], references: [id])
-  billingMethodId String       @db.Char(26)
-  billingMethod  BillingMethod @relation(fields: [billingMethodId], references: [id])
-  equipmentTypeId String?      @db.Char(26)
-  rate           Decimal       @db.Decimal(10, 4)
-  currency       String        @default("CAD") @db.Char(3)
-  effectiveFrom  DateTime      @db.Date
-  effectiveTo    DateTime?     @db.Date
-  approvedById   String?       @db.Char(26)
-  approvedAt     DateTime?     @db.DateTime(3)
-  createdAt      DateTime      @default(now()) @db.DateTime(3)
+  id              String        @id @db.Char(26)
+  clientId        String        @db.Char(26)
+  client          Client        @relation(fields: [clientId], references: [id])
+  billingMethodId String        @db.Char(26)
+  billingMethod   BillingMethod @relation(fields: [billingMethodId], references: [id])
+  equipmentTypeId String?       @db.Char(26)
+  rate            Decimal       @db.Decimal(10, 4)
+  currency        String        @default("CAD") @db.Char(3)
+  effectiveFrom   DateTime      @db.Date
+  effectiveTo     DateTime?     @db.Date
+  approvedById    String?       @db.Char(26)
+  approvedAt      DateTime?     @db.DateTime(3)
+  createdAt       DateTime      @default(now()) @db.DateTime(3)
 
   @@index([clientId, billingMethodId, effectiveFrom])
   @@map("client_rates")
 }
 
 model Driver {
-  id            String    @id @db.Char(26)
-  userId        String?   @unique @db.Char(26)
-  user          User?     @relation(fields: [userId], references: [id])
-  employeeNo    String?   @unique @db.VarChar(32)
-  fullName      String    @db.VarChar(160)
-  phoneE164     String?   @db.VarChar(20)
-  licenceClass  String?   @db.VarChar(16)
-  homeTimeZone  String    @default("America/Toronto") @db.VarChar(64)
-  active        Boolean   @default(true)
-  deactivatedAt DateTime? @db.DateTime(3)
-  createdAt     DateTime  @default(now()) @db.DateTime(3)
-  updatedAt     DateTime  @updatedAt @db.DateTime(3)
+  id               String    @id @db.Char(26)
+  companyId        String?   @db.Char(26)
+  userId           String?   @unique @db.Char(26)
+  user             User?     @relation(fields: [userId], references: [id])
+  employeeNo       String?   @db.VarChar(32)
+  fullName         String    @db.VarChar(160)
+  phoneE164        String?   @db.VarChar(20)
+  email            String?   @db.VarChar(254)
+  licenseNumber    String?   @db.VarChar(64)
+  licenseExpiry    DateTime? @db.Date
+  emergencyContact String?   @db.VarChar(255)
+  status           String    @default("available") @db.VarChar(24)
+  notes            String?   @db.Text
+  licenceClass     String?   @db.VarChar(16)
+  homeTimeZone     String    @default("America/Toronto") @db.VarChar(64)
+  active           Boolean   @default(true)
+  deactivatedAt    DateTime? @db.DateTime(3)
+  createdAt        DateTime  @default(now()) @db.DateTime(3)
+  updatedAt        DateTime  @updatedAt @db.DateTime(3)
 
   assignments JobAssignment[]
   timeEvents  TimeEvent[]
   timesheets  Timesheet[]
   gps         GpsLocation[]
 
+  @@unique([companyId, employeeNo])
+  @@index([companyId])
   @@map("drivers")
 }
 
 model EquipmentType {
-  id            String    @id @db.Char(26)
-  code          String    @unique @db.VarChar(32)
-  labelFr       String    @db.VarChar(120)
-  labelEn       String    @db.VarChar(120)
-  aliases       Json
+  id             String    @id @db.Char(26)
+  code           String    @unique @db.VarChar(32)
+  labelFr        String    @db.VarChar(120)
+  labelEn        String    @db.VarChar(120)
+  aliases        Json
   /// Equipment types this type may also serve (dispatch compatibility).
-  compatibleWith Json     @default("[]")
-  active        Boolean   @default(true)
-  deactivatedAt DateTime? @db.DateTime(3)
-  trucks        Truck[]
-  trailers      Trailer[]
+  compatibleWith Json      @default("[]")
+  active         Boolean   @default(true)
+  deactivatedAt  DateTime? @db.DateTime(3)
+  trucks         Truck[]
+  trailers       Trailer[]
 
   @@map("equipment_types")
 }
@@ -261,7 +521,7 @@ model BillingMethod {
   code    String       @unique @db.VarChar(16) // HOURLY | PER_TONNE | PER_TRIP
   labelFr String       @db.VarChar(64)
   labelEn String       @db.VarChar(64)
-  unit    String       @db.VarChar(8)          // h | t | trip
+  unit    String       @db.VarChar(8) // h | t | trip
   active  Boolean      @default(true)
   rates   ClientRate[]
 
@@ -298,20 +558,20 @@ model Technician {
 }
 
 model Location {
-  id               String    @id @db.Char(26)
-  name             String    @db.VarChar(160)
-  aliases          Json
-  kind             String    @db.VarChar(16) // QUARRY | PLANT | DUMP | SITE | YARD | OTHER
-  addressLine      String?   @db.VarChar(255)
-  city             String?   @db.VarChar(120)
-  province         String?   @db.VarChar(8)
-  country          String    @default("CA") @db.Char(2)
-  latitude         Decimal?  @db.Decimal(9, 6)
-  longitude        Decimal?  @db.Decimal(9, 6)
+  id                   String    @id @db.Char(26)
+  name                 String    @db.VarChar(160)
+  aliases              Json
+  kind                 String    @db.VarChar(16) // QUARRY | PLANT | DUMP | SITE | YARD | OTHER
+  addressLine          String?   @db.VarChar(255)
+  city                 String?   @db.VarChar(120)
+  province             String?   @db.VarChar(8)
+  country              String    @default("CA") @db.Char(2)
+  latitude             Decimal?  @db.Decimal(9, 6)
+  longitude            Decimal?  @db.Decimal(9, 6)
   /// Coordinates only count once a human confirmed the geocoder result.
-  geocodeConfirmedById String? @db.Char(26)
+  geocodeConfirmedById String?   @db.Char(26)
   geocodeConfirmedAt   DateTime? @db.DateTime(3)
-  active           Boolean   @default(true)
+  active               Boolean   @default(true)
 
   @@index([name])
   @@map("locations")
@@ -327,23 +587,30 @@ enum TruckStatus {
 }
 
 model Truck {
-  id              String        @id @db.Char(26)
-  unitNumber      String        @unique @db.VarChar(32)
-  plate           String        @unique @db.VarChar(16)
-  equipmentTypeId String        @db.Char(26)
-  equipmentType   EquipmentType @relation(fields: [equipmentTypeId], references: [id])
-  make            String?       @db.VarChar(64)
-  model           String?       @db.VarChar(64)
-  year            Int?          @db.SmallInt
-  odometerKm      Int?
-  status          TruckStatus   @default(AVAILABLE)
-  notes           String?       @db.Text
-  trailerId       String?       @unique @db.Char(26)
-  trailer         Trailer?      @relation(fields: [trailerId], references: [id])
-  active          Boolean       @default(true)
-  version         Int           @default(0)
-  createdAt       DateTime      @default(now()) @db.DateTime(3)
-  updatedAt       DateTime      @updatedAt @db.DateTime(3)
+  id                 String        @id @db.Char(26)
+  companyId          String?       @db.Char(26)
+  unitNumber         String        @db.VarChar(32)
+  plate              String        @db.VarChar(16)
+  vehicleType        String?       @db.VarChar(64)
+  capacity           String?       @db.VarChar(64)
+  assignedDriverId   String?       @db.Char(26)
+  registrationExpiry DateTime?     @db.Date
+  insuranceExpiry    DateTime?     @db.Date
+  cardHint           String?       @db.VarChar(64)
+  equipmentTypeId    String        @db.Char(26)
+  equipmentType      EquipmentType @relation(fields: [equipmentTypeId], references: [id])
+  make               String?       @db.VarChar(64)
+  model              String?       @db.VarChar(64)
+  year               Int?          @db.SmallInt
+  odometerKm         Int?
+  status             TruckStatus   @default(AVAILABLE)
+  notes              String?       @db.Text
+  trailerId          String?       @unique @db.Char(26)
+  trailer            Trailer?      @relation(fields: [trailerId], references: [id])
+  active             Boolean       @default(true)
+  version            Int           @default(0)
+  createdAt          DateTime      @default(now()) @db.DateTime(3)
+  updatedAt          DateTime      @updatedAt @db.DateTime(3)
 
   assignments   JobAssignment[]
   statusHistory FleetStatusHistory[]
@@ -353,7 +620,9 @@ model Truck {
   fuelReceipts  FuelReceipt[]
   expenses      Expense[]
 
-  @@index([status])
+  @@unique([companyId, unitNumber])
+  @@unique([companyId, plate])
+  @@index([companyId, status])
   @@map("trucks")
 }
 
@@ -371,29 +640,29 @@ model Trailer {
 }
 
 model FleetStatusHistory {
-  id          String      @id @db.Char(26)
-  truckId     String      @db.Char(26)
-  truck       Truck       @relation(fields: [truckId], references: [id])
+  id          String       @id @db.Char(26)
+  truckId     String       @db.Char(26)
+  truck       Truck        @relation(fields: [truckId], references: [id])
   fromStatus  TruckStatus?
   toStatus    TruckStatus
-  reason      String?     @db.VarChar(500)
-  workOrderId String?     @db.Char(26)
-  actorId     String      @db.Char(26)
-  at          DateTime    @default(now()) @db.DateTime(3)
+  reason      String?      @db.VarChar(500)
+  workOrderId String?      @db.Char(26)
+  actorId     String       @db.Char(26)
+  at          DateTime     @default(now()) @db.DateTime(3)
 
   @@index([truckId, at])
   @@map("fleet_status_history")
 }
 
 model OdometerRecord {
-  id        String   @id @db.Char(26)
-  truckId   String   @db.Char(26)
-  truck     Truck    @relation(fields: [truckId], references: [id])
-  km        Int
-  source    String   @db.VarChar(16) // MANUAL | FUEL_RECEIPT | WORK_ORDER
-  sourceId  String?  @db.Char(26)
+  id         String   @id @db.Char(26)
+  truckId    String   @db.Char(26)
+  truck      Truck    @relation(fields: [truckId], references: [id])
+  km         Int
+  source     String   @db.VarChar(16) // MANUAL | FUEL_RECEIPT | WORK_ORDER
+  sourceId   String?  @db.Char(26)
   recordedAt DateTime @db.DateTime(3)
-  actorId   String   @db.Char(26)
+  actorId    String   @db.Char(26)
 
   @@index([truckId, recordedAt])
   @@map("odometer_records")
@@ -402,53 +671,81 @@ model OdometerRecord {
 // ───────────────────────── Dispatch ─────────────────────────
 
 enum AssignmentStatus {
+  REQUESTED
+  SCHEDULED
   DRAFT
   ASSIGNED
+  ACCEPTED
   EN_ROUTE
+  ARRIVED
+  WORKING
   IN_PROGRESS
   ON_BREAK
   COMPLETED
+  APPROVED
+  CLOSED
   UNDER_REVIEW
   VERIFIED
   CANCELLED
 }
 
 model Job {
-  id                 String           @id @db.Char(26)
-  jobNumber          String           @unique @db.VarChar(20) // internal, e.g. VF-2026-000123
-  clientReference    String?          @db.VarChar(64)
-  clientId           String?          @db.Char(26)
-  client             Client?          @relation(fields: [clientId], references: [id])
-  clientNameSnapshot String?          @db.VarChar(160)
-  projectName        String?          @db.VarChar(160)
-  serviceDate        DateTime         @db.Date
-  requestedStartAt   DateTime?        @db.DateTime(3) // UTC
-  timeZone           String           @default("America/Toronto") @db.VarChar(64)
-  materialId         String?          @db.Char(26)
-  materialText       String?          @db.VarChar(160)
-  workTypeId         String?          @db.Char(26)
-  workTypeLabelSnapshot String?       @db.VarChar(120)
-  equipmentTypeId    String?          @db.Char(26)
-  equipmentLabelSnapshot String?      @db.VarChar(120)
-  trucksRequested    Int?             @db.SmallInt
-  billingMethodId    String?          @db.Char(26)
+  id                     String           @id @db.Char(26)
+  companyId              String?          @db.Char(26)
+  jobNumber              String           @db.VarChar(20) // internal, e.g. VF-2026-000123
+  title                  String?          @db.VarChar(160)
+  jobType                String?          @db.VarChar(64)
+  startTime              String?          @db.Char(5)
+  endTime                String?          @db.Char(5)
+  priority               String           @default("medium") @db.VarChar(16)
+  location               String?          @db.VarChar(500)
+  googleMapsUrl          String?          @db.VarChar(1000)
+  truckType              String?          @db.VarChar(64)
+  truckQuantity          Int              @default(1) @db.SmallInt
+  billingMethod          String?          @db.VarChar(24)
+  assignedDriverId       String?          @db.Char(26)
+  assignedVehicleId      String?          @db.Char(26)
+  instructions           String?          @db.Text
+  enRouteAt              DateTime?        @db.DateTime(3)
+  arrivedAt              DateTime?        @db.DateTime(3)
+  workStartedAt          DateTime?        @db.DateTime(3)
+  completedAt            DateTime?        @db.DateTime(3)
+  travelHours            Decimal?         @db.Decimal(8, 2)
+  workHours              Decimal?         @db.Decimal(8, 2)
+  lockVersion            Int              @default(0)
+  clientReference        String?          @db.VarChar(64)
+  clientId               String?          @db.Char(26)
+  client                 Client?          @relation(fields: [clientId], references: [id])
+  clientNameSnapshot     String?          @db.VarChar(160)
+  projectName            String?          @db.VarChar(160)
+  serviceDate            DateTime         @db.Date
+  requestedStartAt       DateTime?        @db.DateTime(3) // UTC
+  timeZone               String           @default("America/Toronto") @db.VarChar(64)
+  materialId             String?          @db.Char(26)
+  materialText           String?          @db.VarChar(160)
+  workTypeId             String?          @db.Char(26)
+  workTypeLabelSnapshot  String?          @db.VarChar(120)
+  equipmentTypeId        String?          @db.Char(26)
+  equipmentLabelSnapshot String?          @db.VarChar(120)
+  trucksRequested        Int?             @db.SmallInt
+  billingMethodId        String?          @db.Char(26)
   /// Optional agreed rate; only used for estimates once approved (never from SMS).
-  agreedRate         Decimal?         @db.Decimal(10, 4)
-  agreedRateApprovedById String?      @db.Char(26)
-  foremanName        String?          @db.VarChar(160)
-  foremanContact     String?          @db.VarChar(64)
-  safetyInstructions String?          @db.Text // verbatim, original language
-  notes              String?          @db.Text
-  originalSms        String?          @db.Text // verbatim (R-I18N-03)
-  aiExtractionId     String?          @db.Char(26)
-  status             AssignmentStatus @default(DRAFT) // derived aggregate, recomputed in-transaction
-  duplicatedFromId   String?          @db.Char(26)
-  cancelledAt        DateTime?        @db.DateTime(3)
-  cancelReason       String?          @db.VarChar(500)
-  version            Int              @default(0)
-  createdById        String           @db.Char(26)
-  createdAt          DateTime         @default(now()) @db.DateTime(3)
-  updatedAt          DateTime         @updatedAt @db.DateTime(3)
+  agreedRate             Decimal?         @db.Decimal(10, 4)
+  agreedRateApprovedById String?          @db.Char(26)
+  foremanName            String?          @db.VarChar(160)
+  foremanContact         String?          @db.VarChar(64)
+  safetyInstructions     String?          @db.Text // verbatim, original language
+  notes                  String?          @db.Text
+  originalSms            String?          @db.Text // verbatim (R-I18N-03)
+  aiExtractionId         String?          @db.Char(26)
+  status                 AssignmentStatus @default(DRAFT) // derived aggregate, recomputed in-transaction
+  duplicatedFromId       String?          @db.Char(26)
+  cancelledAt            DateTime?        @db.DateTime(3)
+  cancelReason           String?          @db.VarChar(500)
+  version                Int              @default(0)
+  createdById            String           @db.Char(26)
+  createdAt              DateTime         @default(now()) @db.DateTime(3)
+  updatedAt              DateTime         @updatedAt @db.DateTime(3)
 
   stops        JobStop[]
   assignments  JobAssignment[]
@@ -456,55 +753,57 @@ model Job {
   attachments  JobAttachment[]
   billingItems JobBillingItem[]
 
-  @@index([serviceDate, status])
+  @@unique([companyId, jobNumber])
+  @@index([companyId, serviceDate, status])
   @@index([clientId, serviceDate])
   @@index([clientReference])
   @@map("jobs")
 }
 
 model JobStop {
-  id          String    @id @db.Char(26)
-  jobId       String    @db.Char(26)
-  job         Job       @relation(fields: [jobId], references: [id])
-  sequence    Int       @db.SmallInt
-  kind        String    @db.VarChar(16) // PICKUP | SITE | DUMP | OTHER
-  locationId  String?   @db.Char(26)
-  addressText String?   @db.VarChar(255)
-  latitude    Decimal?  @db.Decimal(9, 6)
-  longitude   Decimal?  @db.Decimal(9, 6)
-  geocodeConfirmed Boolean @default(false)
-  instructions String?  @db.Text
+  id               String   @id @db.Char(26)
+  jobId            String   @db.Char(26)
+  job              Job      @relation(fields: [jobId], references: [id])
+  sequence         Int      @db.SmallInt
+  kind             String   @db.VarChar(16) // PICKUP | SITE | DUMP | OTHER
+  locationId       String?  @db.Char(26)
+  addressText      String?  @db.VarChar(255)
+  latitude         Decimal? @db.Decimal(9, 6)
+  longitude        Decimal? @db.Decimal(9, 6)
+  geocodeConfirmed Boolean  @default(false)
+  instructions     String?  @db.Text
 
   @@unique([jobId, sequence])
   @@map("job_stops")
 }
 
 model JobAssignment {
-  id                String           @id @db.Char(26)
-  jobId             String           @db.Char(26)
-  job               Job              @relation(fields: [jobId], references: [id])
-  sequence          Int              @db.SmallInt
-  driverId          String?          @db.Char(26)
-  driver            Driver?          @relation(fields: [driverId], references: [id])
-  truckId           String?          @db.Char(26)
-  truck             Truck?           @relation(fields: [truckId], references: [id])
-  plannedStartAt    DateTime?        @db.DateTime(3)
-  plannedEndAt      DateTime?        @db.DateTime(3)
-  status            AssignmentStatus @default(DRAFT)
+  id               String           @id @db.Char(26)
+  companyId        String?          @db.Char(26)
+  jobId            String           @db.Char(26)
+  job              Job              @relation(fields: [jobId], references: [id])
+  sequence         Int              @db.SmallInt
+  driverId         String?          @db.Char(26)
+  driver           Driver?          @relation(fields: [driverId], references: [id])
+  truckId          String?          @db.Char(26)
+  truck            Truck?           @relation(fields: [truckId], references: [id])
+  plannedStartAt   DateTime?        @db.DateTime(3)
+  plannedEndAt     DateTime?        @db.DateTime(3)
+  status           AssignmentStatus @default(DRAFT)
   // Derived from time events by the time engine (integer seconds).
-  travelSec         Int              @default(0)
-  netWorkSec        Int              @default(0)
-  breakSec          Int              @default(0)
+  travelSec        Int              @default(0)
+  netWorkSec       Int              @default(0)
+  breakSec         Int              @default(0)
   // Completion data entered by the driver (R-UPL-01) — quantities kept apart from hours (R-BIL-02).
-  actualTrips       Int?             @db.SmallInt
-  actualTonnes      Decimal?         @db.Decimal(12, 3)
-  completionNotes   String?          @db.Text
-  pendingDocuments  Boolean          @default(false)
-  overrideReason    String?          @db.VarChar(500)
-  overrideById      String?          @db.Char(26)
-  version           Int              @default(0)
-  createdAt         DateTime         @default(now()) @db.DateTime(3)
-  updatedAt         DateTime         @updatedAt @db.DateTime(3)
+  actualTrips      Int?             @db.SmallInt
+  actualTonnes     Decimal?         @db.Decimal(12, 3)
+  completionNotes  String?          @db.Text
+  pendingDocuments Boolean          @default(false)
+  overrideReason   String?          @db.VarChar(500)
+  overrideById     String?          @db.Char(26)
+  version          Int              @default(0)
+  createdAt        DateTime         @default(now()) @db.DateTime(3)
+  updatedAt        DateTime         @updatedAt @db.DateTime(3)
 
   statusHistory AssignmentStatusHistory[]
   timeEvents    TimeEvent[]
@@ -519,15 +818,15 @@ model JobAssignment {
 }
 
 model AssignmentStatusHistory {
-  id           String           @id @db.Char(26)
-  assignmentId String           @db.Char(26)
-  assignment   JobAssignment    @relation(fields: [assignmentId], references: [id])
+  id           String            @id @db.Char(26)
+  assignmentId String            @db.Char(26)
+  assignment   JobAssignment     @relation(fields: [assignmentId], references: [id])
   fromStatus   AssignmentStatus?
   toStatus     AssignmentStatus
-  cause        String           @db.VarChar(32) // TIME_EVENT | OFFICE_ACTION | SYNC
-  causeId      String?          @db.Char(26)
-  actorId      String           @db.Char(26)
-  at           DateTime         @default(now()) @db.DateTime(3)
+  cause        String            @db.VarChar(32) // TIME_EVENT | OFFICE_ACTION | SYNC
+  causeId      String?           @db.Char(26)
+  actorId      String            @db.Char(26)
+  at           DateTime          @default(now()) @db.DateTime(3)
 
   @@index([assignmentId, at])
   @@map("assignment_status_history")
@@ -583,6 +882,7 @@ enum TimeEventType {
 
 model TimeEvent {
   id              String        @id @db.Char(26)
+  companyId       String?       @db.Char(26)
   idempotencyKey  String        @unique @db.VarChar(64) // client-generated UUID (offline-safe)
   assignmentId    String        @db.Char(26)
   assignment      JobAssignment @relation(fields: [assignmentId], references: [id])
@@ -606,51 +906,52 @@ model TimeEvent {
 }
 
 model TimeCorrectionRequest {
-  id             String    @id @db.Char(26)
-  assignmentId   String?   @db.Char(26)
-  driverId       String    @db.Char(26)
-  kind           String    @db.VarChar(24) // ADJUST_EVENT | ADD_EVENT | MISSING_SHIFT | REMOVE_EVENT
-  targetEventId  String?   @db.Char(26)
-  proposed       Json      // { type, deviceAt, ... }
-  reason         String    @db.VarChar(1000)
-  status         String    @default("PENDING") @db.VarChar(16) // PENDING | APPROVED | REJECTED
-  requestedById  String    @db.Char(26)
-  reviewedById   String?   @db.Char(26)
-  reviewedAt     DateTime? @db.DateTime(3)
-  reviewNote     String?   @db.VarChar(1000)
-  createdAt      DateTime  @default(now()) @db.DateTime(3)
+  id            String    @id @db.Char(26)
+  assignmentId  String?   @db.Char(26)
+  driverId      String    @db.Char(26)
+  kind          String    @db.VarChar(24) // ADJUST_EVENT | ADD_EVENT | MISSING_SHIFT | REMOVE_EVENT
+  targetEventId String?   @db.Char(26)
+  proposed      Json // { type, deviceAt, ... }
+  reason        String    @db.VarChar(1000)
+  status        String    @default("PENDING") @db.VarChar(16) // PENDING | APPROVED | REJECTED
+  requestedById String    @db.Char(26)
+  reviewedById  String?   @db.Char(26)
+  reviewedAt    DateTime? @db.DateTime(3)
+  reviewNote    String?   @db.VarChar(1000)
+  createdAt     DateTime  @default(now()) @db.DateTime(3)
 
   @@index([driverId, status])
   @@map("time_correction_requests")
 }
 
 model TimeCorrectionHistory {
-  id            String   @id @db.Char(26)
-  requestId     String?  @db.Char(26)
-  originalEventId String? @db.Char(26)
-  newEventId    String?  @db.Char(26)
-  before        Json?
-  after         Json?
-  reason        String   @db.VarChar(1000)
-  actorId       String   @db.Char(26)
-  at            DateTime @default(now()) @db.DateTime(3)
+  id              String   @id @db.Char(26)
+  requestId       String?  @db.Char(26)
+  originalEventId String?  @db.Char(26)
+  newEventId      String?  @db.Char(26)
+  before          Json?
+  after           Json?
+  reason          String   @db.VarChar(1000)
+  actorId         String   @db.Char(26)
+  at              DateTime @default(now()) @db.DateTime(3)
 
   @@map("time_correction_history")
 }
 
 model GpsLocation {
-  id           String   @id @db.Char(26)
-  driverId     String   @db.Char(26)
-  driver       Driver   @relation(fields: [driverId], references: [id])
-  assignmentId String?  @db.Char(26)
-  truckId      String?  @db.Char(26)
-  latitude     Decimal  @db.Decimal(9, 6)
-  longitude    Decimal  @db.Decimal(9, 6)
-  accuracyM    Decimal? @db.Decimal(8, 2)
-  deviceAt     DateTime @db.DateTime(3)
-  serverAt     DateTime @default(now()) @db.DateTime(3)
-  source       String   @db.VarChar(16) // BROWSER | NATIVE_BG | TIME_EVENT
-  idempotencyKey String @unique @db.VarChar(64)
+  id             String   @id @db.Char(26)
+  companyId      String?  @db.Char(26)
+  driverId       String   @db.Char(26)
+  driver         Driver   @relation(fields: [driverId], references: [id])
+  assignmentId   String?  @db.Char(26)
+  truckId        String?  @db.Char(26)
+  latitude       Decimal  @db.Decimal(9, 6)
+  longitude      Decimal  @db.Decimal(9, 6)
+  accuracyM      Decimal? @db.Decimal(8, 2)
+  deviceAt       DateTime @db.DateTime(3)
+  serverAt       DateTime @default(now()) @db.DateTime(3)
+  source         String   @db.VarChar(16) // BROWSER | NATIVE_BG | TIME_EVENT
+  idempotencyKey String   @unique @db.VarChar(64)
 
   @@index([driverId, deviceAt])
   @@index([serverAt]) // retention purge
@@ -658,16 +959,16 @@ model GpsLocation {
 }
 
 model SynchronizationEvent {
-  id          String   @id @db.Char(26)
-  userId      String   @db.Char(26)
-  deviceId    String   @db.VarChar(64)
-  batchSize   Int
-  accepted    Int
-  duplicates  Int
-  conflicts   Int
-  rejected    Int
-  details     Json
-  at          DateTime @default(now()) @db.DateTime(3)
+  id         String   @id @db.Char(26)
+  userId     String   @db.Char(26)
+  deviceId   String   @db.VarChar(64)
+  batchSize  Int
+  accepted   Int
+  duplicates Int
+  conflicts  Int
+  rejected   Int
+  details    Json
+  at         DateTime @default(now()) @db.DateTime(3)
 
   @@index([userId, at])
   @@map("synchronization_events")
@@ -700,23 +1001,24 @@ enum DocumentStatus {
 }
 
 model Document {
-  id            String         @id @db.Char(26)
-  storageKey    String         @unique @db.VarChar(255) // private bucket object key
-  originalName  String         @db.VarChar(255)
-  mimeType      String         @db.VarChar(64)
-  sizeBytes     Int
-  sha256        String         @db.Char(64)
-  dhash         String?        @db.Char(16)
-  documentType  String         @db.VarChar(24) // JOB_TICKET | FUEL_RECEIPT | TOLL_RECEIPT | PARKING_RECEIPT | WEIGHT_SLIP | TIMESHEET_PROOF | MAINTENANCE_PHOTO | JOB_ATTACHMENT | OTHER
-  status        DocumentStatus @default(UPLOADED)
-  unreadable    Boolean        @default(false)
-  malwareScan   String         @default("PENDING") @db.VarChar(16) // PENDING | CLEAN | INFECTED | NOT_CONFIGURED
-  uploadedById  String         @db.Char(26)
-  assignmentId  String?        @db.Char(26)
-  assignment    JobAssignment? @relation(fields: [assignmentId], references: [id])
-  truckId       String?        @db.Char(26)
-  uploadedAt    DateTime       @default(now()) @db.DateTime(3)
-  retainUntil   DateTime?      @db.DateTime(3)
+  id           String         @id @db.Char(26)
+  companyId    String?        @db.Char(26)
+  storageKey   String         @unique @db.VarChar(255) // private bucket object key
+  originalName String         @db.VarChar(255)
+  mimeType     String         @db.VarChar(64)
+  sizeBytes    Int
+  sha256       String         @db.Char(64)
+  dhash        String?        @db.Char(16)
+  documentType String         @db.VarChar(24) // JOB_TICKET | FUEL_RECEIPT | TOLL_RECEIPT | PARKING_RECEIPT | WEIGHT_SLIP | TIMESHEET_PROOF | MAINTENANCE_PHOTO | JOB_ATTACHMENT | OTHER
+  status       DocumentStatus @default(UPLOADED)
+  unreadable   Boolean        @default(false)
+  malwareScan  String         @default("PENDING") @db.VarChar(16) // PENDING | CLEAN | INFECTED | NOT_CONFIGURED
+  uploadedById String         @db.Char(26)
+  assignmentId String?        @db.Char(26)
+  assignment   JobAssignment? @relation(fields: [assignmentId], references: [id])
+  truckId      String?        @db.Char(26)
+  uploadedAt   DateTime       @default(now()) @db.DateTime(3)
+  retainUntil  DateTime?      @db.DateTime(3)
 
   extractions DocumentExtraction[]
   jobs        OcrProcessingJob[]
@@ -730,15 +1032,15 @@ model Document {
 }
 
 model OcrProcessingJob {
-  id          String    @id @db.Char(26)
-  documentId  String    @db.Char(26)
-  document    Document  @relation(fields: [documentId], references: [id])
-  queueJobId  String?   @db.VarChar(64)
-  attempt     Int       @default(1)
-  state       String    @db.VarChar(16) // QUEUED | RUNNING | SUCCEEDED | FAILED | TIMED_OUT
-  error       String?   @db.VarChar(1000)
-  startedAt   DateTime? @db.DateTime(3)
-  finishedAt  DateTime? @db.DateTime(3)
+  id         String    @id @db.Char(26)
+  documentId String    @db.Char(26)
+  document   Document  @relation(fields: [documentId], references: [id])
+  queueJobId String?   @db.VarChar(64)
+  attempt    Int       @default(1)
+  state      String    @db.VarChar(16) // QUEUED | RUNNING | SUCCEEDED | FAILED | TIMED_OUT
+  error      String?   @db.VarChar(1000)
+  startedAt  DateTime? @db.DateTime(3)
+  finishedAt DateTime? @db.DateTime(3)
 
   @@index([documentId])
   @@map("ocr_processing_jobs")
@@ -746,94 +1048,96 @@ model OcrProcessingJob {
 
 /// Immutable OCR output. Never updated; corrections live in document_corrections.
 model DocumentExtraction {
-  id          String   @id @db.Char(26)
-  documentId  String   @db.Char(26)
-  document    Document @relation(fields: [documentId], references: [id])
-  engine      String   @db.VarChar(64)
-  engineVersion String @db.VarChar(32)
-  templateId  String?  @db.VarChar(64)
-  result      Json
-  createdAt   DateTime @default(now()) @db.DateTime(3)
+  id            String   @id @db.Char(26)
+  documentId    String   @db.Char(26)
+  document      Document @relation(fields: [documentId], references: [id])
+  engine        String   @db.VarChar(64)
+  engineVersion String   @db.VarChar(32)
+  templateId    String?  @db.VarChar(64)
+  result        Json
+  createdAt     DateTime @default(now()) @db.DateTime(3)
 
   @@index([documentId, createdAt])
   @@map("document_extractions")
 }
 
 model JobTicket {
-  id               String        @id @db.Char(26)
-  stableId         String        @unique @db.VarChar(20) // TKT-000001, used in exports
-  assignmentId     String        @db.Char(26)
-  assignment       JobAssignment @relation(fields: [assignmentId], references: [id])
-  issuerKey        String        @db.VarChar(64) // ticket book issuer (e.g. FMJ) or client id
-  ticketNumber     String?       @db.VarChar(32)
-  ticketNumberNorm String?       @db.VarChar(32)
-  documentIds      Json          // one ticket ← one or more images/pages (R-XLS-03)
-  ticketDate       DateTime?     @db.Date
-  startLocal       String?       @db.Char(5)
-  endLocal         String?       @db.Char(5)
-  ticketHours      Decimal?      @db.Decimal(6, 2)
-  breakHours       Decimal?      @db.Decimal(6, 2)
-  totalTrips       Int?          @db.SmallInt
-  doubleTrips      Int?          @db.SmallInt
-  tonnes           Decimal?      @db.Decimal(12, 3)
-  tollAmount       Decimal?      @db.Decimal(12, 2)
-  plate            String?       @db.VarChar(16)
-  driverNameOnTicket String?     @db.VarChar(160)
-  signaturePresent Boolean?
-  status           String        @default("DRAFT") @db.VarChar(24) // DRAFT | REVIEW_REQUIRED | VERIFIED | RETURNED | UNREADABLE
-  verifiedById     String?       @db.Char(26)
-  verifiedAt       DateTime?     @db.DateTime(3)
-  version          Int           @default(0)
-  createdAt        DateTime      @default(now()) @db.DateTime(3)
+  id                 String        @id @db.Char(26)
+  companyId          String?       @db.Char(26)
+  stableId           String        @db.VarChar(20) // TKT-000001, used in exports
+  assignmentId       String        @db.Char(26)
+  assignment         JobAssignment @relation(fields: [assignmentId], references: [id])
+  issuerKey          String        @db.VarChar(64) // ticket book issuer (e.g. FMJ) or client id
+  ticketNumber       String?       @db.VarChar(32)
+  ticketNumberNorm   String?       @db.VarChar(32)
+  documentIds        Json // one ticket ← one or more images/pages (R-XLS-03)
+  ticketDate         DateTime?     @db.Date
+  startLocal         String?       @db.Char(5)
+  endLocal           String?       @db.Char(5)
+  ticketHours        Decimal?      @db.Decimal(6, 2)
+  breakHours         Decimal?      @db.Decimal(6, 2)
+  totalTrips         Int?          @db.SmallInt
+  doubleTrips        Int?          @db.SmallInt
+  tonnes             Decimal?      @db.Decimal(12, 3)
+  tollAmount         Decimal?      @db.Decimal(12, 2)
+  plate              String?       @db.VarChar(16)
+  driverNameOnTicket String?       @db.VarChar(160)
+  signaturePresent   Boolean?
+  status             String        @default("DRAFT") @db.VarChar(24) // DRAFT | REVIEW_REQUIRED | VERIFIED | RETURNED | UNREADABLE
+  verifiedById       String?       @db.Char(26)
+  verifiedAt         DateTime?     @db.DateTime(3)
+  version            Int           @default(0)
+  createdAt          DateTime      @default(now()) @db.DateTime(3)
 
   verifications TicketVerification[]
 
   // Hard uniqueness on verified tickets is enforced in-transaction; this index flags duplicates fast.
-  @@index([issuerKey, ticketNumberNorm])
+  @@unique([companyId, stableId])
+  @@index([companyId, issuerKey, ticketNumberNorm])
   @@index([status, ticketDate])
   @@map("job_tickets")
 }
 
 model TicketVerification {
-  id         String    @id @db.Char(26)
-  ticketId   String    @db.Char(26)
-  ticket     JobTicket @relation(fields: [ticketId], references: [id])
-  action     String    @db.VarChar(24) // VERIFY | RETURN | MARK_UNREADABLE | REQUEST_DOCUMENTS | NOTE
-  note       String?   @db.VarChar(1000)
-  actorId    String    @db.Char(26)
-  at         DateTime  @default(now()) @db.DateTime(3)
+  id       String    @id @db.Char(26)
+  ticketId String    @db.Char(26)
+  ticket   JobTicket @relation(fields: [ticketId], references: [id])
+  action   String    @db.VarChar(24) // VERIFY | RETURN | MARK_UNREADABLE | REQUEST_DOCUMENTS | NOTE
+  note     String?   @db.VarChar(1000)
+  actorId  String    @db.Char(26)
+  at       DateTime  @default(now()) @db.DateTime(3)
 
   @@map("ticket_verifications")
 }
 
 model DocumentCorrection {
-  id           String   @id @db.Char(26)
-  entityType   String   @db.VarChar(24) // JOB_TICKET | FUEL_RECEIPT | EXPENSE
-  entityId     String   @db.Char(26)
-  field        String   @db.VarChar(64)
-  ocrValue     String?  @db.VarChar(500)
-  previousValue String? @db.VarChar(500)
-  newValue     String?  @db.VarChar(500)
+  id            String   @id @db.Char(26)
+  entityType    String   @db.VarChar(24) // JOB_TICKET | FUEL_RECEIPT | EXPENSE
+  entityId      String   @db.Char(26)
+  field         String   @db.VarChar(64)
+  ocrValue      String?  @db.VarChar(500)
+  previousValue String?  @db.VarChar(500)
+  newValue      String?  @db.VarChar(500)
   ocrConfidence Decimal? @db.Decimal(5, 1)
-  reason       String?  @db.VarChar(500)
-  actorId      String   @db.Char(26)
-  at           DateTime @default(now()) @db.DateTime(3)
+  reason        String?  @db.VarChar(500)
+  actorId       String   @db.Char(26)
+  at            DateTime @default(now()) @db.DateTime(3)
 
   @@index([entityType, entityId])
   @@map("document_corrections")
 }
 
 model DuplicateFlag {
-  id          String    @id @db.Char(26)
-  kind        String    @db.VarChar(24) // SAME_FILE | NEAR_IMAGE | TICKET_NUMBER | RECEIPT
-  entityType  String    @db.VarChar(24)
-  entityId    String    @db.Char(26)
-  otherId     String    @db.Char(26)
-  evidence    Json
-  resolution  String?   @db.VarChar(24) // NOT_DUPLICATE | DUPLICATE_DISCARDED | MERGED
-  resolvedById String?  @db.Char(26)
-  resolvedAt  DateTime? @db.DateTime(3)
-  createdAt   DateTime  @default(now()) @db.DateTime(3)
+  id           String    @id @db.Char(26)
+  kind         String    @db.VarChar(24) // SAME_FILE | NEAR_IMAGE | TICKET_NUMBER | RECEIPT
+  entityType   String    @db.VarChar(24)
+  entityId     String    @db.Char(26)
+  otherId      String    @db.Char(26)
+  evidence     Json
+  resolution   String?   @db.VarChar(24) // NOT_DUPLICATE | DUPLICATE_DISCARDED | MERGED
+  resolvedById String?   @db.Char(26)
+  resolvedAt   DateTime? @db.DateTime(3)
+  createdAt    DateTime  @default(now()) @db.DateTime(3)
 
   @@unique([kind, entityId, otherId])
   @@map("duplicate_flags")
@@ -842,32 +1146,33 @@ model DuplicateFlag {
 // ───────────────────────── Expenses ─────────────────────────
 
 model FuelReceipt {
-  id            String    @id @db.Char(26)
-  documentId    String?   @db.Char(26)
-  truckId       String    @db.Char(26)
-  truck         Truck     @relation(fields: [truckId], references: [id])
-  driverId      String?   @db.Char(26)
-  assignmentId  String?   @db.Char(26)
-  supplier      String?   @db.VarChar(120)
-  station       String?   @db.VarChar(160)
-  receiptNumber String?   @db.VarChar(64)
+  id              String    @id @db.Char(26)
+  companyId       String?   @db.Char(26)
+  documentId      String?   @db.Char(26)
+  truckId         String    @db.Char(26)
+  truck           Truck     @relation(fields: [truckId], references: [id])
+  driverId        String?   @db.Char(26)
+  assignmentId    String?   @db.Char(26)
+  supplier        String?   @db.VarChar(120)
+  station         String?   @db.VarChar(160)
+  receiptNumber   String?   @db.VarChar(64)
   transactionDate DateTime? @db.Date
-  fuelType      String?   @db.VarChar(24)
-  litres        Decimal?  @db.Decimal(12, 3)
-  unitPrice     Decimal?  @db.Decimal(10, 4)
-  subtotal      Decimal?  @db.Decimal(12, 2)
-  gst           Decimal?  @db.Decimal(12, 2)
-  qst           Decimal?  @db.Decimal(12, 2)
-  otherTax      Decimal?  @db.Decimal(12, 2)
-  total         Decimal?  @db.Decimal(12, 2)
-  currency      String?   @db.Char(3) // null until confirmed — never assumed
-  odometerKm    Int?
-  duplicateKey  String?   @db.VarChar(191)
-  status        String    @default("DRAFT") @db.VarChar(16) // DRAFT | VERIFIED | REJECTED
-  verifiedById  String?   @db.Char(26)
-  verifiedAt    DateTime? @db.DateTime(3)
-  version       Int       @default(0)
-  createdAt     DateTime  @default(now()) @db.DateTime(3)
+  fuelType        String?   @db.VarChar(24)
+  litres          Decimal?  @db.Decimal(12, 3)
+  unitPrice       Decimal?  @db.Decimal(10, 4)
+  subtotal        Decimal?  @db.Decimal(12, 2)
+  gst             Decimal?  @db.Decimal(12, 2)
+  qst             Decimal?  @db.Decimal(12, 2)
+  otherTax        Decimal?  @db.Decimal(12, 2)
+  total           Decimal?  @db.Decimal(12, 2)
+  currency        String?   @db.Char(3) // null until confirmed — never assumed
+  odometerKm      Int?
+  duplicateKey    String?   @db.VarChar(191)
+  status          String    @default("DRAFT") @db.VarChar(16) // DRAFT | VERIFIED | REJECTED
+  verifiedById    String?   @db.Char(26)
+  verifiedAt      DateTime? @db.DateTime(3)
+  version         Int       @default(0)
+  createdAt       DateTime  @default(now()) @db.DateTime(3)
 
   @@index([truckId, transactionDate])
   @@index([duplicateKey])
@@ -875,26 +1180,27 @@ model FuelReceipt {
 }
 
 model Expense {
-  id            String    @id @db.Char(26)
-  categoryId    String    @db.Char(26)
-  documentId    String?   @db.Char(26)
-  truckId       String?   @db.Char(26)
-  truck         Truck?    @relation(fields: [truckId], references: [id])
-  driverId      String?   @db.Char(26)
-  assignmentId  String?   @db.Char(26)
-  vendor        String?   @db.VarChar(160)
-  receiptNumber String?   @db.VarChar(64)
+  id              String    @id @db.Char(26)
+  companyId       String?   @db.Char(26)
+  categoryId      String    @db.Char(26)
+  documentId      String?   @db.Char(26)
+  truckId         String?   @db.Char(26)
+  truck           Truck?    @relation(fields: [truckId], references: [id])
+  driverId        String?   @db.Char(26)
+  assignmentId    String?   @db.Char(26)
+  vendor          String?   @db.VarChar(160)
+  receiptNumber   String?   @db.VarChar(64)
   transactionDate DateTime? @db.Date
-  amount        Decimal?  @db.Decimal(12, 2)
-  taxes         Json?
-  currency      String?   @db.Char(3)
-  description   String?   @db.VarChar(500)
-  duplicateKey  String?   @db.VarChar(191)
-  status        String    @default("DRAFT") @db.VarChar(16)
-  verifiedById  String?   @db.Char(26)
-  verifiedAt    DateTime? @db.DateTime(3)
-  version       Int       @default(0)
-  createdAt     DateTime  @default(now()) @db.DateTime(3)
+  amount          Decimal?  @db.Decimal(12, 2)
+  taxes           Json?
+  currency        String?   @db.Char(3)
+  description     String?   @db.VarChar(500)
+  duplicateKey    String?   @db.VarChar(191)
+  status          String    @default("DRAFT") @db.VarChar(16)
+  verifiedById    String?   @db.Char(26)
+  verifiedAt      DateTime? @db.DateTime(3)
+  version         Int       @default(0)
+  createdAt       DateTime  @default(now()) @db.DateTime(3)
 
   verifications ExpenseVerification[]
 
@@ -933,20 +1239,29 @@ model ExchangeRate {
 // ───────────────────────── Timesheets ─────────────────────────
 
 model Timesheet {
-  id          String   @id @db.Char(26)
-  driverId    String   @db.Char(26)
-  driver      Driver   @relation(fields: [driverId], references: [id])
-  weekStart   DateTime @db.Date
-  timeZone    String   @db.VarChar(64)
-  status      String   @default("DRAFT") @db.VarChar(16) // DRAFT | SUBMITTED | APPROVED | RETURNED
-  totalNetWorkSec Int  @default(0)
-  totalTravelSec  Int  @default(0)
-  totalOtherPaidSec Int @default(0)
-  totalPaidSec    Int  @default(0)
-  driverComment String? @db.VarChar(2000)
-  version     Int      @default(0)
-  createdAt   DateTime @default(now()) @db.DateTime(3)
-  updatedAt   DateTime @updatedAt @db.DateTime(3)
+  id                String    @id @db.Char(26)
+  companyId         String?   @db.Char(26)
+  driverId          String    @db.Char(26)
+  driver            Driver    @relation(fields: [driverId], references: [id])
+  weekStart         DateTime  @db.Date
+  weekEnd           DateTime? @db.Date
+  timeZone          String    @db.VarChar(64)
+  status            String    @default("DRAFT") @db.VarChar(16) // DRAFT | SUBMITTED | APPROVED | RETURNED
+  totalNetWorkSec   Int       @default(0)
+  totalTravelSec    Int       @default(0)
+  totalOtherPaidSec Int       @default(0)
+  totalPaidSec      Int       @default(0)
+  driverComment     String?   @db.VarChar(2000)
+  totalBills        Decimal   @default(0) @db.Decimal(12, 2)
+  submittedById     String?   @db.Char(26)
+  submittedAt       DateTime? @db.DateTime(3)
+  reviewedById      String?   @db.Char(26)
+  reviewedAt        DateTime? @db.DateTime(3)
+  adjustmentNotes   String?   @db.Text
+  adminNotes        String?   @db.Text
+  version           Int       @default(0)
+  createdAt         DateTime  @default(now()) @db.DateTime(3)
+  updatedAt         DateTime  @updatedAt @db.DateTime(3)
 
   days      TimesheetDay[]
   approvals TimesheetApproval[]
@@ -957,19 +1272,21 @@ model Timesheet {
 }
 
 model TimesheetDay {
-  id            String    @id @db.Char(26)
-  timesheetId   String    @db.Char(26)
-  timesheet     Timesheet @relation(fields: [timesheetId], references: [id])
-  date          DateTime  @db.Date
-  firstStart    String?   @db.Char(5)
-  lastFinish    String?   @db.Char(5)
-  breakSec      Int       @default(0)
-  netWorkSec    Int       @default(0)
-  travelSec     Int       @default(0)
-  otherPaidSec  Int       @default(0)
-  otherPaidReason String? @db.VarChar(500)
-  totalPaidSec  Int       @default(0)
-  jobLinks      TimesheetJobLink[]
+  id              String             @id @db.Char(26)
+  timesheetId     String             @db.Char(26)
+  timesheet       Timesheet          @relation(fields: [timesheetId], references: [id])
+  date            DateTime           @db.Date
+  dayName         String?            @db.VarChar(16)
+  firstStart      String?            @db.Char(5)
+  lastFinish      String?            @db.Char(5)
+  breakSec        Int                @default(0)
+  netWorkSec      Int                @default(0)
+  travelSec       Int                @default(0)
+  otherPaidSec    Int                @default(0)
+  otherPaidReason String?            @db.VarChar(500)
+  observations    String?            @db.Text
+  totalPaidSec    Int                @default(0)
+  jobLinks        TimesheetJobLink[]
 
   @@unique([timesheetId, date])
   @@map("timesheet_days")
@@ -991,7 +1308,7 @@ model TimesheetApproval {
   timesheet   Timesheet @relation(fields: [timesheetId], references: [id])
   action      String    @db.VarChar(16) // SUBMIT | APPROVE | RETURN | REOPEN
   reason      String?   @db.VarChar(1000)
-  snapshot    Json      // totals at the moment of the action
+  snapshot    Json // totals at the moment of the action
   actorId     String    @db.Char(26)
   at          DateTime  @default(now()) @db.DateTime(3)
 
@@ -1003,7 +1320,8 @@ model TimesheetApproval {
 
 model MaintenanceWorkOrder {
   id               String    @id @db.Char(26)
-  number           String    @unique @db.VarChar(20) // WO-2026-0001
+  companyId        String?   @db.Char(26)
+  number           String    @db.VarChar(20) // WO-2026-0001
   truckId          String    @db.Char(26)
   truck            Truck     @relation(fields: [truckId], references: [id])
   enteredAt        DateTime  @db.DateTime(3)
@@ -1027,7 +1345,8 @@ model MaintenanceWorkOrder {
   labour      MaintenanceLabour[]
   attachments MaintenanceAttachment[]
 
-  @@index([truckId, enteredAt])
+  @@unique([companyId, number])
+  @@index([companyId, truckId, enteredAt])
   @@index([status])
   @@map("maintenance_work_orders")
 }
@@ -1106,13 +1425,13 @@ model AiExtractionRecord {
 }
 
 model ExtractionRuleConfiguration {
-  id        String   @id @db.Char(26)
-  kind      String   @db.VarChar(32) // ALIAS | CITY | FIRST_NAME | REQUIRED_FIELDS
-  key       String   @db.VarChar(120)
-  value     Json
-  active    Boolean  @default(true)
-  updatedById String @db.Char(26)
-  updatedAt DateTime @updatedAt @db.DateTime(3)
+  id          String   @id @db.Char(26)
+  kind        String   @db.VarChar(32) // ALIAS | CITY | FIRST_NAME | REQUIRED_FIELDS
+  key         String   @db.VarChar(120)
+  value       Json
+  active      Boolean  @default(true)
+  updatedById String   @db.Char(26)
+  updatedAt   DateTime @updatedAt @db.DateTime(3)
 
   @@unique([kind, key])
   @@map("extraction_rule_configurations")
@@ -1136,11 +1455,12 @@ model ExtractionReviewHistory {
 
 model Notification {
   id         String    @id @db.Char(26)
+  companyId  String?   @db.Char(26)
   userId     String    @db.Char(26)
   eventType  String    @db.VarChar(48) // JOB_ASSIGNED | ASSIGNMENT_CHANGED | JOB_CANCELLED | ...
   entityType String    @db.VarChar(32)
   entityId   String    @db.Char(26)
-  payload    Json      // i18n key + params; rendered in the recipient's locale
+  payload    Json // i18n key + params; rendered in the recipient's locale
   readAt     DateTime? @db.DateTime(3)
   createdAt  DateTime  @default(now()) @db.DateTime(3)
 
@@ -1151,16 +1471,16 @@ model Notification {
 }
 
 model NotificationDelivery {
-  id             String       @id @db.Char(26)
-  notificationId String       @db.Char(26)
-  notification   Notification @relation(fields: [notificationId], references: [id])
-  channel        String       @db.VarChar(8)  // EMAIL | SMS | PUSH
-  status         String       @db.VarChar(16) // QUEUED | SENT | FAILED | NOT_CONFIGURED
-  providerMessageId String?   @db.VarChar(128)
-  attempts       Int          @default(0)
-  lastError      String?      @db.VarChar(1000)
-  sentAt         DateTime?    @db.DateTime(3)
-  createdAt      DateTime     @default(now()) @db.DateTime(3)
+  id                String       @id @db.Char(26)
+  notificationId    String       @db.Char(26)
+  notification      Notification @relation(fields: [notificationId], references: [id])
+  channel           String       @db.VarChar(8) // EMAIL | SMS | PUSH
+  status            String       @db.VarChar(16) // QUEUED | SENT | FAILED | NOT_CONFIGURED
+  providerMessageId String?      @db.VarChar(128)
+  attempts          Int          @default(0)
+  lastError         String?      @db.VarChar(1000)
+  sentAt            DateTime?    @db.DateTime(3)
+  createdAt         DateTime     @default(now()) @db.DateTime(3)
 
   @@index([status, createdAt])
   @@map("notification_deliveries")
@@ -1169,6 +1489,7 @@ model NotificationDelivery {
 /// Append-only. The application DB user has INSERT/SELECT only on this table (see infrastructure/mysql/grants.sql).
 model AuditLog {
   id            BigInt   @id @default(autoincrement())
+  companyId     String?  @db.Char(26)
   actorId       String?  @db.Char(26)
   action        String   @db.VarChar(64)
   entityType    String   @db.VarChar(48)
@@ -1187,28 +1508,29 @@ model AuditLog {
 }
 
 model ExportHistory {
-  id          String   @id @db.Char(26)
-  kind        String   @db.VarChar(24) // TICKETS | FUEL | EXPENSES | TIMESHEETS | FLEET | MAINTENANCE
-  format      String   @db.VarChar(8)  // XLSX | CSV | CLIPBOARD
-  filters     Json
-  templateId  String?  @db.Char(26)
-  rowCount    Int
-  sha256      String?  @db.Char(64)
-  actorId     String   @db.Char(26)
-  at          DateTime @default(now()) @db.DateTime(3)
+  id         String   @id @db.Char(26)
+  companyId  String?  @db.Char(26)
+  kind       String   @db.VarChar(24) // TICKETS | FUEL | EXPENSES | TIMESHEETS | FLEET | MAINTENANCE
+  format     String   @db.VarChar(8) // XLSX | CSV | CLIPBOARD
+  filters    Json
+  templateId String?  @db.Char(26)
+  rowCount   Int
+  sha256     String?  @db.Char(64)
+  actorId    String   @db.Char(26)
+  at         DateTime @default(now()) @db.DateTime(3)
 
   @@index([actorId, at])
   @@map("export_history")
 }
 
 model ExportTemplate {
-  id        String   @id @db.Char(26)
-  kind      String   @db.VarChar(24)
-  name      String   @db.VarChar(120)
-  columns   Json     // ordered column keys — validated against backend/src/domain/export/tabular.ts
-  isDefault Boolean  @default(false)
-  updatedById String @db.Char(26)
-  updatedAt DateTime @updatedAt @db.DateTime(3)
+  id          String   @id @db.Char(26)
+  kind        String   @db.VarChar(24)
+  name        String   @db.VarChar(120)
+  columns     Json // ordered column keys — validated against backend/src/domain/export/tabular.ts
+  isDefault   Boolean  @default(false)
+  updatedById String   @db.Char(26)
+  updatedAt   DateTime @updatedAt @db.DateTime(3)
 
   @@unique([kind, name])
   @@map("export_templates")
@@ -1240,12 +1562,261 @@ model BackgroundJobRecord {
 }
 
 model IntegrationConfiguration {
-  key         String   @id @db.VarChar(64) // SMTP | SMS | PUSH | GEOCODER | ROUTING | TILES | OLLAMA | OCR
-  enabled     Boolean  @default(false)
-  settings    Json     // non-secret settings only; secrets come from environment / secret manager
+  key         String    @id @db.VarChar(64) // SMTP | SMS | PUSH | GEOCODER | ROUTING | TILES | OLLAMA | OCR
+  enabled     Boolean   @default(false)
+  settings    Json // non-secret settings only; secrets come from environment / secret manager
   lastCheckAt DateTime? @db.DateTime(3)
   lastCheckOk Boolean?
-  updatedAt   DateTime @updatedAt @db.DateTime(3)
+  updatedAt   DateTime  @updatedAt @db.DateTime(3)
 
   @@map("integration_configurations")
+}
+
+// Authoritative Veloce Fleet v6.1 compatibility tables. New product routes use
+// these records while legacy rebuild tables are retired module-by-module.
+model LoginToken {
+  id         String    @id @db.Char(26)
+  userId     String    @db.Char(26)
+  selector   String    @unique @db.VarChar(64)
+  tokenHash  String    @db.Char(64)
+  expiresAt  DateTime  @db.DateTime(3)
+  userAgent  String?   @db.VarChar(255)
+  ipAddress  String?   @db.VarChar(64)
+  lastUsedAt DateTime? @db.DateTime(3)
+  createdAt  DateTime  @default(now()) @db.DateTime(3)
+  updatedAt  DateTime  @updatedAt @db.DateTime(3)
+
+  @@index([userId, expiresAt])
+  @@map("login_tokens")
+}
+
+model LoginAttempt {
+  id          String   @id @db.Char(26)
+  email       String   @db.VarChar(254)
+  ipAddress   String   @db.VarChar(64)
+  succeeded   Boolean  @default(false)
+  attemptedAt DateTime @default(now()) @db.DateTime(3)
+  createdAt   DateTime @default(now()) @db.DateTime(3)
+  updatedAt   DateTime @updatedAt @db.DateTime(3)
+
+  @@index([email, ipAddress, attemptedAt])
+  @@map("login_attempts")
+}
+
+model JobStatusLog {
+  id        String   @id @db.Char(26)
+  jobId     String   @db.Char(26)
+  userId    String   @db.Char(26)
+  oldStatus String   @db.VarChar(24)
+  newStatus String   @db.VarChar(24)
+  notes     String?  @db.VarChar(1000)
+  createdAt DateTime @default(now()) @db.DateTime(3)
+  updatedAt DateTime @updatedAt @db.DateTime(3)
+
+  @@index([jobId, createdAt])
+  @@index([newStatus])
+  @@map("job_status_logs")
+}
+
+model ClientRequest {
+  id                 String   @id @db.Char(26)
+  companyId          String?  @db.Char(26)
+  clientId           String?  @db.Char(26)
+  companyName        String   @db.VarChar(160)
+  contactName        String   @db.VarChar(160)
+  phone              String?  @db.VarChar(32)
+  email              String?  @db.VarChar(254)
+  serviceType        String   @db.VarChar(120)
+  requestedDate      DateTime @db.Date
+  requestedTime      String?  @db.Char(5)
+  location           String   @db.VarChar(255)
+  googleMapsUrl      String?  @db.VarChar(1000)
+  details            String?  @db.Text
+  status             String   @default("new") @db.VarChar(16)
+  availabilityNote   String?  @db.Text
+  dispatcherResponse String?  @db.Text
+  convertedJobId     String?  @db.Char(26)
+  createdAt          DateTime @default(now()) @db.DateTime(3)
+  updatedAt          DateTime @updatedAt @db.DateTime(3)
+
+  @@index([companyId, status, requestedDate])
+  @@index([clientId])
+  @@map("client_requests")
+}
+
+model BillReceipt {
+  id                String   @id @db.Char(26)
+  companyId         String?  @db.Char(26)
+  weeklyTimesheetId String?  @db.Char(26)
+  timesheetId       String?  @db.Char(26)
+  jobId             String?  @db.Char(26)
+  driverId          String?  @db.Char(26)
+  vehicleId         String?  @db.Char(26)
+  receiptCategory   String   @db.VarChar(16)
+  billType          String   @db.VarChar(32)
+  jobBillMode       String?  @db.VarChar(16)
+  customBillType    String?  @db.VarChar(120)
+  billNumber        String?  @db.VarChar(64)
+  billDate          DateTime @db.Date
+  vendor            String?  @db.VarChar(160)
+  amount            Decimal? @db.Decimal(12, 2)
+  quantityValue     Decimal? @db.Decimal(12, 3)
+  quantityUnit      String?  @db.VarChar(24)
+  litres            Decimal? @db.Decimal(12, 3)
+  cardType          String?  @db.VarChar(32)
+  cardNumber        String?  @db.VarChar(64)
+  paidBridge        Boolean  @default(false)
+  notes             String?  @db.Text
+  originalName      String?  @db.VarChar(255)
+  filePath          String?  @db.VarChar(500)
+  mimeType          String?  @db.VarChar(64)
+  fileSize          Int?
+  uploadedById      String   @db.Char(26)
+  reviewedById      String?  @db.Char(26)
+  status            String   @default("submitted") @db.VarChar(16)
+  rejectionReason   String?  @db.VarChar(1000)
+  createdAt         DateTime @default(now()) @db.DateTime(3)
+  updatedAt         DateTime @updatedAt @db.DateTime(3)
+
+  @@index([companyId, receiptCategory, status, billDate])
+  @@index([jobId])
+  @@index([driverId])
+  @@map("bill_receipts")
+}
+
+model BillAuditLog {
+  id            String   @id @db.Char(26)
+  billReceiptId String   @db.Char(26)
+  userId        String   @db.Char(26)
+  action        String   @db.VarChar(32)
+  oldValues     Json?
+  newValues     Json?
+  reason        String?  @db.VarChar(1000)
+  createdAt     DateTime @default(now()) @db.DateTime(3)
+  updatedAt     DateTime @updatedAt @db.DateTime(3)
+
+  @@index([billReceiptId, createdAt])
+  @@map("bill_audit_logs")
+}
+
+model SnowOperation {
+  id               String   @id @db.Char(26)
+  companyId        String?  @db.Char(26)
+  jobId            String?  @db.Char(26)
+  propertyName     String   @db.VarChar(160)
+  routeName        String?  @db.VarChar(160)
+  serviceType      String   @db.VarChar(24)
+  snowDepth        Decimal? @db.Decimal(8, 2)
+  weatherCondition String?  @db.VarChar(160)
+  saltUsed         Decimal? @db.Decimal(10, 2)
+  visitCount       Int      @default(1)
+  beforeNotes      String?  @db.Text
+  afterNotes       String?  @db.Text
+  status           String   @default("open") @db.VarChar(16)
+  createdAt        DateTime @default(now()) @db.DateTime(3)
+  updatedAt        DateTime @updatedAt @db.DateTime(3)
+
+  @@index([companyId, status])
+  @@index([jobId])
+  @@map("snow_operations")
+}
+
+model MaintenanceRecord {
+  id               String    @id @db.Char(26)
+  companyId        String?   @db.Char(26)
+  vehicleId        String    @db.Char(26)
+  serviceType      String    @db.VarChar(120)
+  provider         String?   @db.VarChar(160)
+  serviceDate      DateTime  @db.Date
+  unavailableStart DateTime? @db.DateTime(3)
+  unavailableEnd   DateTime? @db.DateTime(3)
+  nextServiceDate  DateTime? @db.Date
+  cost             Decimal?  @db.Decimal(12, 2)
+  notes            String?   @db.Text
+  status           String    @default("open") @db.VarChar(16)
+  createdAt        DateTime  @default(now()) @db.DateTime(3)
+  updatedAt        DateTime  @updatedAt @db.DateTime(3)
+
+  @@index([companyId, vehicleId, status])
+  @@index([unavailableStart, unavailableEnd])
+  @@map("maintenance_records")
+}
+
+model AppSetting {
+  id        String   @id @db.Char(26)
+  companyId String?  @db.Char(26)
+  key       String   @db.VarChar(96)
+  value     Json
+  createdAt DateTime @default(now()) @db.DateTime(3)
+  updatedAt DateTime @updatedAt @db.DateTime(3)
+
+  @@unique([companyId, key])
+  @@map("app_settings")
+}
+
+model ActivityLog {
+  id          String   @id @db.Char(26)
+  companyId   String?  @db.Char(26)
+  userId      String?  @db.Char(26)
+  action      String   @db.VarChar(64)
+  description String   @db.VarChar(1000)
+  ipAddress   String?  @db.VarChar(64)
+  createdAt   DateTime @default(now()) @db.DateTime(3)
+  updatedAt   DateTime @updatedAt @db.DateTime(3)
+
+  @@index([companyId, createdAt])
+  @@index([userId, createdAt])
+  @@map("activity_logs")
+}
+
+model JobTimesheetEntry {
+  id                        String   @id @db.Char(26)
+  companyId                 String?  @db.Char(26)
+  jobId                     String   @db.Char(26)
+  driverId                  String   @db.Char(26)
+  workDate                  DateTime @db.Date
+  startTime                 String   @db.Char(5)
+  endTime                   String   @db.Char(5)
+  breakMinutes              Int      @default(0)
+  totalHours                Decimal  @db.Decimal(8, 2)
+  travelHours               Decimal  @default(0) @db.Decimal(8, 2)
+  notes                     String?  @db.Text
+  status                    String   @default("pending") @db.VarChar(16)
+  submittedById             String   @db.Char(26)
+  approvedById              String?  @db.Char(26)
+  adjustmentNotes           String?  @db.Text
+  weeklyTimesheetId         String?  @db.Char(26)
+  billNumber                String?  @db.VarChar(64)
+  rentedTo                  String?  @db.VarChar(160)
+  workEmplacement           String?  @db.VarChar(255)
+  rateAmount                Decimal? @db.Decimal(12, 2)
+  totalVoyages              Int?     @db.SmallInt
+  doubleVoyages             Int?     @db.SmallInt
+  paidBridge                Boolean  @default(false)
+  equipmentContaminatedTarp Boolean  @default(false)
+  clientSignatureName       String?  @db.VarChar(160)
+  operatorName              String?  @db.VarChar(160)
+  observations              String?  @db.Text
+  createdAt                 DateTime @default(now()) @db.DateTime(3)
+  updatedAt                 DateTime @updatedAt @db.DateTime(3)
+
+  @@index([companyId, driverId, workDate, status])
+  @@index([jobId])
+  @@index([weeklyTimesheetId])
+  @@map("job_timesheet_entries")
+}
+
+model TimesheetLog {
+  id          String   @id @db.Char(26)
+  timesheetId String   @db.Char(26)
+  userId      String   @db.Char(26)
+  action      String   @db.VarChar(32)
+  oldValues   Json?
+  newValues   Json?
+  notes       String?  @db.VarChar(1000)
+  createdAt   DateTime @default(now()) @db.DateTime(3)
+  updatedAt   DateTime @updatedAt @db.DateTime(3)
+
+  @@index([timesheetId, createdAt])
+  @@map("timesheet_logs")
 }

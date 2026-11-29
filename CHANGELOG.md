@@ -1,5 +1,27 @@
 # Changelog
 
+## 0.4.0 — 2026-11-28 (session 2 — multi-tenant SaaS upgrade)
+### Added
+- **Multi-Tenant Database & Non-Destructive Migration**: Added `Company`, `CompanyMembership`, `CompanyStatusHistory`, `CompanyEntitlement`, `CompanyOnboardingProgress`, `CompanySetting`, `CompanyApplication`, `ApplicationStatusHistory`, `ApplicationReviewNote`, `PlatformAuditLog`, `User.isPlatformAdmin`, and `companyId` tenant ownership across all operational tables (`20261128094000_multi_tenant_saas`). Created `backend/scripts/migrate-existing-to-tenant.ts` to backfill existing records into `veloce-transport` and bootstrap `superadmin@veloce.local`.
+- **Three-Level Access Architecture**:
+  - **Public SaaS Website**: `/`, `/request-access`, `/application-status`, `/activate-account`, `/login` backed by `public.routes.ts` and `POST /api/v1/auth/activate-invitation`.
+  - **Platform Super Admin Portal**: `/platform/{dashboard,applications,companies,audit,system-health}` backed by `platform.routes.ts` and `requirePlatformAdmin` (transactional approval provisioning, reject, request info, internal notes, suspend/reactivate/archive, entitlements, platform audit).
+  - **Tenant-Isolated Company Workspaces**: `/app/:companySlug/*` with `requireTenant` middleware enforcing live membership + active company checks on every operational API, tenant-prefixed document storage (`storage/companies/<companyId>/...`), multi-company workspace switching (`/auth/switch-company`), employee invitations (`/company/invitations`), and onboarding wizard (`/app/:companySlug/onboarding`).
+- **Automated Multi-Tenant Security Tests**: Added `backend/tests/integration/multi-tenant.test.ts` (6 end-to-end MySQL tests covering public application, email verification, approval & duplicate-approval block, activation, cross-tenant IDOR block, privilege escalation block, and suspension/reactivation — all 6 pass).
+- **Documentation**: Added `docs/multi-tenant-architecture.md`.
+
+## 0.3.0 — 2026-11-28 (session 2 — end-to-end full-stack implementation)
+### Added
+- **Database**: Validated Prisma schema (68 models), added `shadowDatabaseUrl`, ran initial migration `20261128061826_init` against MySQL 8 (`veloce_fleet`), and created `backend/prisma/seed.ts` (roles, 49 permissions, master data, provisional D-01…D-20 settings, and dev demo users/trucks).
+- **Backend REST API (Express 5 + Prisma + Zod + Socket.IO)**:
+  - Auth & RBAC (`auth.routes.ts`, `middleware/auth.ts`, `utils/jwt.ts`) with Argon2id, HS256 access tokens, rotating httpOnly refresh cookies, and `503 SMS_NOT_CONFIGURED` OTP honesty.
+  - Master Data & Admin (`masterData.routes.ts`, `admin.routes.ts`): Clients, Drivers, Trucks (with `truckStep` & `fleet_status_history`), catalogues, Users, Settings, append-only Audit Logs, Notifications, and Global Search (`/api/v1/search`).
+  - Dispatch & Time Engine (`dispatch.routes.ts`, `timeGps.routes.ts`): Jobs, multi-truck assignments with `checkAssignment`/`resolveConflicts`/overrides/`aggregateJobStatus`, Planboard & deterministic Recommendations, idempotent `/time-events` & `/time-events:sync` (`reconcileOfflineBatch` + `computeAssignmentDurations`), Time Corrections, and authorized-period GPS.
+  - Office, Garage & Reports (`office.routes.ts`, `garageReports.routes.ts`): Document uploads with SHA-256 duplicate flags, Job Tickets verification & correction logs, Fuel/Expenses (CAD/USD preserved), Weekly Timesheets (`buildWeek` + lock/reopen), real ExcelJS `.xlsx` and CSV exports, Maintenance Work Orders with explicit supervisor truck release, and unit-safe Reports overview.
+- **Frontend (React 19 + Vite + Tailwind 4 + React Router + Recharts + Dexie)**:
+  - Collapsible enterprise `AppShell` with live MySQL status, `Ctrl+K` Command Palette, FR/EN switch, and Light/Dark design tokens.
+  - All 13 live routes wired to MySQL APIs: Fleet Overview Dashboard, Dispatch Planboard (Truck/Driver lanes + List + Conflict/Recommendation assignment), SMS → Job Split-Screen Workspace, Trucks, Drivers, Clients, Job Tickets Split-Screen Verification, Fuel & Expenses, Weekly Timesheets, Garage & Maintenance Dashboard, Reports & Exports, Settings & Audit Trail, and Mobile Driver PWA with Dexie IndexedDB offline queue.
+
 ## 0.2.0 — 2026-11-28 (session 2 — restructure)
 ### Changed
 - Reorganized repository into two standalone, independent projects: `backend/` and `frontend/`, each with its own `package.json`, `tsconfig.json`, `.env.example`, `Dockerfile`, and `README.md`. Removed npm workspaces and root `package.json` / `tsconfig.base.json`.

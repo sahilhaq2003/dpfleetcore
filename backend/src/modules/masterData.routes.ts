@@ -1,0 +1,579 @@
+import { Router } from 'express';
+import { Locale, RoleKey, TruckStatus } from '@prisma/client';
+import argon2 from 'argon2';
+import { ulid } from 'ulid';
+import { z } from 'zod';
+import { prisma } from '../config/prisma.ts';
+import { truckStep, type TruckAction } from '../domain/status/workflows.ts';
+import { requireAuth, requirePermission, requireTenant } from '../middleware/auth.ts';
+import { AppError } from '../middleware/errorHandler.ts';
+import { writeAudit } from '../services/audit.ts';
+
+export const masterDataRouter = Router();
+
+// ── Clients ────────────────────────────────────────────────────────────────
+const clientCreateSchema = z.object({
+  name: z.string().min(1).max(160),
+  aliases: z.array(z.string()).default([]),
+  billingNotes: z.string().max(2000).nullable().optional(),
+});
+
+masterDataRouter.get('/clients', requireAuth, requireTenant, async (req, res, next) => {
+  try {
+    const companyId = req.tenant!.companyId;
+    const q = String(req.query.q ?? '').trim();
+    const includeInactive = req.query.includeInactive === 'true';
+    const items = await prisma.client.findMany({
+      where: {
+        companyId,
+        ...(includeInactive ? {} : { active: true }),
+        ...(q ? { name: { contains: q } } : {}),
+      },
+      include: { _count: { select: { jobs: true, rates: true } } },
+      orderBy: { name: 'asc' },
+    });
+    res.json({ items });
+  } catch (err) {
+    next(err);
+  }
+});
+
+masterDataRouter.post('/clients', requireAuth, requireTenant, requirePermission('clients.manage'), async (req, res, next) => {
+  try {
+    const companyId = req.tenant!.companyId;
+    const data = clientCreateSchema.parse(req.body);
+    const created = await prisma.client.create({
+      data: {
+        id: ulid(),
+        companyId,
+        name: data.name.trim(),
+        aliases: data.aliases,
+        billingNotes: data.billingNotes ?? null,
+      },
+    });
+    await writeAudit({ req, action: 'CLIENT_CREATED', entityType: 'Client', entityId: created.id, newValue: created });
+    res.status(201).json(created);
+  } catch (err) {
+    next(err);
+  }
+});
+
+masterDataRouter.patch('/clients/:id', requireAuth, requireTenant, requirePermission('clients.manage'), async (req, res, next) => {
+  try {
+    const id = String(req.params.id);
+    const companyId = req.tenant!.companyId;
+    const prev = await prisma.client.findFirst({ where: { id, companyId } });
+    if (!prev) throw new AppError(404, 'NOT_FOUND', 'client.notFound');
+    const data = clientCreateSchema.partial().extend({ active: z.boolean().optional() }).parse(req.body);
+    const updated = await prisma.client.update({
+      where: { id },
+      data: {
+        ...(data.name !== undefined ? { name: data.name.trim() } : {}),
+        ...(data.aliases !== undefined ? { aliases: data.aliases } : {}),
+        ...(data.billingNotes !== undefined ? { billingNotes: data.billingNotes } : {}),
+        ...(data.active !== undefined ? { active: data.active, deactivatedAt: data.active ? null : new Date() } : {}),
+      },
+    });
+    await writeAudit({ req, action: 'CLIENT_UPDATED', entityType: 'Client', entityId: id, previousValue: prev, newValue: updated });
+    res.json(updated);
+  } catch (err) {
+    next(err);
+  }
+});
+
+// ── Drivers ────────────────────────────────────────────────────────────────
+const driverCreateSchema = z.object({
+  fullName: z.string().min(1).max(160),
+  employeeNo: z.string().max(32).nullable().optional(),
+  phoneE164: z.string().max(20).nullable().optional(),
+  licenceClass: z.string().max(16).nullable().optional(),
+  homeTimeZone: z.string().max(64).default('America/Toronto'),
+  email: z.string().email().max(160).nullable().optional(),
+  password: z.string().min(8).max(128).nullable().optional(),
+});
+
+const driverCredentialsSchema = z.object({
+  email: z.string().email().max(160),
+  password: z.string().min(8).max(128),
+});
+
+masterDataRouter.get('/drivers', requireAuth, requireTenant, async (req, res, next) => {
+  try {
+    const companyId = req.tenant!.companyId;
+    const q = String(req.query.q ?? '').trim();
+    const includeInactive = req.query.includeInactive === 'true';
+    const items = await prisma.driver.findMany({
+      where: {
+        companyId,
+        ...(includeInactive ? {} : { active: true }),
+        ...(q ? { OR: [{ fullName: { contains: q } }, { employeeNo: { contains: q } }] } : {}),
+      },
+      include: {
+        user: { select: { id: true, email: true, active: true } },
+        _count: { select: { assignments: true, timesheets: true } },
+      },
+      orderBy: { fullName: 'asc' },
+    });
+    res.json({ items });
+  } catch (err) {
+    next(err);
+  }
+});
+
+masterDataRouter.post('/drivers', requireAuth, requireTenant, requirePermission('drivers.manage'), async (req, res, next) => {
+  try {
+    const companyId = req.tenant!.companyId;
+    const data = driverCreateSchema.parse(req.body);
+    const normalizedEmail = data.email?.trim().toLowerCase() || null;
+    const rawPassword = data.password?.trim() || null;
+
+    if ((normalizedEmail && !rawPassword) || (!normalizedEmail && rawPassword)) {
+      throw new AppError(400, 'EMAIL_AND_PASSWORD_REQUIRED', 'driver.emailAndPasswordRequired');
+    }
+
+    const created = await prisma.$transaction(async (tx) => {
+      let userId: string | null = null;
+
+      if (normalizedEmail && rawPassword) {
+        const existingUser = await tx.user.findUnique({ where: { email: normalizedEmail } });
+        if (existingUser) {
+          throw new AppError(409, 'EMAIL_ALREADY_IN_USE', 'user.emailAlreadyExists');
+        }
+        const passwordHash = await argon2.hash(rawPassword);
+        const newUser = await tx.user.create({
+          data: {
+            id: ulid(),
+            email: normalizedEmail,
+            displayName: data.fullName.trim(),
+            phoneE164: data.phoneE164 || null,
+            passwordHash,
+            active: true,
+          },
+        });
+        userId = newUser.id;
+
+        await tx.userPreference.create({
+          data: {
+            userId: newUser.id,
+            locale: Locale.en_CA,
+            timeZone: data.homeTimeZone,
+            theme: 'system',
+          },
+        });
+
+        const driverRole = await tx.role.findUnique({ where: { key: RoleKey.DRIVER } });
+        if (driverRole) {
+          await tx.userRole.create({
+            data: { userId: newUser.id, roleId: driverRole.id },
+          });
+        }
+
+        await tx.companyMembership.create({
+          data: {
+            id: ulid(),
+            companyId,
+            userId: newUser.id,
+            roleKey: RoleKey.DRIVER,
+            status: 'ACTIVE',
+            invitedById: req.principal!.userId,
+            joinedAt: new Date(),
+          },
+        });
+      }
+
+      return tx.driver.create({
+        data: {
+          id: ulid(),
+          companyId,
+          userId,
+          fullName: data.fullName.trim(),
+          employeeNo: data.employeeNo || null,
+          phoneE164: data.phoneE164 || null,
+          licenceClass: data.licenceClass || null,
+          homeTimeZone: data.homeTimeZone,
+        },
+        include: {
+          user: { select: { id: true, email: true, active: true } },
+        },
+      });
+    });
+
+    await writeAudit({
+      req,
+      action: 'DRIVER_CREATED',
+      entityType: 'Driver',
+      entityId: created.id,
+      newValue: {
+        id: created.id,
+        fullName: created.fullName,
+        employeeNo: created.employeeNo,
+        loginEmail: created.user?.email ?? null,
+      },
+    });
+    res.status(201).json(created);
+  } catch (err) {
+    next(err);
+  }
+});
+
+masterDataRouter.post('/drivers/:id/credentials', requireAuth, requireTenant, requirePermission('drivers.manage'), async (req, res, next) => {
+  try {
+    const id = String(req.params.id);
+    const companyId = req.tenant!.companyId;
+    const data = driverCredentialsSchema.parse(req.body);
+    const normalizedEmail = data.email.trim().toLowerCase();
+
+    const driver = await prisma.driver.findFirst({
+      where: { id, companyId },
+      include: { user: true },
+    });
+    if (!driver) throw new AppError(404, 'NOT_FOUND', 'driver.notFound');
+
+    const passwordHash = await argon2.hash(data.password);
+
+    const updated = await prisma.$transaction(async (tx) => {
+      if (driver.userId) {
+        const conflict = await tx.user.findUnique({ where: { email: normalizedEmail } });
+        if (conflict && conflict.id !== driver.userId) {
+          throw new AppError(409, 'EMAIL_ALREADY_IN_USE', 'user.emailAlreadyExists');
+        }
+        await tx.user.update({
+          where: { id: driver.userId },
+          data: { email: normalizedEmail, passwordHash, active: true },
+        });
+        await tx.companyMembership.upsert({
+          where: { companyId_userId: { companyId, userId: driver.userId } },
+          update: { status: 'ACTIVE', roleKey: RoleKey.DRIVER },
+          create: {
+            id: ulid(),
+            companyId,
+            userId: driver.userId,
+            roleKey: RoleKey.DRIVER,
+            status: 'ACTIVE',
+            invitedById: req.principal!.userId,
+            joinedAt: new Date(),
+          },
+        });
+      } else {
+        const conflict = await tx.user.findUnique({ where: { email: normalizedEmail } });
+        if (conflict) {
+          throw new AppError(409, 'EMAIL_ALREADY_IN_USE', 'user.emailAlreadyExists');
+        }
+        const newUser = await tx.user.create({
+          data: {
+            id: ulid(),
+            email: normalizedEmail,
+            displayName: driver.fullName,
+            phoneE164: driver.phoneE164,
+            passwordHash,
+            active: true,
+          },
+        });
+        await tx.userPreference.create({
+          data: {
+            userId: newUser.id,
+            locale: Locale.en_CA,
+            timeZone: driver.homeTimeZone,
+            theme: 'system',
+          },
+        });
+        const driverRole = await tx.role.findUnique({ where: { key: RoleKey.DRIVER } });
+        if (driverRole) {
+          await tx.userRole.create({ data: { userId: newUser.id, roleId: driverRole.id } });
+        }
+        await tx.companyMembership.create({
+          data: {
+            id: ulid(),
+            companyId,
+            userId: newUser.id,
+            roleKey: RoleKey.DRIVER,
+            status: 'ACTIVE',
+            invitedById: req.principal!.userId,
+            joinedAt: new Date(),
+          },
+        });
+        await tx.driver.update({
+          where: { id: driver.id },
+          data: { userId: newUser.id },
+        });
+      }
+
+      return tx.driver.findUniqueOrThrow({
+        where: { id: driver.id },
+        include: { user: { select: { id: true, email: true, active: true } } },
+      });
+    });
+
+    await writeAudit({
+      req,
+      action: 'DRIVER_CREDENTIALS_SET',
+      entityType: 'Driver',
+      entityId: driver.id,
+      newValue: { driverId: driver.id, loginEmail: normalizedEmail },
+    });
+    res.json(updated);
+  } catch (err) {
+    next(err);
+  }
+});
+
+masterDataRouter.patch('/drivers/:id', requireAuth, requireTenant, requirePermission('drivers.manage'), async (req, res, next) => {
+  try {
+    const id = String(req.params.id);
+    const prev = await prisma.driver.findFirst({ where: { id, companyId: req.tenant!.companyId } });
+    if (!prev) throw new AppError(404, 'NOT_FOUND', 'driver.notFound');
+    const data = driverCreateSchema.partial().extend({ active: z.boolean().optional() }).parse(req.body);
+    const updated = await prisma.driver.update({
+      where: { id },
+      data: {
+        ...(data.fullName !== undefined ? { fullName: data.fullName.trim() } : {}),
+        ...(data.employeeNo !== undefined ? { employeeNo: data.employeeNo || null } : {}),
+        ...(data.phoneE164 !== undefined ? { phoneE164: data.phoneE164 || null } : {}),
+        ...(data.licenceClass !== undefined ? { licenceClass: data.licenceClass || null } : {}),
+        ...(data.homeTimeZone !== undefined ? { homeTimeZone: data.homeTimeZone } : {}),
+        ...(data.active !== undefined ? { active: data.active, deactivatedAt: data.active ? null : new Date() } : {}),
+      },
+    });
+    await writeAudit({ req, action: 'DRIVER_UPDATED', entityType: 'Driver', entityId: id, previousValue: prev, newValue: updated });
+    res.json(updated);
+  } catch (err) {
+    next(err);
+  }
+});
+
+// ── Trucks & Fleet Status ──────────────────────────────────────────────────
+const truckCreateSchema = z.object({
+  unitNumber: z.string().min(1).max(32),
+  plate: z.string().min(1).max(16),
+  equipmentTypeId: z.string().min(1),
+  make: z.string().max(64).nullable().optional(),
+  model: z.string().max(64).nullable().optional(),
+  year: z.coerce.number().int().min(1980).max(2040).nullable().optional(),
+  odometerKm: z.coerce.number().int().min(0).nullable().optional(),
+  notes: z.string().max(2000).nullable().optional(),
+});
+
+masterDataRouter.get('/trucks', requireAuth, requireTenant, async (req, res, next) => {
+  try {
+    const companyId = req.tenant!.companyId;
+    const q = String(req.query.q ?? '').trim();
+    const status = req.query.status ? String(req.query.status) : undefined;
+    const items = await prisma.truck.findMany({
+      where: {
+        companyId,
+        active: true,
+        ...(status && ['AVAILABLE', 'ASSIGNED', 'IN_GARAGE', 'OUT_OF_SERVICE'].includes(status)
+          ? { status: status as TruckStatus }
+          : {}),
+        ...(q
+          ? {
+              OR: [
+                { unitNumber: { contains: q } },
+                { plate: { contains: q } },
+                { make: { contains: q } },
+                { model: { contains: q } },
+              ],
+            }
+          : {}),
+      },
+      include: {
+        equipmentType: true,
+        trailer: true,
+        _count: { select: { assignments: true, workOrders: true, fuelReceipts: true } },
+      },
+      orderBy: { unitNumber: 'asc' },
+    });
+    res.json({ items });
+  } catch (err) {
+    next(err);
+  }
+});
+
+masterDataRouter.get('/trucks/:id', requireAuth, requireTenant, async (req, res, next) => {
+  try {
+    const truck = await prisma.truck.findFirst({
+      where: { id: String(req.params.id), companyId: req.tenant!.companyId },
+      include: {
+        equipmentType: true,
+        trailer: true,
+        statusHistory: { orderBy: { at: 'desc' }, take: 25 },
+        workOrders: { orderBy: { enteredAt: 'desc' }, take: 20 },
+        fuelReceipts: { orderBy: { createdAt: 'desc' }, take: 20 },
+        assignments: {
+          orderBy: { createdAt: 'desc' },
+          take: 20,
+          include: { job: { select: { id: true, jobNumber: true, clientNameSnapshot: true, serviceDate: true } }, driver: { select: { id: true, fullName: true } } },
+        },
+      },
+    });
+    if (!truck) throw new AppError(404, 'NOT_FOUND', 'truck.notFound');
+    res.json(truck);
+  } catch (err) {
+    next(err);
+  }
+});
+
+masterDataRouter.post('/trucks', requireAuth, requireTenant, requirePermission('trucks.manage'), async (req, res, next) => {
+  try {
+    const companyId = req.tenant!.companyId;
+    const data = truckCreateSchema.parse(req.body);
+    const created = await prisma.$transaction(async (tx) => {
+      const t = await tx.truck.create({
+        data: {
+          id: ulid(),
+          companyId,
+          unitNumber: data.unitNumber.trim(),
+          plate: data.plate.trim().toUpperCase(),
+          equipmentTypeId: data.equipmentTypeId,
+          make: data.make || null,
+          model: data.model || null,
+          year: data.year ?? null,
+          odometerKm: data.odometerKm ?? null,
+          notes: data.notes || null,
+          status: TruckStatus.AVAILABLE,
+        },
+        include: { equipmentType: true },
+      });
+      await tx.fleetStatusHistory.create({
+        data: {
+          id: ulid(),
+          truckId: t.id,
+          fromStatus: null,
+          toStatus: TruckStatus.AVAILABLE,
+          reason: 'Initial registration',
+          actorId: req.principal!.userId,
+        },
+      });
+      await writeAudit({ req, action: 'TRUCK_CREATED', entityType: 'Truck', entityId: t.id, newValue: t }, tx);
+      return t;
+    });
+    res.status(201).json(created);
+  } catch (err) {
+    next(err);
+  }
+});
+
+masterDataRouter.patch('/trucks/:id', requireAuth, requireTenant, requirePermission('trucks.manage'), async (req, res, next) => {
+  try {
+    const id = String(req.params.id);
+    const prev = await prisma.truck.findFirst({ where: { id, companyId: req.tenant!.companyId } });
+    if (!prev) throw new AppError(404, 'NOT_FOUND', 'truck.notFound');
+    const data = truckCreateSchema.partial().extend({ active: z.boolean().optional() }).parse(req.body);
+    const updated = await prisma.truck.update({
+      where: { id },
+      data: {
+        ...(data.unitNumber !== undefined ? { unitNumber: data.unitNumber.trim() } : {}),
+        ...(data.plate !== undefined ? { plate: data.plate.trim().toUpperCase() } : {}),
+        ...(data.equipmentTypeId !== undefined ? { equipmentTypeId: data.equipmentTypeId } : {}),
+        ...(data.make !== undefined ? { make: data.make } : {}),
+        ...(data.model !== undefined ? { model: data.model } : {}),
+        ...(data.year !== undefined ? { year: data.year } : {}),
+        ...(data.odometerKm !== undefined ? { odometerKm: data.odometerKm } : {}),
+        ...(data.notes !== undefined ? { notes: data.notes } : {}),
+        ...(data.active !== undefined ? { active: data.active } : {}),
+        version: { increment: 1 },
+      },
+      include: { equipmentType: true },
+    });
+    await writeAudit({ req, action: 'TRUCK_UPDATED', entityType: 'Truck', entityId: id, previousValue: prev, newValue: updated });
+    res.json(updated);
+  } catch (err) {
+    next(err);
+  }
+});
+
+// Explicit garage/release/out-of-service transitions (R-GAR-03, AT-08)
+const truckActionSchema = z.object({
+  reason: z.string().max(500).optional(),
+});
+
+async function runTruckAction(req: import('express').Request, res: import('express').Response, next: import('express').NextFunction, action: TruckAction) {
+  try {
+    const id = String(req.params.id);
+    const { reason } = truckActionSchema.parse(req.body ?? {});
+    const updated = await prisma.$transaction(async (tx) => {
+      const truck = await tx.truck.findFirst({ where: { id, companyId: req.tenant!.companyId } });
+      if (!truck) throw new AppError(404, 'NOT_FOUND', 'truck.notFound');
+      const transition = truckStep(truck.status, action);
+      if (!transition.ok) {
+        throw new AppError(409, 'INVALID_TRUCK_TRANSITION', 'truck.invalidTransition', { from: truck.status, action });
+      }
+      const nextTruck = await tx.truck.update({
+        where: { id },
+        data: { status: transition.to as TruckStatus, version: { increment: 1 } },
+        include: { equipmentType: true },
+      });
+      await tx.fleetStatusHistory.create({
+        data: {
+          id: ulid(),
+          truckId: id,
+          fromStatus: truck.status,
+          toStatus: transition.to as TruckStatus,
+          reason: reason ?? action,
+          actorId: req.principal!.userId,
+        },
+      });
+      if (action === 'RELEASE') {
+        await tx.maintenanceWorkOrder.updateMany({
+          where: { truckId: id, status: 'COMPLETED', releasedAt: null },
+          data: { releasedAt: new Date(), releasedById: req.principal!.userId },
+        });
+      }
+      await writeAudit(
+        {
+          req,
+          action: `TRUCK_${action}`,
+          entityType: 'Truck',
+          entityId: id,
+          previousValue: { status: truck.status },
+          newValue: { status: transition.to },
+          reason: reason ?? null,
+        },
+        tx,
+      );
+      return nextTruck;
+    });
+    res.json(updated);
+  } catch (err) {
+    next(err);
+  }
+}
+
+masterDataRouter.post('/trucks/:id/enter-garage', requireAuth, requireTenant, requirePermission('maintenance.manage'), (req, res, next) =>
+  runTruckAction(req, res, next, 'ENTER_GARAGE'),
+);
+masterDataRouter.post('/trucks/:id/release', requireAuth, requireTenant, requirePermission('trucks.release'), (req, res, next) =>
+  runTruckAction(req, res, next, 'RELEASE'),
+);
+masterDataRouter.post('/trucks/:id/out-of-service', requireAuth, requireTenant, requirePermission('maintenance.manage'), (req, res, next) =>
+  runTruckAction(req, res, next, 'MARK_OUT_OF_SERVICE'),
+);
+
+// ── Reference master data catalogues ───────────────────────────────────────
+masterDataRouter.get('/master-data/catalogues', requireAuth, async (_req, res, next) => {
+  try {
+    const [equipmentTypes, workTypes, materials, billingMethods, expenseCategories, maintenanceCategories, technicians, locations] =
+      await Promise.all([
+        prisma.equipmentType.findMany({ where: { active: true }, orderBy: { code: 'asc' } }),
+        prisma.workType.findMany({ where: { active: true }, orderBy: { code: 'asc' } }),
+        prisma.material.findMany({ where: { active: true }, orderBy: { name: 'asc' } }),
+        prisma.billingMethod.findMany({ where: { active: true }, orderBy: { code: 'asc' } }),
+        prisma.expenseCategory.findMany({ where: { active: true }, orderBy: { code: 'asc' } }),
+        prisma.maintenanceCategory.findMany({ where: { active: true }, orderBy: { code: 'asc' } }),
+        prisma.technician.findMany({ where: { active: true }, orderBy: { fullName: 'asc' } }),
+        prisma.location.findMany({ where: { active: true }, orderBy: { name: 'asc' } }),
+      ]);
+    res.json({
+      equipmentTypes,
+      workTypes,
+      materials,
+      billingMethods,
+      expenseCategories,
+      maintenanceCategories,
+      technicians,
+      locations,
+    });
+  } catch (err) {
+    next(err);
+  }
+});

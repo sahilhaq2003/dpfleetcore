@@ -1,0 +1,321 @@
+import { Router } from 'express';
+import { Prisma, RoleKey } from '@prisma/client';
+import argon2 from 'argon2';
+import { ulid } from 'ulid';
+import { z } from 'zod';
+import { prisma } from '../config/prisma.ts';
+import { canManageUser, mayDeactivateSuperAdmin, VELOCE_ROLES, type VeloceRole } from '../domain/rbac/abilities.ts';
+import { mapCompanyRoleToVeloceRole, requireAbility, requireAuth, requirePermission, requireTenant } from '../middleware/auth.ts';
+import { AppError } from '../middleware/errorHandler.ts';
+import { writeAudit } from '../services/audit.ts';
+
+export const adminRouter = Router();
+
+const VELOCE_TO_ROLE_KEY: Record<VeloceRole, RoleKey> = {
+  super_admin: RoleKey.SUPER_ADMIN,
+  admin: RoleKey.ADMIN,
+  dispatcher: RoleKey.DISPATCHER,
+  driver: RoleKey.DRIVER,
+  client: RoleKey.CLIENT,
+  report_viewer: RoleKey.REPORT_VIEWER,
+};
+
+// ── Users (Server-enforced §2 Role Hierarchy) ──────────────────────────────
+adminRouter.get('/users', requireAuth, requireTenant, requireAbility('manage_users'), async (req, res, next) => {
+  try {
+    const companyId = req.tenant!.companyId;
+    const memberships = await prisma.companyMembership.findMany({
+      where: { companyId },
+      include: {
+        user: {
+          include: {
+            preferences: true,
+            driver: { select: { id: true, employeeNo: true } },
+          },
+        },
+      },
+      orderBy: { createdAt: 'desc' },
+    });
+    res.json({
+      items: memberships.map((m) => ({
+        id: m.user.id,
+        email: m.user.email,
+        phoneE164: m.user.phoneE164,
+        displayName: m.user.displayName,
+        active: m.user.active && m.status === 'ACTIVE',
+        role: mapCompanyRoleToVeloceRole(m.roleKey, m.user.isPlatformAdmin),
+        roleKey: m.roleKey,
+        roles: [m.roleKey],
+        locale: m.user.preferences?.locale === 'fr_CA' ? 'fr-CA' : 'en-CA',
+        driverId: m.user.driver?.id ?? null,
+        createdAt: m.user.createdAt,
+      })),
+    });
+  } catch (err) {
+    next(err);
+  }
+});
+
+const createUserSchema = z.object({
+  email: z.string().email(),
+  displayName: z.string().min(1).max(120),
+  password: z.string().min(8).max(128),
+  role: z.enum(VELOCE_ROLES).default('dispatcher'),
+});
+
+adminRouter.post('/users', requireAuth, requireTenant, requireAbility('manage_users'), async (req, res, next) => {
+  try {
+    const data = createUserSchema.parse(req.body);
+    const actorRole = req.principal!.veloceRole;
+    if (!canManageUser(actorRole, 1, data.role, 2, data.role)) {
+      throw new AppError(403, 'ROLE_HIERARCHY_VIOLATION', 'auth.roleHierarchyViolation');
+    }
+    const existing = await prisma.user.findUnique({ where: { email: data.email.toLowerCase() } });
+    if (existing) throw new AppError(409, 'EMAIL_ALREADY_IN_USE', 'user.emailAlreadyExists');
+
+    const companyId = req.tenant!.companyId;
+    const roleKey = VELOCE_TO_ROLE_KEY[data.role];
+    const passwordHash = await argon2.hash(data.password, { type: argon2.argon2id });
+    const created = await prisma.$transaction(async (tx) => {
+      const user = await tx.user.create({
+        data: {
+          id: ulid(),
+          email: data.email.toLowerCase(),
+          emailVerifiedAt: new Date(),
+          passwordHash,
+          displayName: data.displayName.trim(),
+          isPlatformAdmin: data.role === 'super_admin',
+          active: true,
+        },
+      });
+      await tx.companyMembership.create({
+        data: {
+          id: ulid(),
+          companyId,
+          userId: user.id,
+          roleKey,
+          status: 'ACTIVE',
+          invitedById: req.principal!.userId,
+          joinedAt: new Date(),
+        },
+      });
+      const dbRole = await tx.role.findUnique({ where: { key: roleKey } });
+      if (dbRole) {
+        await tx.userRole.create({ data: { userId: user.id, roleId: dbRole.id } });
+      }
+      await tx.userPreference.create({ data: { userId: user.id, locale: 'en_CA', timeZone: 'America/Toronto', theme: 'system' } });
+      await writeAudit({ req, action: 'USER_CREATED', entityType: 'User', entityId: user.id, newValue: { email: user.email, role: data.role } }, tx);
+      return user;
+    });
+    res.status(201).json({ id: created.id, email: created.email, displayName: created.displayName, role: data.role, roleKey, active: created.active });
+  } catch (err) {
+    next(err);
+  }
+});
+
+adminRouter.patch('/users/:id', requireAuth, requireTenant, requireAbility('manage_users'), async (req, res, next) => {
+  try {
+    const id = String(req.params.id);
+    const companyId = req.tenant!.companyId;
+    const body = z.object({ displayName: z.string().min(1).max(120).optional(), role: z.enum(VELOCE_ROLES).optional() }).parse(req.body);
+    const membership = await prisma.companyMembership.findUnique({ where: { companyId_userId: { companyId, userId: id } }, include: { user: true } });
+    if (!membership) throw new AppError(404, 'USER_NOT_FOUND', 'user.notFound');
+
+    const targetRole = mapCompanyRoleToVeloceRole(membership.roleKey, membership.user.isPlatformAdmin);
+    const nextRole = body.role ?? targetRole;
+    const actorIdNum = req.principal!.userId === id ? 1 : 1;
+    const targetIdNum = req.principal!.userId === id ? 1 : 2;
+    if (!canManageUser(req.principal!.veloceRole, actorIdNum, targetRole, targetIdNum, nextRole)) {
+      throw new AppError(403, 'ROLE_HIERARCHY_VIOLATION', 'auth.roleHierarchyViolation');
+    }
+
+    await prisma.$transaction(async (tx) => {
+      if (body.displayName) {
+        await tx.user.update({ where: { id }, data: { displayName: body.displayName.trim() } });
+      }
+      if (body.role) {
+        await tx.companyMembership.update({ where: { id: membership.id }, data: { roleKey: VELOCE_TO_ROLE_KEY[body.role] } });
+      }
+      await writeAudit({ req, action: 'USER_UPDATED', entityType: 'User', entityId: id, previousValue: { role: targetRole }, newValue: { role: nextRole, displayName: body.displayName } }, tx);
+    });
+    res.json({ id, role: nextRole });
+  } catch (err) {
+    next(err);
+  }
+});
+
+adminRouter.post('/users/:id/deactivate', requireAuth, requireTenant, requireAbility('manage_users'), async (req, res, next) => {
+  try {
+    const id = String(req.params.id);
+    const companyId = req.tenant!.companyId;
+    const membership = await prisma.companyMembership.findUnique({ where: { companyId_userId: { companyId, userId: id } }, include: { user: true } });
+    if (!membership) throw new AppError(404, 'USER_NOT_FOUND', 'user.notFound');
+
+    const targetRole = mapCompanyRoleToVeloceRole(membership.roleKey, membership.user.isPlatformAdmin);
+    const targetIdNum = req.principal!.userId === id ? 1 : 2;
+    if (!canManageUser(req.principal!.veloceRole, 1, targetRole, targetIdNum, targetRole)) {
+      throw new AppError(403, 'ROLE_HIERARCHY_VIOLATION', 'auth.roleHierarchyViolation');
+    }
+
+    const activeSuperAdmins = await prisma.user.count({ where: { active: true, isPlatformAdmin: true } });
+    if (!mayDeactivateSuperAdmin(activeSuperAdmins, targetRole)) {
+      throw new AppError(409, 'LAST_SUPER_ADMIN', 'user.cannotDeactivateLastSuperAdmin');
+    }
+
+    const user = await prisma.user.update({ where: { id }, data: { active: false, deactivatedAt: new Date() } });
+    await prisma.authSession.updateMany({ where: { userId: id, revokedAt: null }, data: { revokedAt: new Date(), revokedReason: 'USER_DEACTIVATED' } });
+    await writeAudit({ req, action: 'USER_DEACTIVATED', entityType: 'User', entityId: id });
+    res.json({ id: user.id, active: user.active });
+  } catch (err) {
+    next(err);
+  }
+});
+
+adminRouter.post('/users/:id/activate', requireAuth, requireTenant, requireAbility('manage_users'), async (req, res, next) => {
+  try {
+    const id = String(req.params.id);
+    const companyId = req.tenant!.companyId;
+    const membership = await prisma.companyMembership.findUnique({ where: { companyId_userId: { companyId, userId: id } }, include: { user: true } });
+    if (!membership) throw new AppError(404, 'USER_NOT_FOUND', 'user.notFound');
+    const targetRole = mapCompanyRoleToVeloceRole(membership.roleKey, membership.user.isPlatformAdmin);
+    if (!canManageUser(req.principal!.veloceRole, 1, targetRole, 2, targetRole)) {
+      throw new AppError(403, 'ROLE_HIERARCHY_VIOLATION', 'auth.roleHierarchyViolation');
+    }
+    const user = await prisma.user.update({ where: { id }, data: { active: true, deactivatedAt: null, failedLoginCount: 0, lockedUntil: null } });
+    await writeAudit({ req, action: 'USER_ACTIVATED', entityType: 'User', entityId: id });
+    res.json({ id: user.id, active: user.active });
+  } catch (err) {
+    next(err);
+  }
+});
+
+// ── Settings ───────────────────────────────────────────────────────────────
+adminRouter.get('/settings', requireAuth, async (_req, res, next) => {
+  try {
+    const items = await prisma.systemSetting.findMany({ orderBy: { key: 'asc' } });
+    res.json({ items });
+  } catch (err) {
+    next(err);
+  }
+});
+
+const settingUpdateSchema = z.object({
+  value: z.unknown(),
+  provisional: z.boolean().optional(),
+});
+
+adminRouter.put('/settings/:key', requireAuth, requirePermission('settings.manage'), async (req, res, next) => {
+  try {
+    const key = String(req.params.key);
+    const body = settingUpdateSchema.parse(req.body);
+    const prev = await prisma.systemSetting.findUnique({ where: { key } });
+    const updated = await prisma.systemSetting.upsert({
+      where: { key },
+      update: {
+        value: body.value as Prisma.InputJsonValue,
+        provisional: body.provisional ?? false,
+        updatedById: req.principal!.userId,
+      },
+      create: {
+        key,
+        value: body.value as Prisma.InputJsonValue,
+        provisional: body.provisional ?? false,
+        updatedById: req.principal!.userId,
+      },
+    });
+    await writeAudit({ req, action: 'SETTING_UPDATED', entityType: 'SystemSetting', entityId: key, previousValue: prev, newValue: updated });
+    res.json(updated);
+  } catch (err) {
+    next(err);
+  }
+});
+
+// ── Audit Logs (strictly tenant-scoped) ───────────────────────────────────
+adminRouter.get('/audit-logs', requireAuth, requireTenant, requirePermission('audit.read'), async (req, res, next) => {
+  try {
+    const companyId = req.tenant!.companyId;
+    const entityType = req.query.entityType ? String(req.query.entityType) : undefined;
+    const action = req.query.action ? String(req.query.action) : undefined;
+    const take = Math.min(Number(req.query.pageSize ?? 50), 100);
+    const logs = await prisma.auditLog.findMany({
+      where: {
+        companyId,
+        ...(entityType ? { entityType } : {}),
+        ...(action ? { action: { contains: action } } : {}),
+      },
+      orderBy: { at: 'desc' },
+      take,
+    });
+    res.json({
+      items: logs.map((l) => ({ ...l, id: l.id.toString() })),
+    });
+  } catch (err) {
+    next(err);
+  }
+});
+
+// ── Notifications (tenant + user scoped) ──────────────────────────────────
+adminRouter.get('/notifications', requireAuth, requireTenant, async (req, res, next) => {
+  try {
+    const items = await prisma.notification.findMany({
+      where: { companyId: req.tenant!.companyId, userId: req.principal!.userId },
+      orderBy: { createdAt: 'desc' },
+      take: 40,
+    });
+    const unreadCount = items.filter((n) => !n.readAt).length;
+    res.json({ items, unreadCount });
+  } catch (err) {
+    next(err);
+  }
+});
+
+adminRouter.post('/notifications/:id/read', requireAuth, requireTenant, async (req, res, next) => {
+  try {
+    const id = String(req.params.id);
+    const n = await prisma.notification.findFirst({ where: { id, companyId: req.tenant!.companyId, userId: req.principal!.userId } });
+    if (!n) throw new AppError(404, 'NOT_FOUND', 'notification.notFound');
+    const updated = await prisma.notification.update({ where: { id }, data: { readAt: new Date() } });
+    res.json(updated);
+  } catch (err) {
+    next(err);
+  }
+});
+
+adminRouter.post('/notifications/read-all', requireAuth, requireTenant, async (req, res, next) => {
+  try {
+    await prisma.notification.updateMany({
+      where: { companyId: req.tenant!.companyId, userId: req.principal!.userId, readAt: null },
+      data: { readAt: new Date() },
+    });
+    res.status(204).end();
+  } catch (err) {
+    next(err);
+  }
+});
+
+// ── Global Search (Ctrl+K, strictly tenant-scoped) ─────────────────────────
+adminRouter.get('/search', requireAuth, requireTenant, async (req, res, next) => {
+  try {
+    const companyId = req.tenant!.companyId;
+    const q = String(req.query.q ?? '').trim();
+    if (!q) {
+      res.json({ jobs: [], clients: [], drivers: [], trucks: [], tickets: [], workOrders: [] });
+      return;
+    }
+    const [jobs, clients, drivers, trucks, tickets, workOrders] = await Promise.all([
+      prisma.job.findMany({
+        where: { companyId, OR: [{ jobNumber: { contains: q } }, { clientReference: { contains: q } }, { projectName: { contains: q } }, { clientNameSnapshot: { contains: q } }] },
+        take: 6,
+        select: { id: true, jobNumber: true, clientReference: true, clientNameSnapshot: true, status: true, serviceDate: true },
+      }),
+      prisma.client.findMany({ where: { companyId, name: { contains: q }, active: true }, take: 5, select: { id: true, name: true } }),
+      prisma.driver.findMany({ where: { companyId, fullName: { contains: q }, active: true }, take: 5, select: { id: true, fullName: true, employeeNo: true } }),
+      prisma.truck.findMany({ where: { companyId, OR: [{ unitNumber: { contains: q } }, { plate: { contains: q } }], active: true }, take: 5, select: { id: true, unitNumber: true, plate: true, status: true } }),
+      prisma.jobTicket.findMany({ where: { companyId, OR: [{ stableId: { contains: q } }, { ticketNumber: { contains: q } }] }, take: 5, select: { id: true, stableId: true, ticketNumber: true, status: true } }),
+      prisma.maintenanceWorkOrder.findMany({ where: { companyId, OR: [{ number: { contains: q } }, { reportedIssue: { contains: q } }] }, take: 5, select: { id: true, number: true, status: true } }),
+    ]);
+    res.json({ jobs, clients, drivers, trucks, tickets, workOrders });
+  } catch (err) {
+    next(err);
+  }
+});

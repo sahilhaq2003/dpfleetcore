@@ -1,0 +1,93 @@
+import { useAuthStore, type AuthUser } from '../../stores/authStore.ts';
+
+const API_BASE =
+  (import.meta.env.VITE_API_BASE_URL as string | undefined) ||
+  (import.meta.env.VITE_API_URL as string | undefined) ||
+  '';
+
+export interface ApiErrorPayload {
+  error: {
+    code: string;
+    messageKey: string;
+    details: unknown;
+    correlationId: string;
+  };
+}
+
+export class ApiClientError extends Error {
+  readonly status: number;
+  readonly code: string;
+  readonly messageKey: string;
+
+  constructor(status: number, code: string, messageKey: string) {
+    super(messageKey);
+    this.status = status;
+    this.code = code;
+    this.messageKey = messageKey;
+  }
+}
+
+let inflightRefresh: Promise<string | null> | null = null;
+
+async function tryRefreshAccessToken(): Promise<string | null> {
+  if (!inflightRefresh) {
+    inflightRefresh = (async () => {
+      try {
+        const res = await fetch(`${API_BASE}/api/v1/auth/refresh`, {
+          method: 'POST',
+          credentials: 'include',
+          headers: { 'Content-Type': 'application/json' },
+        });
+        if (!res.ok) return null;
+        const data = (await res.json()) as { accessToken: string; user: AuthUser };
+        if (!data?.accessToken || !data?.user) return null;
+        useAuthStore.getState().setSession(data.accessToken, data.user);
+        return data.accessToken;
+      } catch {
+        return null;
+      } finally {
+        inflightRefresh = null;
+      }
+    })();
+  }
+  return inflightRefresh;
+}
+
+export async function apiFetch<T>(
+  path: string,
+  options: RequestInit & { token?: string | null } = {},
+): Promise<T> {
+  const { token, headers, ...rest } = options;
+  const doRequest = (authToken?: string | null) =>
+    fetch(`${API_BASE}${path}`, {
+      ...rest,
+      credentials: 'include',
+      headers: {
+        'Content-Type': 'application/json',
+        ...(authToken ? { Authorization: `Bearer ${authToken}` } : {}),
+        ...headers,
+      },
+    });
+
+  let res = await doRequest(token);
+
+  // If access token expired (401), automatically refresh once using the httpOnly cookie
+  const isAuthEndpoint = path.startsWith('/api/v1/auth/login') || path.startsWith('/api/v1/auth/refresh');
+  if (res.status === 401 && token && !isAuthEndpoint) {
+    const freshToken = await tryRefreshAccessToken();
+    if (freshToken) {
+      res = await doRequest(freshToken);
+    } else {
+      useAuthStore.getState().clearSession();
+    }
+  }
+
+  if (res.status === 204) return undefined as T;
+
+  const data = (await res.json().catch(() => null)) as T | ApiErrorPayload | null;
+  if (!res.ok) {
+    const err = (data as ApiErrorPayload | null)?.error;
+    throw new ApiClientError(res.status, err?.code ?? 'HTTP_ERROR', err?.messageKey ?? `HTTP ${res.status}`);
+  }
+  return data as T;
+}

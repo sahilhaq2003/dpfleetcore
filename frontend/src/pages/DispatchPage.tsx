@@ -1,0 +1,704 @@
+import { useEffect, useState, type FormEvent } from 'react';
+import { SearchableSelect } from '../components/ui/WorkspacePrimitives.tsx';
+import {
+  Plus,
+  Truck,
+  UserCheck,
+  AlertTriangle,
+  CalendarRange,
+  MapPin,
+  Clock,
+  ShieldAlert,
+  History,
+  Trash2,
+  Search,
+  X,
+} from 'lucide-react';
+import { apiFetch, ApiClientError } from '../services/api/client.ts';
+import { useAuthStore } from '../stores/authStore.ts';
+import { StatusBadge } from '../components/ui/StatusBadge.tsx';
+
+const JOB_TYPES = ['Excavation', 'Asphalte/Planage', 'Béton liquide', 'Gros calibre', 'Double', 'Neige'];
+const TRUCK_TYPES = ['10 roues', '12 roues', 'Semi 2SS', 'Semi 3SS', 'Semi 4SS', 'Flow Boy'];
+const ALL_STATUSES = [
+  'requested',
+  'scheduled',
+  'assigned',
+  'accepted',
+  'en_route',
+  'arrived',
+  'working',
+  'completed',
+  'approved',
+  'closed',
+  'cancelled',
+] as const;
+
+interface JobItem {
+  id: string;
+  jobNumber: string;
+  title: string | null;
+  clientId: string | null;
+  clientNameSnapshot: string | null;
+  jobType: string | null;
+  serviceDate: string;
+  startTime: string | null;
+  endTime: string | null;
+  priority: string;
+  status: string;
+  location: string | null;
+  googleMapsUrl: string | null;
+  truckType: string | null;
+  truckQuantity: number;
+  billingMethod: string | null;
+  assignedDriverId: string | null;
+  assignedVehicleId: string | null;
+  assignedDriver?: { id: string; fullName: string; phoneE164: string | null } | null;
+  assignedVehicle?: { id: string; unitNumber: string; plate: string; status: string } | null;
+  instructions: string | null;
+  travelHours: string | null;
+  workHours: string | null;
+  navigationUrl?: string;
+  lockVersion: number;
+}
+
+interface TimelineEntry {
+  id: string;
+  oldStatus: string;
+  newStatus: string;
+  notes: string | null;
+  createdAt: string;
+}
+
+export function DispatchPage() {
+  const { accessToken, user, locale } = useAuthStore();
+  const isFr = locale === 'fr-CA';
+  const canOverride = Boolean(user?.abilities?.includes('override_locked_jobs'));
+
+  const [jobs, setJobs] = useState<JobItem[]>([]);
+  const [clients, setClients] = useState<Array<{ id: string; name: string }>>([]);
+  const [drivers, setDrivers] = useState<Array<{ id: string; fullName: string; status?: string }>>([]);
+  const [trucks, setTrucks] = useState<Array<{ id: string; unitNumber: string; plate: string; status: string }>>([]);
+  const [statusFilter, setStatusFilter] = useState('');
+  const [searchQ, setSearchQ] = useState('');
+  const [createOpen, setCreateOpen] = useState(false);
+  const [editJob, setEditJob] = useState<JobItem | null>(null);
+  const [timelineJob, setTimelineJob] = useState<JobItem | null>(null);
+  const [timeline, setTimeline] = useState<TimelineEntry[]>([]);
+  const [overrideTarget, setOverrideTarget] = useState<JobItem | null>(null);
+  const [overrideStatus, setOverrideStatus] = useState('scheduled');
+  const [overrideReason, setOverrideReason] = useState('');
+  const [error, setError] = useState<string | null>(null);
+  const [toast, setToast] = useState<string | null>(null);
+
+  // Create/Edit job form state
+  const [title, setTitle] = useState('');
+  const [clientId, setClientId] = useState('');
+  const [jobType, setJobType] = useState(JOB_TYPES[0]!);
+  const [jobDate, setJobDate] = useState(() => new Date().toISOString().slice(0, 10));
+  const [startTime, setStartTime] = useState('07:00');
+  const [endTime, setEndTime] = useState('16:00');
+  const [priority, setPriority] = useState<'low' | 'medium' | 'high' | 'urgent'>('medium');
+  const [location, setLocation] = useState('');
+  const [googleMapsUrl, setGoogleMapsUrl] = useState('');
+  const [truckType, setTruckType] = useState(TRUCK_TYPES[3]!);
+  const [truckQuantity, setTruckQuantity] = useState(1);
+  const [billingMethod, setBillingMethod] = useState<'by_hour' | 'by_ton' | 'voyage'>('by_hour');
+  const [assignedDriverId, setAssignedDriverId] = useState('');
+  const [assignedVehicleId, setAssignedVehicleId] = useState('');
+  const [instructions, setInstructions] = useState('');
+  const [editOverrideReason, setEditOverrideReason] = useState('');
+
+  function notify(msg: string) {
+    setToast(msg);
+    setTimeout(() => setToast((cur) => (cur === msg ? null : cur)), 3500);
+  }
+
+  async function load() {
+    if (!accessToken) return;
+    const [jRes, cRes, dRes, tRes] = await Promise.all([
+      apiFetch<{ items: JobItem[] }>(`/api/v1/jobs${statusFilter ? `?status=${statusFilter}` : ''}`, { token: accessToken }),
+      apiFetch<{ items: Array<{ id: string; name: string }> }>('/api/v1/clients', { token: accessToken }),
+      apiFetch<{ items: Array<{ id: string; fullName: string; status?: string }> }>('/api/v1/drivers', { token: accessToken }),
+      apiFetch<{ items: Array<{ id: string; unitNumber: string; plate: string; status: string }> }>('/api/v1/trucks', { token: accessToken }),
+    ]);
+    setJobs(jRes.items);
+    setClients(cRes.items);
+    setDrivers(dRes.items);
+    setTrucks(tRes.items);
+    if (!clientId && cRes.items[0]) setClientId(cRes.items[0].id);
+  }
+
+  useEffect(() => {
+    void load();
+  }, [accessToken, statusFilter]);
+
+  function openCreate() {
+    setEditJob(null);
+    setTitle('');
+    setJobType(JOB_TYPES[0]!);
+    setJobDate(new Date().toISOString().slice(0, 10));
+    setStartTime('07:00');
+    setEndTime('16:00');
+    setPriority('medium');
+    setLocation('');
+    setGoogleMapsUrl('');
+    setTruckType(TRUCK_TYPES[3]!);
+    setTruckQuantity(1);
+    setBillingMethod('by_hour');
+    setAssignedDriverId('');
+    setAssignedVehicleId('');
+    setInstructions('');
+    setEditOverrideReason('');
+    setError(null);
+    setCreateOpen(true);
+  }
+
+  function openEdit(job: JobItem) {
+    setEditJob(job);
+    setTitle(job.title ?? '');
+    setClientId(job.clientId ?? clients[0]?.id ?? '');
+    setJobType(job.jobType ?? JOB_TYPES[0]!);
+    setJobDate(job.serviceDate.slice(0, 10));
+    setStartTime(job.startTime ?? '07:00');
+    setEndTime(job.endTime ?? '16:00');
+    setPriority((job.priority as 'low' | 'medium' | 'high' | 'urgent') || 'medium');
+    setLocation(job.location ?? '');
+    setGoogleMapsUrl(job.googleMapsUrl ?? '');
+    setTruckType(job.truckType ?? TRUCK_TYPES[3]!);
+    setTruckQuantity(job.truckQuantity || 1);
+    setBillingMethod((job.billingMethod as 'by_hour' | 'by_ton' | 'voyage') || 'by_hour');
+    setAssignedDriverId(job.assignedDriverId ?? '');
+    setAssignedVehicleId(job.assignedVehicleId ?? '');
+    setInstructions(job.instructions ?? '');
+    setEditOverrideReason('');
+    setError(null);
+    setCreateOpen(true);
+  }
+
+  async function handleSaveJob(e: FormEvent) {
+    e.preventDefault();
+    if (!accessToken) return;
+    setError(null);
+    const payload = {
+      title,
+      clientId,
+      jobType,
+      jobDate,
+      startTime,
+      endTime,
+      priority,
+      location,
+      googleMapsUrl: googleMapsUrl.trim() || null,
+      truckType,
+      truckQuantity: Number(truckQuantity),
+      billingMethod,
+      assignedDriverId: assignedDriverId || null,
+      assignedVehicleId: assignedVehicleId || null,
+      instructions: instructions.trim() || null,
+    };
+    try {
+      if (editJob) {
+        await apiFetch(`/api/v1/jobs/${editJob.id}`, {
+          method: 'PATCH',
+          token: accessToken,
+          body: JSON.stringify({
+            ...payload,
+            lockVersion: editJob.lockVersion,
+            ...(editOverrideReason.trim() ? { overrideReason: editOverrideReason.trim() } : {}),
+          }),
+        });
+        notify(isFr ? 'Travail mis à jour.' : 'Job updated.');
+      } else {
+        await apiFetch('/api/v1/jobs', {
+          method: 'POST',
+          token: accessToken,
+          body: JSON.stringify(payload),
+        });
+        notify(isFr ? 'Travail créé.' : 'Job created.');
+      }
+      setCreateOpen(false);
+      await load();
+    } catch (err) {
+      setError(err instanceof ApiClientError ? `${err.code}: ${err.messageKey}` : 'Failed to save job');
+    }
+  }
+
+  async function transitionStatus(job: JobItem, status: string, note?: string, override?: string) {
+    if (!accessToken) return;
+    setError(null);
+    try {
+      await apiFetch(`/api/v1/jobs/${job.id}/status`, {
+        method: 'POST',
+        token: accessToken,
+        body: JSON.stringify({
+          status,
+          note: note || null,
+          overrideReason: override || null,
+          lockVersion: job.lockVersion,
+        }),
+      });
+      notify(`${job.jobNumber} → ${status}`);
+      await load();
+    } catch (err) {
+      setError(err instanceof ApiClientError ? `${err.code}: ${err.messageKey}` : 'Status transition rejected');
+    }
+  }
+
+  async function openTimeline(job: JobItem) {
+    setTimelineJob(job);
+    if (!accessToken) return;
+    const res = await apiFetch<{ items: TimelineEntry[] }>(`/api/v1/jobs/${job.id}/timeline`, { token: accessToken });
+    setTimeline(res.items);
+  }
+
+  async function handleDeleteJob(job: JobItem) {
+    if (!accessToken || !canOverride) return;
+    const reason = window.prompt(isFr ? 'Raison de suppression (audit) :' : 'Deletion reason (required for audit):');
+    if (!reason || reason.trim().length < 3) return;
+    try {
+      await apiFetch(`/api/v1/jobs/${job.id}`, {
+        method: 'DELETE',
+        token: accessToken,
+        body: JSON.stringify({ reason: reason.trim() }),
+      });
+      notify(isFr ? 'Travail supprimé.' : 'Job deleted.');
+      await load();
+    } catch (err) {
+      setError(err instanceof ApiClientError ? `${err.code}: ${err.messageKey}` : 'Delete failed');
+    }
+  }
+
+  async function submitOverride(e: FormEvent) {
+    e.preventDefault();
+    if (!overrideTarget || !overrideReason.trim()) return;
+    await transitionStatus(overrideTarget, overrideStatus, undefined, overrideReason.trim());
+    setOverrideTarget(null);
+    setOverrideReason('');
+  }
+
+  const filtered = jobs.filter((j) => {
+    if (!searchQ.trim()) return true;
+    const q = searchQ.toLowerCase();
+    return (
+      j.jobNumber.toLowerCase().includes(q) ||
+      (j.title ?? '').toLowerCase().includes(q) ||
+      (j.clientNameSnapshot ?? '').toLowerCase().includes(q) ||
+      (j.location ?? '').toLowerCase().includes(q) ||
+      (j.assignedDriver?.fullName ?? '').toLowerCase().includes(q)
+    );
+  });
+
+  function staffActionsFor(job: JobItem): Array<{ label: string; to: string; tone?: string }> {
+    const out: Array<{ label: string; to: string; tone?: string }> = [];
+    if (job.status === 'requested') out.push({ label: isFr ? 'Planifier' : 'Schedule', to: 'scheduled' });
+    if (job.status === 'scheduled' && job.assignedDriverId && job.assignedVehicleId) {
+      out.push({ label: isFr ? 'Assigner' : 'Assign', to: 'assigned' });
+    }
+    if (['requested', 'scheduled', 'assigned'].includes(job.status)) {
+      out.push({ label: isFr ? 'Annuler' : 'Cancel', to: 'cancelled', tone: 'danger' });
+    }
+    if (job.status === 'completed') out.push({ label: isFr ? 'Approuver' : 'Approve', to: 'approved', tone: 'success' });
+    if (job.status === 'approved') out.push({ label: isFr ? 'Fermer' : 'Close', to: 'closed', tone: 'success' });
+    return out;
+  }
+
+  return (
+    <div className="space-y-5 max-w-7xl mx-auto">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div>
+          <h1 className="text-xl font-semibold flex items-center gap-2">
+            <CalendarRange className="h-5 w-5 text-[var(--primary)]" />
+            {isFr ? 'Travaux & Répartition (Cycle 11 états)' : 'Jobs & Dispatch Board (11-State Lifecycle)'}
+          </h1>
+          <p className="text-xs text-[var(--text-muted)]">
+            {isFr
+              ? 'Verrouillage optimiste, détection de conflits chauffeur/véhicule/entretien et séparation stricte bureau / terrain.'
+              : 'Optimistic concurrency locks, driver/vehicle/maintenance conflict safeguards, and strict staff vs. driver stage ownership.'}
+          </p>
+        </div>
+        <button
+          type="button"
+          onClick={openCreate}
+          className="px-3.5 py-2 rounded-lg bg-[var(--primary)] text-white text-xs font-semibold flex items-center gap-1.5 cursor-pointer"
+        >
+          <Plus className="h-4 w-4" />
+          {isFr ? 'Nouveau travail' : 'New Job'}
+        </button>
+      </div>
+
+      {/* Filters */}
+      <div className="rounded-xl border border-[var(--border)] bg-[var(--surface)] p-3 flex flex-wrap items-center gap-2.5 text-xs">
+        <div className="relative flex-1 min-w-[200px]">
+          <Search className="h-3.5 w-3.5 text-[var(--text-muted)] absolute left-3 top-2.5" />
+          <input
+            value={searchQ}
+            onChange={(e) => setSearchQ(e.target.value)}
+            placeholder={isFr ? 'Rechercher # travail, client, lieu, chauffeur…' : 'Search job #, client, location, driver…'}
+            className="w-full pl-8 pr-3 py-1.5 rounded-lg border border-[var(--border)] bg-transparent"
+          />
+        </div>
+        <select
+          value={statusFilter}
+          onChange={(e) => setStatusFilter(e.target.value)}
+          className="px-2.5 py-1.5 rounded-lg border border-[var(--border)] bg-[var(--surface)]"
+        >
+          <option value="">{isFr ? 'Tous les statuts' : 'All statuses'}</option>
+          {ALL_STATUSES.map((s) => (
+            <option key={s} value={s}>{s}</option>
+          ))}
+        </select>
+        <span className="text-[var(--text-muted)] ml-auto">{filtered.length} {isFr ? 'travaux' : 'jobs'}</span>
+      </div>
+
+      {toast && (
+        <div className="rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-2.5 text-xs font-medium text-emerald-800">
+          {toast}
+        </div>
+      )}
+      {error && (
+        <div className="rounded-xl border border-red-200 bg-red-50 px-4 py-2.5 text-xs font-medium text-red-700 flex items-center gap-2">
+          <AlertTriangle className="h-4 w-4 shrink-0" />
+          <span>{error}</span>
+        </div>
+      )}
+
+      {/* Jobs Table */}
+      <div className="rounded-xl border border-[var(--border)] bg-[var(--surface)] overflow-x-auto">
+        <table className="w-full text-xs">
+          <thead>
+            <tr className="border-b border-[var(--border)] text-left text-[var(--text-muted)]">
+              <th className="p-3">{isFr ? 'Travail' : 'Job'}</th>
+              <th className="p-3">{isFr ? 'Client & Lieu' : 'Client & Location'}</th>
+              <th className="p-3">{isFr ? 'Date / Horaire' : 'Schedule'}</th>
+              <th className="p-3">{isFr ? 'Ressources' : 'Resources'}</th>
+              <th className="p-3">{isFr ? 'Statut' : 'Status'}</th>
+              <th className="p-3 text-right">Actions</th>
+            </tr>
+          </thead>
+          <tbody className="divide-y divide-[var(--border)]">
+            {filtered.map((job) => {
+              const actions = staffActionsFor(job);
+              return (
+                <tr key={job.id} className="hover:bg-[var(--bg)]/50">
+                  <td className="p-3">
+                    <div className="font-mono font-semibold">{job.jobNumber}</div>
+                    <div className="font-medium">{job.title}</div>
+                    <div className="text-[11px] text-[var(--text-muted)]">
+                      {job.jobType} · {job.billingMethod} · {job.truckQuantity}× {job.truckType ?? ''}
+                    </div>
+                  </td>
+                  <td className="p-3">
+                    <div className="font-medium">{job.clientNameSnapshot ?? '—'}</div>
+                    <div className="text-[11px] text-[var(--text-muted)] flex items-center gap-1">
+                      <MapPin className="h-3 w-3 shrink-0" />
+                      <span className="truncate max-w-[200px]">{job.location ?? '—'}</span>
+                    </div>
+                  </td>
+                  <td className="p-3 whitespace-nowrap">
+                    <div className="font-mono">{job.serviceDate.slice(0, 10)}</div>
+                    <div className="text-[11px] text-[var(--text-muted)] flex items-center gap-1">
+                      <Clock className="h-3 w-3" /> {job.startTime ?? '--:--'} – {job.endTime ?? '--:--'}
+                    </div>
+                    {(job.travelHours || job.workHours) && (
+                      <div className="text-[10px] font-mono text-emerald-700 mt-0.5">
+                        T:{job.travelHours ?? '0'}h · W:{job.workHours ?? '0'}h
+                      </div>
+                    )}
+                  </td>
+                  <td className="p-3">
+                    <div className="flex items-center gap-1">
+                      <UserCheck className="h-3.5 w-3.5 text-[var(--text-muted)]" />
+                      <span>{job.assignedDriver?.fullName ?? (isFr ? 'Non assigné' : 'Unassigned')}</span>
+                    </div>
+                    <div className="flex items-center gap-1 text-[11px] text-[var(--text-muted)]">
+                      <Truck className="h-3 w-3" />
+                      <span>{job.assignedVehicle ? `${job.assignedVehicle.unitNumber} (${job.assignedVehicle.plate})` : '—'}</span>
+                    </div>
+                  </td>
+                  <td className="p-3">
+                    <StatusBadge status={(job.status ?? 'requested').toUpperCase()} locale={locale} />
+                    <div className="text-[10px] text-[var(--text-muted)] mt-0.5">v{job.lockVersion ?? 0} · {job.priority ?? 'medium'}</div>
+                  </td>
+                  <td className="p-3 text-right space-x-1 whitespace-nowrap">
+                    <button
+                      type="button"
+                      onClick={() => openEdit(job)}
+                      className="px-2 py-1 rounded border border-[var(--border)] hover:bg-[var(--bg)] cursor-pointer"
+                    >
+                      {isFr ? 'Éditer' : 'Edit'}
+                    </button>
+                    {actions.map((a) => (
+                      <button
+                        key={a.to}
+                        type="button"
+                        onClick={() => void transitionStatus(job, a.to)}
+                        className={`px-2 py-1 rounded cursor-pointer font-medium ${
+                          a.tone === 'danger'
+                            ? 'border border-red-300 text-red-600'
+                            : a.tone === 'success'
+                              ? 'bg-emerald-600 text-white'
+                              : 'bg-[var(--primary)] text-white'
+                        }`}
+                      >
+                        {a.label}
+                      </button>
+                    ))}
+                    <button
+                      type="button"
+                      onClick={() => void openTimeline(job)}
+                      title="Timeline"
+                      className="p-1.5 rounded border border-[var(--border)] hover:bg-[var(--bg)] cursor-pointer align-middle"
+                    >
+                      <History className="h-3.5 w-3.5" />
+                    </button>
+                    {canOverride && (
+                      <>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setOverrideTarget(job);
+                            setOverrideStatus(job.status);
+                            setOverrideReason('');
+                          }}
+                          title="Super Admin Override"
+                          className="p-1.5 rounded border border-amber-400 text-amber-600 cursor-pointer align-middle"
+                        >
+                          <ShieldAlert className="h-3.5 w-3.5" />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => void handleDeleteJob(job)}
+                          title="Delete Job"
+                          className="p-1.5 rounded border border-red-300 text-red-600 cursor-pointer align-middle"
+                        >
+                          <Trash2 className="h-3.5 w-3.5" />
+                        </button>
+                      </>
+                    )}
+                  </td>
+                </tr>
+              );
+            })}
+            {filtered.length === 0 && (
+              <tr>
+                <td colSpan={6} className="p-8 text-center text-[var(--text-muted)]">
+                  {isFr ? 'Aucun travail trouvé.' : 'No jobs found.'}
+                </td>
+              </tr>
+            )}
+          </tbody>
+        </table>
+      </div>
+
+      {/* Create / Edit Modal */}
+      {createOpen && (
+        <div className="fixed inset-0 z-50 bg-black/50 flex items-center justify-center p-4">
+          <form
+            onSubmit={handleSaveJob}
+            className="w-full max-w-2xl max-h-[90vh] overflow-y-auto rounded-2xl border border-[var(--border)] bg-[var(--surface)] p-6 space-y-4 text-xs"
+          >
+            <div className="flex items-center justify-between">
+              <h2 className="text-base font-bold">
+                {editJob ? `${isFr ? 'Modifier' : 'Edit'} ${editJob.jobNumber}` : isFr ? 'Nouveau travail' : 'Create New Job'}
+              </h2>
+              <button type="button" onClick={() => setCreateOpen(false)} className="p-1 cursor-pointer">
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            <div className="grid sm:grid-cols-2 gap-3">
+              <div>
+                <label className="block mb-1 font-medium">{isFr ? 'Titre du travail *' : 'Job title *'}</label>
+                <input required value={title} onChange={(e) => setTitle(e.target.value)} className="w-full px-2.5 py-1.5 rounded border border-[var(--border)] bg-transparent" />
+              </div>
+              <div>
+                <label className="block mb-1 font-medium">{isFr ? 'Client *' : 'Client *'}</label>
+                <SearchableSelect
+                  value={clientId}
+                  onChange={setClientId}
+                  allowClear={false}
+                  placeholder={isFr ? 'Sélectionner un client...' : 'Select client...'}
+                  searchPlaceholder={isFr ? 'Rechercher un client...' : 'Search client...'}
+                  emptyLabel={isFr ? 'Aucun client trouvé' : 'No clients found'}
+                  options={clients.map((c) => ({ value: c.id, label: c.name }))}
+                />
+              </div>
+              <div>
+                <label className="block mb-1 font-medium">{isFr ? 'Type de travail' : 'Job type'}</label>
+                <select value={jobType} onChange={(e) => setJobType(e.target.value)} className="w-full px-2.5 py-1.5 rounded border border-[var(--border)] bg-[var(--surface)]">
+                  {JOB_TYPES.map((t) => <option key={t} value={t}>{t}</option>)}
+                </select>
+              </div>
+              <div>
+                <label className="block mb-1 font-medium">{isFr ? 'Méthode de facturation' : 'Billing method'}</label>
+                <select value={billingMethod} onChange={(e) => setBillingMethod(e.target.value as 'by_hour' | 'by_ton' | 'voyage')} className="w-full px-2.5 py-1.5 rounded border border-[var(--border)] bg-[var(--surface)]">
+                  <option value="by_hour">{isFr ? 'À l’heure (By Hour)' : 'By Hour'}</option>
+                  <option value="by_ton">{isFr ? 'À la tonne (By Ton)' : 'By Ton'}</option>
+                  <option value="voyage">{isFr ? 'Au voyage (A Voyage)' : 'A Voyage'}</option>
+                </select>
+              </div>
+              <div>
+                <label className="block mb-1 font-medium">{isFr ? 'Date *' : 'Date *'}</label>
+                <input type="date" required value={jobDate} onChange={(e) => setJobDate(e.target.value)} className="w-full px-2.5 py-1.5 rounded border border-[var(--border)] bg-transparent" />
+              </div>
+              <div className="grid grid-cols-2 gap-2">
+                <div>
+                  <label className="block mb-1 font-medium">{isFr ? 'Début *' : 'Start *'}</label>
+                  <input type="time" required value={startTime} onChange={(e) => setStartTime(e.target.value)} className="w-full px-2.5 py-1.5 rounded border border-[var(--border)] bg-transparent" />
+                </div>
+                <div>
+                  <label className="block mb-1 font-medium">{isFr ? 'Fin *' : 'End *'}</label>
+                  <input type="time" required value={endTime} onChange={(e) => setEndTime(e.target.value)} className="w-full px-2.5 py-1.5 rounded border border-[var(--border)] bg-transparent" />
+                </div>
+              </div>
+              <div>
+                <label className="block mb-1 font-medium">{isFr ? 'Priorité' : 'Priority'}</label>
+                <select value={priority} onChange={(e) => setPriority(e.target.value as 'low' | 'medium' | 'high' | 'urgent')} className="w-full px-2.5 py-1.5 rounded border border-[var(--border)] bg-[var(--surface)]">
+                  <option value="low">Low</option>
+                  <option value="medium">Medium</option>
+                  <option value="high">High</option>
+                  <option value="urgent">Urgent</option>
+                </select>
+              </div>
+              <div className="grid grid-cols-3 gap-2">
+                <div className="col-span-2">
+                  <label className="block mb-1 font-medium">{isFr ? 'Catégorie camion' : 'Truck type'}</label>
+                  <select value={truckType} onChange={(e) => setTruckType(e.target.value)} className="w-full px-2.5 py-1.5 rounded border border-[var(--border)] bg-[var(--surface)]">
+                    {TRUCK_TYPES.map((t) => <option key={t} value={t}>{t}</option>)}
+                  </select>
+                </div>
+                <div>
+                  <label className="block mb-1 font-medium">{isFr ? 'Qté' : 'Qty'}</label>
+                  <input type="number" min={1} max={99} value={truckQuantity} onChange={(e) => setTruckQuantity(Number(e.target.value))} className="w-full px-2.5 py-1.5 rounded border border-[var(--border)] bg-transparent" />
+                </div>
+              </div>
+              <div className="sm:col-span-2">
+                <label className="block mb-1 font-medium">{isFr ? 'Adresse / Lieu *' : 'Location *'}</label>
+                <input required value={location} onChange={(e) => setLocation(e.target.value)} placeholder="400 Boul. Côte-Vertu, Dorval, QC" className="w-full px-2.5 py-1.5 rounded border border-[var(--border)] bg-transparent" />
+              </div>
+              <div className="sm:col-span-2">
+                <label className="block mb-1 font-medium">Google Maps URL</label>
+                <input type="url" value={googleMapsUrl} onChange={(e) => setGoogleMapsUrl(e.target.value)} placeholder="https://maps.google.com/@45.5017,-73.5673,15z" className="w-full px-2.5 py-1.5 rounded border border-[var(--border)] bg-transparent" />
+              </div>
+              <div>
+                <label className="block mb-1 font-medium">{isFr ? 'Chauffeur assigné' : 'Assigned driver'}</label>
+                <SearchableSelect
+                  value={assignedDriverId}
+                  onChange={setAssignedDriverId}
+                  placeholder={isFr ? '— Aucun —' : '— None —'}
+                  searchPlaceholder={isFr ? 'Rechercher un chauffeur...' : 'Search driver name...'}
+                  emptyLabel={isFr ? 'Aucun chauffeur trouvé' : 'No drivers found'}
+                  options={drivers.map((d) => ({
+                    value: d.id,
+                    label: d.fullName,
+                    badge: d.status ? d.status.replace(/_/g, ' ') : undefined,
+                    badgeTone:
+                      d.status?.toLowerCase() === 'available'
+                        ? 'green'
+                        : d.status?.toLowerCase() === 'assigned'
+                          ? 'blue'
+                          : d.status?.toLowerCase() === 'suspended'
+                            ? 'red'
+                            : 'amber',
+                  }))}
+                />
+              </div>
+              <div>
+                <label className="block mb-1 font-medium">{isFr ? 'Véhicule assigné' : 'Assigned vehicle'}</label>
+                <SearchableSelect
+                  value={assignedVehicleId}
+                  onChange={setAssignedVehicleId}
+                  placeholder={isFr ? '— Aucun —' : '— None —'}
+                  searchPlaceholder={isFr ? 'Rechercher unité, plaque, statut...' : 'Search unit, plate, status...'}
+                  emptyLabel={isFr ? 'Aucun véhicule trouvé' : 'No vehicles found'}
+                  options={trucks.map((t) => ({
+                    value: t.id,
+                    label: t.unitNumber,
+                    sublabel: t.plate,
+                    badge: t.status.replace(/_/g, ' '),
+                    badgeTone:
+                      t.status === 'AVAILABLE'
+                        ? 'green'
+                        : t.status === 'ASSIGNED'
+                          ? 'blue'
+                          : t.status === 'IN_GARAGE'
+                            ? 'amber'
+                            : 'red',
+                    searchText: `${t.unitNumber} ${t.plate} ${t.status}`,
+                  }))}
+                />
+              </div>
+              <div className="sm:col-span-2">
+                <label className="block mb-1 font-medium">{isFr ? 'Instructions' : 'Instructions'}</label>
+                <textarea rows={2} value={instructions} onChange={(e) => setInstructions(e.target.value)} className="w-full px-2.5 py-1.5 rounded border border-[var(--border)] bg-transparent" />
+              </div>
+              {editJob && canOverride && (
+                <div className="sm:col-span-2">
+                  <label className="block mb-1 font-medium text-amber-600">{isFr ? 'Raison de dérogation (super_admin, si verrouillé)' : 'Super Admin override reason (if locked)'}</label>
+                  <input value={editOverrideReason} onChange={(e) => setEditOverrideReason(e.target.value)} className="w-full px-2.5 py-1.5 rounded border border-amber-400 bg-transparent" />
+                </div>
+              )}
+            </div>
+
+            <div className="flex justify-end gap-2 pt-2">
+              <button type="button" onClick={() => setCreateOpen(false)} className="px-4 py-2 rounded-lg border border-[var(--border)] cursor-pointer">
+                {isFr ? 'Annuler' : 'Cancel'}
+              </button>
+              <button type="submit" className="px-4 py-2 rounded-lg bg-[var(--primary)] text-white font-semibold cursor-pointer">
+                {editJob ? (isFr ? 'Enregistrer' : 'Save Changes') : isFr ? 'Créer le travail' : 'Create Job'}
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
+
+      {/* Timeline Drawer */}
+      {timelineJob && (
+        <div className="fixed inset-0 z-50 bg-black/50 flex items-center justify-center p-4">
+          <div className="w-full max-w-lg rounded-2xl border border-[var(--border)] bg-[var(--surface)] p-5 space-y-4 text-xs">
+            <div className="flex items-center justify-between">
+              <h3 className="font-bold text-sm">{timelineJob.jobNumber} · {isFr ? 'Historique des statuts' : 'Status Timeline'}</h3>
+              <button type="button" onClick={() => setTimelineJob(null)} className="p-1 cursor-pointer"><X className="h-4 w-4" /></button>
+            </div>
+            <div className="space-y-2 max-h-80 overflow-y-auto">
+              {timeline.map((t) => (
+                <div key={t.id} className="rounded-lg border border-[var(--border)] p-2.5 flex justify-between gap-2">
+                  <div>
+                    <div className="font-mono font-semibold">{t.oldStatus} → {t.newStatus}</div>
+                    {t.notes && <div className="text-[var(--text-muted)] mt-0.5">{t.notes}</div>}
+                  </div>
+                  <span className="text-[10px] font-mono text-[var(--text-muted)]">{t.createdAt.slice(0, 19).replace('T', ' ')}</span>
+                </div>
+              ))}
+              {timeline.length === 0 && <p className="text-[var(--text-muted)]">{isFr ? 'Aucune entrée.' : 'No entries.'}</p>}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Super Admin Override Modal */}
+      {overrideTarget && (
+        <div className="fixed inset-0 z-50 bg-black/50 flex items-center justify-center p-4">
+          <form onSubmit={submitOverride} className="w-full max-w-md rounded-2xl border border-amber-400 bg-[var(--surface)] p-5 space-y-3 text-xs">
+            <h3 className="font-bold text-sm text-amber-600">Super Admin Override · {overrideTarget.jobNumber}</h3>
+            <div>
+              <label className="block mb-1 font-medium">{isFr ? 'Nouveau statut forcé' : 'Target status'}</label>
+              <select value={overrideStatus} onChange={(e) => setOverrideStatus(e.target.value)} className="w-full px-2.5 py-1.5 rounded border border-[var(--border)] bg-[var(--surface)]">
+                {ALL_STATUSES.map((s) => <option key={s} value={s}>{s}</option>)}
+              </select>
+            </div>
+            <div>
+              <label className="block mb-1 font-medium">{isFr ? 'Raison obligatoire (journal d’audit) *' : 'Typed override reason (audited) *'}</label>
+              <textarea required minLength={3} rows={2} value={overrideReason} onChange={(e) => setOverrideReason(e.target.value)} className="w-full px-2.5 py-1.5 rounded border border-[var(--border)] bg-transparent" />
+            </div>
+            <div className="flex justify-end gap-2">
+              <button type="button" onClick={() => setOverrideTarget(null)} className="px-3 py-1.5 rounded border border-[var(--border)] cursor-pointer">{isFr ? 'Annuler' : 'Cancel'}</button>
+              <button type="submit" className="px-3 py-1.5 rounded bg-amber-600 text-white font-semibold cursor-pointer">{isFr ? 'Forcer la transition' : 'Apply Override'}</button>
+            </div>
+          </form>
+        </div>
+      )}
+    </div>
+  );
+}

@@ -1,0 +1,535 @@
+import { useEffect, useState, type FormEvent } from 'react';
+import { Wrench, CheckCircle2, AlertTriangle, Search, KeyRound } from 'lucide-react';
+import { apiFetch } from '../services/api/client.ts';
+import { useAuthStore } from '../stores/authStore.ts';
+import { StatusBadge } from '../components/ui/StatusBadge.tsx';
+import {
+  CollapsibleFormPanel,
+  fieldInput,
+  fieldLabel,
+  fieldSelect,
+  KpiStrip,
+  PageHeader,
+  primaryBtn,
+  secondaryBtn,
+} from '../components/ui/WorkspacePrimitives.tsx';
+
+const TRUCK_MAKES = ['Kenworth', 'Peterbilt', 'Freightliner', 'Volvo', 'Mack', 'Western Star', 'International', 'Ford', 'Other'];
+const LICENCE_CLASSES = [
+  { value: '1', labelFr: 'Classe 1 (Lourd / Semi-remorque)', labelEn: 'Class 1 (Heavy / Semi)' },
+  { value: '2', labelFr: 'Classe 2 (Autobus)', labelEn: 'Class 2 (Bus)' },
+  { value: '3', labelFr: 'Classe 3 (Camion porteur)', labelEn: 'Class 3 (Straight Truck)' },
+  { value: '5', labelFr: 'Classe 5 (Véhicule léger)', labelEn: 'Class 5 (Passenger)' },
+];
+
+export function TrucksPage() {
+  const { accessToken, locale } = useAuthStore();
+  const isFr = locale === 'fr-CA';
+  const [items, setItems] = useState<
+    Array<{
+      id: string;
+      unitNumber: string;
+      plate: string;
+      make: string | null;
+      model: string | null;
+      year: number | null;
+      status: string;
+      equipmentType: { labelFr: string; labelEn: string };
+    }>
+  >([]);
+  const [eqTypes, setEqTypes] = useState<Array<{ id: string; labelFr: string; labelEn: string }>>([]);
+  const [q, setQ] = useState('');
+  const [statusFilter, setStatusFilter] = useState('');
+  const [formOpen, setFormOpen] = useState(false);
+  const [unitNumber, setUnitNumber] = useState('');
+  const [plate, setPlate] = useState('');
+  const [equipmentTypeId, setEquipmentTypeId] = useState('');
+  const [make, setMake] = useState('Kenworth');
+  const [model, setModel] = useState('');
+  const [year, setYear] = useState(String(new Date().getFullYear()));
+
+  async function load() {
+    if (!accessToken) return;
+    const [tr, cat] = await Promise.all([
+      apiFetch<{ items: typeof items }>(`/api/v1/trucks?q=${encodeURIComponent(q)}${statusFilter ? `&status=${statusFilter}` : ''}`, { token: accessToken }),
+      apiFetch<{ equipmentTypes: typeof eqTypes }>('/api/v1/master-data/catalogues', { token: accessToken }),
+    ]);
+    setItems(tr.items);
+    setEqTypes(cat.equipmentTypes);
+    if (!equipmentTypeId && cat.equipmentTypes[0]) setEquipmentTypeId(cat.equipmentTypes[0].id);
+  }
+
+  useEffect(() => { void load(); }, [accessToken, q, statusFilter]);
+
+  async function createTruck(e: FormEvent) {
+    e.preventDefault();
+    if (!accessToken) return;
+    await apiFetch('/api/v1/trucks', {
+      method: 'POST',
+      token: accessToken,
+      body: JSON.stringify({
+        unitNumber,
+        plate,
+        equipmentTypeId,
+        make: make || null,
+        model: model || null,
+        year: year ? Number(year) : null,
+      }),
+    });
+    setUnitNumber('');
+    setPlate('');
+    setModel('');
+    setFormOpen(false);
+    await load();
+  }
+
+  async function truckAction(id: string, action: 'enter-garage' | 'release' | 'out-of-service') {
+    if (!accessToken) return;
+    await apiFetch(`/api/v1/trucks/${id}/${action}`, { method: 'POST', token: accessToken, body: JSON.stringify({}) });
+    await load();
+  }
+
+  return (
+    <div className="space-y-5 max-w-7xl mx-auto">
+      <PageHeader
+        title={isFr ? 'Registre de flotte (Véhicules)' : 'Fleet Register (Vehicles)'}
+        subtitle={isFr ? 'Gérez vos camions, catégories Québec et statuts de disponibilité.' : 'Manage your fleet units, Quebec vehicle categories, and availability.'}
+        actionLabel={isFr ? 'Ajouter véhicule' : 'Add Vehicle'}
+        formOpen={formOpen}
+        onToggleForm={() => setFormOpen((v) => !v)}
+      />
+
+      <KpiStrip
+        items={[
+          { label: isFr ? 'Total véhicules' : 'Total Vehicles', value: items.length },
+          { label: isFr ? 'Disponibles' : 'Available', value: items.filter((t) => t.status === 'AVAILABLE').length },
+          { label: isFr ? 'Assignés' : 'Assigned', value: items.filter((t) => t.status === 'ASSIGNED').length },
+          { label: isFr ? 'Garage / Hors service' : 'Garage / OOS', value: items.filter((t) => t.status === 'IN_GARAGE' || t.status === 'OUT_OF_SERVICE').length },
+        ]}
+      />
+
+      <CollapsibleFormPanel
+        open={formOpen}
+        title={isFr ? 'Enregistrer un nouveau véhicule' : 'Register New Vehicle'}
+        subtitle={isFr ? 'Sélectionnez la catégorie et la marque dans les menus déroulants.' : 'Select vehicle category and make from the dropdowns.'}
+        onClose={() => setFormOpen(false)}
+      >
+        <form onSubmit={createTruck} className="grid sm:grid-cols-3 lg:grid-cols-6 gap-3 items-end">
+          <div>
+            <label className={fieldLabel}>{isFr ? 'Unité *' : 'Unit # *'}</label>
+            <input required value={unitNumber} onChange={(e) => setUnitNumber(e.target.value)} placeholder="T-103" className={fieldInput} />
+          </div>
+          <div>
+            <label className={fieldLabel}>{isFr ? 'Plaque *' : 'Plate *'}</label>
+            <input required value={plate} onChange={(e) => setPlate(e.target.value)} placeholder="LE49230" className={fieldInput} />
+          </div>
+          <div>
+            <label className={fieldLabel}>{isFr ? 'Catégorie *' : 'Category *'}</label>
+            <select value={equipmentTypeId} onChange={(e) => setEquipmentTypeId(e.target.value)} className={fieldSelect}>
+              {eqTypes.map((eq) => <option key={eq.id} value={eq.id}>{isFr ? eq.labelFr : eq.labelEn}</option>)}
+            </select>
+          </div>
+          <div>
+            <label className={fieldLabel}>{isFr ? 'Marque' : 'Make'}</label>
+            <select value={make} onChange={(e) => setMake(e.target.value)} className={fieldSelect}>
+              {TRUCK_MAKES.map((m) => <option key={m} value={m}>{m}</option>)}
+            </select>
+          </div>
+          <div>
+            <label className={fieldLabel}>{isFr ? 'Modèle' : 'Model'}</label>
+            <input value={model} onChange={(e) => setModel(e.target.value)} placeholder="T880" className={fieldInput} />
+          </div>
+          <div>
+            <label className={fieldLabel}>{isFr ? 'Année' : 'Year'}</label>
+            <input type="number" min={1985} max={2035} value={year} onChange={(e) => setYear(e.target.value)} className={fieldInput} />
+          </div>
+          <div className="sm:col-span-3 lg:col-span-6 flex justify-end gap-2 pt-2 border-t border-[var(--border)]">
+            <button type="button" onClick={() => setFormOpen(false)} className={secondaryBtn}>{isFr ? 'Annuler' : 'Cancel'}</button>
+            <button type="submit" className={primaryBtn}>{isFr ? 'Enregistrer véhicule' : 'Save Vehicle'}</button>
+          </div>
+        </form>
+      </CollapsibleFormPanel>
+
+      <div className="rounded-2xl border border-[var(--border)] bg-[var(--surface)] overflow-hidden shadow-2xs">
+        <div className="p-3.5 border-b border-[var(--border)] flex flex-wrap items-center gap-2.5">
+          <div className="relative flex-1 min-w-[200px]">
+            <Search className="h-3.5 w-3.5 text-[var(--text-muted)] absolute left-3 top-2.5" />
+            <input value={q} onChange={(e) => setQ(e.target.value)} placeholder={isFr ? 'Rechercher unité, plaque, marque…' : 'Search unit, plate, make…'} className={`${fieldInput} pl-8`} />
+          </div>
+          <select value={statusFilter} onChange={(e) => setStatusFilter(e.target.value)} className={`${fieldSelect} w-auto min-w-[160px]`}>
+            <option value="">{isFr ? 'Tous les statuts' : 'All statuses'}</option>
+            <option value="AVAILABLE">AVAILABLE</option>
+            <option value="ASSIGNED">ASSIGNED</option>
+            <option value="IN_GARAGE">IN_GARAGE</option>
+            <option value="OUT_OF_SERVICE">OUT_OF_SERVICE</option>
+          </select>
+        </div>
+        <div className="overflow-x-auto">
+          <table className="w-full text-xs">
+            <thead>
+              <tr className="border-b border-[var(--border)] bg-[var(--bg)]/50 text-left text-[var(--text-muted)]">
+                <th className="p-3 font-semibold">{isFr ? 'Unité' : 'Unit'}</th>
+                <th className="p-3 font-semibold">{isFr ? 'Plaque' : 'Plate'}</th>
+                <th className="p-3 font-semibold">{isFr ? 'Catégorie' : 'Category'}</th>
+                <th className="p-3 font-semibold">{isFr ? 'Véhicule' : 'Make / Model'}</th>
+                <th className="p-3 font-semibold">{isFr ? 'Statut' : 'Status'}</th>
+                <th className="p-3 text-right font-semibold">Actions</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-[var(--border)]">
+              {items.map((t) => (
+                <tr key={t.id} className="hover:bg-[var(--bg)]/40">
+                  <td className="p-3 font-bold">{t.unitNumber}</td>
+                  <td className="p-3 font-mono">{t.plate}</td>
+                  <td className="p-3">{isFr ? t.equipmentType.labelFr : t.equipmentType.labelEn}</td>
+                  <td className="p-3 text-[var(--text-muted)]">{[t.make, t.model, t.year].filter(Boolean).join(' ') || '—'}</td>
+                  <td className="p-3"><StatusBadge status={t.status} locale={locale} /></td>
+                  <td className="p-3 text-right space-x-1.5 whitespace-nowrap">
+                    {t.status !== 'IN_GARAGE' && (
+                      <button type="button" onClick={() => void truckAction(t.id, 'enter-garage')} className="px-2.5 py-1 rounded-lg border border-[var(--border)] hover:bg-[var(--bg)] cursor-pointer">
+                        <Wrench className="h-3 w-3 inline mr-1" />Garage
+                      </button>
+                    )}
+                    {(t.status === 'IN_GARAGE' || t.status === 'OUT_OF_SERVICE') && (
+                      <button type="button" onClick={() => void truckAction(t.id, 'release')} className="px-2.5 py-1 rounded-lg bg-emerald-600 text-white cursor-pointer">
+                        <CheckCircle2 className="h-3 w-3 inline mr-1" />{isFr ? 'Libérer' : 'Release'}
+                      </button>
+                    )}
+                    {t.status !== 'OUT_OF_SERVICE' && (
+                      <button type="button" onClick={() => void truckAction(t.id, 'out-of-service')} className="px-2.5 py-1 rounded-lg border border-red-300 text-red-600 cursor-pointer">
+                        <AlertTriangle className="h-3 w-3 inline mr-1" />OOS
+                      </button>
+                    )}
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+export function DriversPage() {
+  const { accessToken, locale } = useAuthStore();
+  const isFr = locale === 'fr-CA';
+  const [items, setItems] = useState<
+    Array<{
+      id: string;
+      fullName: string;
+      employeeNo: string | null;
+      phoneE164: string | null;
+      licenceClass: string | null;
+      active: boolean;
+      user?: { id: string; email: string | null; active: boolean } | null;
+    }>
+  >([]);
+  const [formOpen, setFormOpen] = useState(false);
+  const [fullName, setFullName] = useState('');
+  const [employeeNo, setEmployeeNo] = useState('');
+  const [phoneE164, setPhoneE164] = useState('');
+  const [licenceClass, setLicenceClass] = useState('1');
+  const [email, setEmail] = useState('');
+  const [password, setPassword] = useState('');
+  const [feedback, setFeedback] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
+  const [credDriverId, setCredDriverId] = useState<string | null>(null);
+  const [credEmail, setCredEmail] = useState('');
+  const [credPassword, setCredPassword] = useState('');
+
+  async function load() {
+    if (!accessToken) return;
+    const res = await apiFetch<{ items: typeof items }>('/api/v1/drivers', { token: accessToken });
+    setItems(res.items);
+  }
+  useEffect(() => { void load(); }, [accessToken]);
+
+  async function createDriver(e: FormEvent) {
+    e.preventDefault();
+    if (!accessToken) return;
+    setFeedback(null);
+    try {
+      await apiFetch('/api/v1/drivers', {
+        method: 'POST',
+        token: accessToken,
+        body: JSON.stringify({
+          fullName,
+          employeeNo: employeeNo || null,
+          phoneE164: phoneE164 || null,
+          licenceClass: licenceClass || null,
+          email: email.trim() || null,
+          password: password.trim() || null,
+        }),
+      });
+      setFeedback({
+        type: 'ok',
+        text: email.trim()
+          ? isFr ? `Chauffeur créé et compte mobile activé (${email.trim()}).` : `Driver created with login account (${email.trim()}).`
+          : isFr ? 'Chauffeur créé.' : 'Driver created.',
+      });
+      setFullName('');
+      setEmployeeNo('');
+      setPhoneE164('');
+      setEmail('');
+      setPassword('');
+      setFormOpen(false);
+      await load();
+    } catch (err) {
+      setFeedback({
+        type: 'err',
+        text: err instanceof Error ? err.message : isFr ? 'Erreur lors de la création.' : 'Failed to create driver.',
+      });
+    }
+  }
+
+  async function saveCredentials(e: FormEvent) {
+    e.preventDefault();
+    if (!accessToken || !credDriverId) return;
+    setFeedback(null);
+    try {
+      await apiFetch(`/api/v1/drivers/${credDriverId}/credentials`, {
+        method: 'POST',
+        token: accessToken,
+        body: JSON.stringify({ email: credEmail.trim(), password: credPassword }),
+      });
+      setFeedback({
+        type: 'ok',
+        text: isFr ? `Identifiants enregistrés (${credEmail.trim()}).` : `Driver login saved (${credEmail.trim()}).`,
+      });
+      setCredDriverId(null);
+      setCredEmail('');
+      setCredPassword('');
+      await load();
+    } catch (err) {
+      setFeedback({
+        type: 'err',
+        text: err instanceof Error ? err.message : 'Failed to save credentials.',
+      });
+    }
+  }
+
+  return (
+    <div className="space-y-5 max-w-7xl mx-auto">
+      <PageHeader
+        title={isFr ? 'Chauffeurs & Comptes mobiles' : 'Drivers & Mobile Accounts'}
+        subtitle={isFr ? 'Créez des profils chauffeurs et attribuez leurs identifiants de connexion au portail mobile.' : 'Create driver profiles and provision their Driver Portal login credentials.'}
+        actionLabel={isFr ? 'Ajouter chauffeur' : 'Add Driver'}
+        formOpen={formOpen}
+        onToggleForm={() => setFormOpen((v) => !v)}
+      />
+
+      <KpiStrip
+        items={[
+          { label: isFr ? 'Total chauffeurs' : 'Total Drivers', value: items.length },
+          { label: isFr ? 'Comptes mobiles actifs' : 'Active Portal Logins', value: items.filter((d) => Boolean(d.user?.email)).length },
+          { label: isFr ? 'Sans accès portail' : 'Without Login', value: items.filter((d) => !d.user?.email).length },
+          { label: isFr ? 'Classe 1' : 'Class 1', value: items.filter((d) => d.licenceClass === '1').length },
+        ]}
+      />
+
+      <CollapsibleFormPanel
+        open={formOpen}
+        title={isFr ? 'Nouveau chauffeur' : 'Add New Driver'}
+        subtitle={isFr ? 'Ajoutez courriel + mot de passe pour un accès immédiat au Portail Chauffeur.' : 'Include email + password for instant Driver Portal access.'}
+        onClose={() => setFormOpen(false)}
+      >
+        <form onSubmit={createDriver} className="grid sm:grid-cols-3 gap-3.5">
+          <div>
+            <label className={fieldLabel}>{isFr ? 'Nom complet *' : 'Full name *'}</label>
+            <input required value={fullName} onChange={(e) => setFullName(e.target.value)} placeholder="Jean-Luc Gagnon" className={fieldInput} />
+          </div>
+          <div>
+            <label className={fieldLabel}>{isFr ? '# Employé' : 'Employee #'}</label>
+            <input value={employeeNo} onChange={(e) => setEmployeeNo(e.target.value)} placeholder="DRV-002" className={fieldInput} />
+          </div>
+          <div>
+            <label className={fieldLabel}>{isFr ? 'Téléphone' : 'Phone'}</label>
+            <input value={phoneE164} onChange={(e) => setPhoneE164(e.target.value)} placeholder="+15145550199" className={fieldInput} />
+          </div>
+          <div>
+            <label className={fieldLabel}>{isFr ? 'Classe de permis' : 'Licence Class'}</label>
+            <select value={licenceClass} onChange={(e) => setLicenceClass(e.target.value)} className={fieldSelect}>
+              {LICENCE_CLASSES.map((c) => <option key={c.value} value={c.value}>{isFr ? c.labelFr : c.labelEn}</option>)}
+            </select>
+          </div>
+          <div>
+            <label className={fieldLabel}>{isFr ? 'Courriel de connexion' : 'Driver login email'}</label>
+            <input type="email" value={email} onChange={(e) => setEmail(e.target.value)} placeholder="driver2@company.ca" className={fieldInput} />
+          </div>
+          <div>
+            <label className={fieldLabel}>{isFr ? 'Mot de passe (min 8 car.)' : 'Password (min 8 chars)'}</label>
+            <input type="password" minLength={email.trim() ? 8 : undefined} required={Boolean(email.trim())} value={password} onChange={(e) => setPassword(e.target.value)} placeholder="••••••••" className={fieldInput} />
+          </div>
+          <div className="sm:col-span-3 flex justify-end gap-2 pt-2 border-t border-[var(--border)]">
+            <button type="button" onClick={() => setFormOpen(false)} className={secondaryBtn}>{isFr ? 'Annuler' : 'Cancel'}</button>
+            <button type="submit" className={primaryBtn}>{isFr ? 'Enregistrer chauffeur' : 'Save Driver'}</button>
+          </div>
+        </form>
+      </CollapsibleFormPanel>
+
+      {feedback && (
+        <div className={`rounded-xl px-4 py-2.5 text-xs font-medium border ${feedback.type === 'ok' ? 'bg-emerald-50 border-emerald-200 text-emerald-800' : 'bg-red-50 border-red-200 text-red-700'}`}>
+          {feedback.text}
+        </div>
+      )}
+
+      <CollapsibleFormPanel
+        open={Boolean(credDriverId)}
+        title={isFr ? 'Définir / Réinitialiser accès chauffeur' : 'Set / Reset Driver Portal Login'}
+        onClose={() => setCredDriverId(null)}
+      >
+        <form onSubmit={saveCredentials} className="grid sm:grid-cols-3 gap-3 items-end">
+          <div>
+            <label className={fieldLabel}>{isFr ? 'Courriel chauffeur *' : 'Driver email *'}</label>
+            <input type="email" required value={credEmail} onChange={(e) => setCredEmail(e.target.value)} className={fieldInput} />
+          </div>
+          <div>
+            <label className={fieldLabel}>{isFr ? 'Nouveau mot de passe (min 8) *' : 'New password (min 8) *'}</label>
+            <input type="password" minLength={8} required value={credPassword} onChange={(e) => setCredPassword(e.target.value)} className={fieldInput} />
+          </div>
+          <div className="flex gap-2">
+            <button type="submit" className={primaryBtn}>{isFr ? 'Enregistrer' : 'Save Login'}</button>
+            <button type="button" onClick={() => setCredDriverId(null)} className={secondaryBtn}>{isFr ? 'Annuler' : 'Cancel'}</button>
+          </div>
+        </form>
+      </CollapsibleFormPanel>
+
+      <div className="rounded-2xl border border-[var(--border)] bg-[var(--surface)] overflow-x-auto shadow-2xs">
+        <table className="w-full text-xs">
+          <thead>
+            <tr className="border-b border-[var(--border)] bg-[var(--bg)]/50 text-left text-[var(--text-muted)]">
+              <th className="p-3 font-semibold">#</th>
+              <th className="p-3 font-semibold">{isFr ? 'Nom' : 'Name'}</th>
+              <th className="p-3 font-semibold">{isFr ? 'Téléphone' : 'Phone'}</th>
+              <th className="p-3 font-semibold">{isFr ? 'Classe' : 'Class'}</th>
+              <th className="p-3 font-semibold">{isFr ? 'Compte de connexion' : 'Portal Login'}</th>
+              <th className="p-3 text-right font-semibold">Actions</th>
+            </tr>
+          </thead>
+          <tbody className="divide-y divide-[var(--border)]">
+            {items.map((d) => (
+              <tr key={d.id} className="hover:bg-[var(--bg)]/40">
+                <td className="p-3 font-mono">{d.employeeNo ?? '—'}</td>
+                <td className="p-3 font-semibold">{d.fullName}</td>
+                <td className="p-3 font-mono">{d.phoneE164 ?? '—'}</td>
+                <td className="p-3">{d.licenceClass ? `Class ${d.licenceClass}` : '—'}</td>
+                <td className="p-3 font-mono">
+                  {d.user?.email ? (
+                    <span className="px-2.5 py-0.5 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200">{d.user.email}</span>
+                  ) : (
+                    <span className="text-[var(--text-muted)]">{isFr ? 'Aucun accès' : 'No login yet'}</span>
+                  )}
+                </td>
+                <td className="p-3 text-right">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setCredDriverId(d.id);
+                      setCredEmail(d.user?.email ?? '');
+                      setCredPassword('');
+                    }}
+                    className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-[var(--border)] hover:bg-[var(--bg)] cursor-pointer font-medium"
+                  >
+                    <KeyRound className="h-3 w-3" />
+                    {d.user?.email ? (isFr ? 'Réinitialiser' : 'Reset Login') : isFr ? 'Créer accès' : 'Set Login'}
+                  </button>
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+    </div>
+  );
+}
+
+export function ClientsPage() {
+  const { accessToken, locale } = useAuthStore();
+  const isFr = locale === 'fr-CA';
+  const [items, setItems] = useState<Array<{ id: string; name: string; billingNotes: string | null; _count: { jobs: number } }>>([]);
+  const [formOpen, setFormOpen] = useState(false);
+  const [q, setQ] = useState('');
+  const [name, setName] = useState('');
+  const [billingNotes, setBillingNotes] = useState('');
+
+  async function load() {
+    if (!accessToken) return;
+    const res = await apiFetch<{ items: typeof items }>('/api/v1/clients', { token: accessToken });
+    setItems(res.items);
+  }
+  useEffect(() => { void load(); }, [accessToken]);
+
+  async function createClient(e: FormEvent) {
+    e.preventDefault();
+    if (!accessToken) return;
+    await apiFetch('/api/v1/clients', { method: 'POST', token: accessToken, body: JSON.stringify({ name, billingNotes: billingNotes || null }) });
+    setName('');
+    setBillingNotes('');
+    setFormOpen(false);
+    await load();
+  }
+
+  const filtered = items.filter((c) => !q.trim() || c.name.toLowerCase().includes(q.toLowerCase()));
+
+  return (
+    <div className="space-y-5 max-w-6xl mx-auto">
+      <PageHeader
+        title={isFr ? 'Clients & Donneurs d’ordre' : 'Clients & Accounts'}
+        subtitle={isFr ? 'Répertoire clients avec notes de facturation et volume de travaux.' : 'Client directory with billing notes and job volume.'}
+        actionLabel={isFr ? 'Ajouter client' : 'Add Client'}
+        formOpen={formOpen}
+        onToggleForm={() => setFormOpen((v) => !v)}
+      />
+
+      <CollapsibleFormPanel
+        open={formOpen}
+        title={isFr ? 'Nouveau client' : 'Add New Client'}
+        onClose={() => setFormOpen(false)}
+      >
+        <form onSubmit={createClient} className="grid sm:grid-cols-3 gap-3 items-end">
+          <div>
+            <label className={fieldLabel}>{isFr ? 'Nom du client *' : 'Client name *'}</label>
+            <input required value={name} onChange={(e) => setName(e.target.value)} placeholder="Construction Demix" className={fieldInput} />
+          </div>
+          <div className="sm:col-span-2">
+            <label className={fieldLabel}>{isFr ? 'Notes de facturation' : 'Billing notes'}</label>
+            <input value={billingNotes} onChange={(e) => setBillingNotes(e.target.value)} placeholder="Net 30, PO required" className={fieldInput} />
+          </div>
+          <div className="sm:col-span-3 flex justify-end gap-2 pt-2 border-t border-[var(--border)]">
+            <button type="button" onClick={() => setFormOpen(false)} className={secondaryBtn}>{isFr ? 'Annuler' : 'Cancel'}</button>
+            <button type="submit" className={primaryBtn}>{isFr ? 'Enregistrer client' : 'Save Client'}</button>
+          </div>
+        </form>
+      </CollapsibleFormPanel>
+
+      <div className="rounded-2xl border border-[var(--border)] bg-[var(--surface)] overflow-hidden shadow-2xs">
+        <div className="p-3.5 border-b border-[var(--border)]">
+          <div className="relative max-w-sm">
+            <Search className="h-3.5 w-3.5 text-[var(--text-muted)] absolute left-3 top-2.5" />
+            <input value={q} onChange={(e) => setQ(e.target.value)} placeholder={isFr ? 'Rechercher un client…' : 'Search clients…'} className={`${fieldInput} pl-8`} />
+          </div>
+        </div>
+        <div className="overflow-x-auto">
+          <table className="w-full text-xs">
+            <thead>
+              <tr className="border-b border-[var(--border)] bg-[var(--bg)]/50 text-left text-[var(--text-muted)]">
+                <th className="p-3 font-semibold">{isFr ? 'Nom' : 'Name'}</th>
+                <th className="p-3 font-semibold">{isFr ? 'Travaux' : 'Jobs'}</th>
+                <th className="p-3 font-semibold">{isFr ? 'Notes de facturation' : 'Billing Notes'}</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-[var(--border)]">
+              {filtered.map((c) => (
+                <tr key={c.id} className="hover:bg-[var(--bg)]/40">
+                  <td className="p-3 font-semibold">{c.name}</td>
+                  <td className="p-3 font-mono">{c._count.jobs}</td>
+                  <td className="p-3 text-[var(--text-muted)]">{c.billingNotes ?? '—'}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </div>
+  );
+}

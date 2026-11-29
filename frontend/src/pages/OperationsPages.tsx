@@ -1,0 +1,1554 @@
+import { useEffect, useRef, useState, type FormEvent } from 'react';
+import maplibregl from 'maplibre-gl';
+import 'maplibre-gl/dist/maplibre-gl.css';
+import { Download, Printer, ExternalLink, Upload, CheckCircle2, FileText, ShieldCheck, Users, LogOut, Globe, Truck } from 'lucide-react';
+import { apiFetch, ApiClientError } from '../services/api/client.ts';
+import { useAuthStore } from '../stores/authStore.ts';
+import { StatusBadge } from '../components/ui/StatusBadge.tsx';
+import {
+  CollapsibleFormPanel,
+  fieldInput,
+  fieldLabel,
+  fieldSelect,
+  KpiStrip,
+  PageHeader,
+  primaryBtn,
+  secondaryBtn,
+} from '../components/ui/WorkspacePrimitives.tsx';
+
+const apiBase = (import.meta.env.VITE_API_BASE_URL as string | undefined) ?? 'http://localhost:5000';
+const SERVICE_TYPES = ['Excavation', 'Asphalte/Planage', 'Béton liquide', 'Gros calibre', 'Double', 'Neige', 'Transport général'];
+const MAINTENANCE_TYPES = [
+  'Preventive Inspection (SAAQ)',
+  'Brake Service',
+  'Engine / Transmission',
+  'Tire Replacement',
+  'Hydraulic System',
+  'Electrical',
+  'Body / Frame',
+  'Other',
+];
+const WEATHER_CONDITIONS = ['Snowfall / Chute de neige', 'Freezing Rain / Verglas', 'Blizzard / Tempête', 'Black Ice / Glace noire', 'Clear / Follow-up'];
+
+// ── 1. Client Portal & Client Requests (§9) ────────────────────────────────
+interface ClientRequestItem {
+  id: string;
+  companyName: string;
+  contactName: string;
+  serviceType: string;
+  requestedDate: string;
+  requestedTime: string | null;
+  location: string;
+  details: string | null;
+  status: string;
+  availabilityNote: string | null;
+  dispatcherResponse: string | null;
+}
+
+export function ClientRequestsPage({ portal = false }: { portal?: boolean }) {
+  const { accessToken, user, locale, setLocale, clearSession } = useAuthStore();
+  const fr = locale === 'fr-CA';
+  const [items, setItems] = useState<ClientRequestItem[]>([]);
+  const [clients, setClients] = useState<Array<{ id: string; name: string }>>([]);
+  const [formOpen, setFormOpen] = useState(portal);
+  const [statusFilter, setStatusFilter] = useState('');
+  const [error, setError] = useState('');
+  const [toast, setToast] = useState('');
+  const [form, setForm] = useState({
+    companyName: '',
+    contactName: '',
+    phone: '',
+    email: '',
+    serviceType: SERVICE_TYPES[0]!,
+    requestedDate: new Date().toISOString().slice(0, 10),
+    requestedTime: '07:00',
+    location: '',
+    googleMapsUrl: '',
+    details: '',
+  });
+  const [notesById, setNotesById] = useState<Record<string, { availabilityNote: string; dispatcherResponse: string }>>({});
+
+  const staff = Boolean(user?.abilities?.includes('manage_client_requests'));
+
+  const load = () => {
+    if (!accessToken) return;
+    void apiFetch<{ items: ClientRequestItem[] }>('/api/v1/client-requests', { token: accessToken })
+      .then((r) => setItems(r.items))
+      .catch((e: Error) => setError(e.message));
+    if (staff) {
+      void apiFetch<{ items: Array<{ id: string; name: string }> }>('/api/v1/clients', { token: accessToken })
+        .then((r) => setClients(r.items))
+        .catch(() => undefined);
+    }
+  };
+  useEffect(() => { load(); }, [accessToken]);
+
+  async function submit(e: FormEvent) {
+    e.preventDefault();
+    if (!accessToken) return;
+    setError('');
+    try {
+      await apiFetch('/api/v1/client-requests', {
+        method: 'POST',
+        token: accessToken,
+        body: JSON.stringify({
+          ...form,
+          phone: form.phone || null,
+          email: form.email || null,
+          requestedTime: form.requestedTime || null,
+          googleMapsUrl: form.googleMapsUrl || null,
+          details: form.details || null,
+        }),
+      });
+      setForm({ ...form, location: '', googleMapsUrl: '', details: '' });
+      setToast(fr ? 'Demande soumise.' : 'Service request submitted.');
+      if (!portal) setFormOpen(false);
+      load();
+    } catch (x) {
+      setError(x instanceof Error ? x.message : 'Submit failed');
+    }
+  }
+
+  async function updateReq(item: ClientRequestItem, status?: string) {
+    if (!accessToken) return;
+    const notes = notesById[item.id];
+    await apiFetch(`/api/v1/client-requests/${item.id}`, {
+      method: 'PATCH',
+      token: accessToken,
+      body: JSON.stringify({
+        ...(status ? { status } : {}),
+        ...(notes ? { availabilityNote: notes.availabilityNote || null, dispatcherResponse: notes.dispatcherResponse || null } : {}),
+      }),
+    });
+    setToast(fr ? 'Demande mise à jour.' : 'Request updated.');
+    load();
+  }
+
+  async function convertToJob(item: ClientRequestItem) {
+    if (!accessToken) return;
+    setError('');
+    try {
+      const job = await apiFetch<{ jobNumber: string }>(`/api/v1/client-requests/${item.id}/convert`, {
+        method: 'POST',
+        token: accessToken,
+        body: JSON.stringify({
+          title: `${item.companyName} - ${item.serviceType}`,
+          jobType: item.serviceType || 'Excavation',
+          priority: 'medium',
+          truckQuantity: 1,
+          billingMethod: 'by_hour',
+          instructions: item.details,
+        }),
+      });
+      setToast(fr ? `Converti en travail ${job.jobNumber}.` : `Converted to job ${job.jobNumber}.`);
+      load();
+    } catch (x) {
+      setError(x instanceof Error ? x.message : 'Convert failed');
+    }
+  }
+
+  const filtered = items.filter((i) => !statusFilter || i.status === statusFilter);
+
+  return (
+    <div className={portal ? 'min-h-screen bg-[#F8FAFC]' : ''}>
+      {portal && (
+        <header className="sticky top-0 z-30 bg-[#0F172A] text-white px-6 h-14 flex items-center justify-between border-b border-white/10 shadow-sm">
+          <div className="flex items-center gap-2.5">
+            <div className="h-8 w-8 rounded-lg bg-[#2563EB] flex items-center justify-center">
+              <Truck className="h-4 w-4 text-[#F59E0B]" />
+            </div>
+            <div className="leading-tight">
+              <div className="text-sm font-extrabold tracking-wide">DP <span className="text-[#60A5FA]">FLEETCORE</span></div>
+              <div className="text-[10px] text-slate-400">{fr ? 'Portail Client' : 'Client Portal'} · {user?.displayName}</div>
+            </div>
+          </div>
+          <div className="flex items-center gap-2">
+            <button type="button" onClick={() => setLocale(fr ? 'en-CA' : 'fr-CA')} className="px-2.5 py-1.5 rounded-lg bg-white/10 hover:bg-white/15 text-xs font-semibold flex items-center gap-1 cursor-pointer">
+              <Globe className="h-3.5 w-3.5" /> {fr ? 'EN' : 'FR'}
+            </button>
+            <button type="button" onClick={() => clearSession()} className="px-3 py-1.5 rounded-lg bg-white/10 hover:bg-red-500/25 text-xs font-semibold flex items-center gap-1.5 cursor-pointer">
+              <LogOut className="h-3.5 w-3.5" /> {fr ? 'Déconnexion' : 'Sign out'}
+            </button>
+          </div>
+        </header>
+      )}
+    <div className={`space-y-5 max-w-7xl mx-auto ${portal ? 'p-6' : ''}`}>
+      <PageHeader
+        title={portal ? (fr ? 'Portail client' : 'Client Portal') : fr ? 'Demandes clients' : 'Client Requests'}
+        subtitle={fr ? 'Réception, réponse du répartiteur et conversion directe en travail.' : 'Review incoming service requests, respond, and convert directly into dispatch jobs.'}
+        actionLabel={fr ? 'Nouvelle demande' : 'New Request'}
+        formOpen={formOpen}
+        onToggleForm={() => setFormOpen((v) => !v)}
+      />
+
+      <KpiStrip
+        items={[
+          { label: fr ? 'Total' : 'Total Requests', value: items.length },
+          { label: fr ? 'Nouvelles' : 'New', value: items.filter((i) => i.status === 'new').length },
+          { label: fr ? 'Révisées' : 'Reviewed', value: items.filter((i) => i.status === 'reviewed').length },
+          { label: fr ? 'Converties en travail' : 'Converted to Jobs', value: items.filter((i) => i.status === 'converted').length },
+        ]}
+      />
+
+      <CollapsibleFormPanel
+        open={formOpen}
+        title={fr ? 'Soumettre une demande de service' : 'Submit Service Request'}
+        onClose={() => setFormOpen(false)}
+      >
+        <form onSubmit={submit} className="grid gap-3.5 sm:grid-cols-3">
+          {staff && clients.length > 0 && (
+            <div>
+              <label className={fieldLabel}>{fr ? 'Remplissage rapide client' : 'Quick-fill from Client'}</label>
+              <select
+                className={fieldSelect}
+                value=""
+                onChange={(e) => {
+                  const cl = clients.find((c) => c.id === e.target.value);
+                  if (cl) setForm({ ...form, companyName: cl.name });
+                }}
+              >
+                <option value="">{fr ? '— Sélectionner client existant —' : '— Select existing client —'}</option>
+                {clients.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
+              </select>
+            </div>
+          )}
+          <div>
+            <label className={fieldLabel}>{fr ? 'Entreprise *' : 'Company *'}</label>
+            <input required className={fieldInput} value={form.companyName} onChange={(e) => setForm({ ...form, companyName: e.target.value })} />
+          </div>
+          <div>
+            <label className={fieldLabel}>{fr ? 'Nom du contact *' : 'Contact name *'}</label>
+            <input required className={fieldInput} value={form.contactName} onChange={(e) => setForm({ ...form, contactName: e.target.value })} />
+          </div>
+          <div>
+            <label className={fieldLabel}>{fr ? 'Type de service *' : 'Service type *'}</label>
+            <select className={fieldSelect} value={form.serviceType} onChange={(e) => setForm({ ...form, serviceType: e.target.value })}>
+              {SERVICE_TYPES.map((s) => <option key={s} value={s}>{s}</option>)}
+            </select>
+          </div>
+          <div>
+            <label className={fieldLabel}>{fr ? 'Téléphone' : 'Phone'}</label>
+            <input className={fieldInput} value={form.phone} onChange={(e) => setForm({ ...form, phone: e.target.value })} />
+          </div>
+          <div>
+            <label className={fieldLabel}>{fr ? 'Courriel' : 'Email'}</label>
+            <input type="email" className={fieldInput} value={form.email} onChange={(e) => setForm({ ...form, email: e.target.value })} />
+          </div>
+          <div>
+            <label className={fieldLabel}>{fr ? 'Date demandée *' : 'Requested date *'}</label>
+            <input type="date" required className={fieldInput} value={form.requestedDate} onChange={(e) => setForm({ ...form, requestedDate: e.target.value })} />
+          </div>
+          <div>
+            <label className={fieldLabel}>{fr ? 'Heure' : 'Time'}</label>
+            <input type="time" className={fieldInput} value={form.requestedTime} onChange={(e) => setForm({ ...form, requestedTime: e.target.value })} />
+          </div>
+          <div>
+            <label className={fieldLabel}>{fr ? 'Lieu / Chantier *' : 'Location / Site *'}</label>
+            <input required className={fieldInput} value={form.location} onChange={(e) => setForm({ ...form, location: e.target.value })} />
+          </div>
+          <div className="sm:col-span-3">
+            <label className={fieldLabel}>Google Maps URL</label>
+            <input type="url" className={fieldInput} value={form.googleMapsUrl} onChange={(e) => setForm({ ...form, googleMapsUrl: e.target.value })} placeholder="https://maps.google.com/..." />
+          </div>
+          <div className="sm:col-span-3">
+            <label className={fieldLabel}>{fr ? 'Détails & instructions' : 'Details & instructions'}</label>
+            <textarea className={fieldInput} rows={2} value={form.details} onChange={(e) => setForm({ ...form, details: e.target.value })} />
+          </div>
+          <div className="sm:col-span-3 flex justify-end gap-2 pt-2 border-t border-[var(--border)]">
+            <button type="button" onClick={() => setFormOpen(false)} className={secondaryBtn}>{fr ? 'Annuler' : 'Cancel'}</button>
+            <button type="submit" className={primaryBtn}>{fr ? 'Envoyer la demande' : 'Submit Request'}</button>
+          </div>
+        </form>
+      </CollapsibleFormPanel>
+
+      {toast && <div className="rounded-xl bg-emerald-50 border border-emerald-200 px-4 py-2.5 text-xs text-emerald-800">{toast}</div>}
+      {error && <div className="rounded-xl bg-red-50 border border-red-200 px-4 py-2.5 text-xs text-red-700">{error}</div>}
+
+      <div className="flex items-center gap-2">
+        <select value={statusFilter} onChange={(e) => setStatusFilter(e.target.value)} className={`${fieldSelect} w-auto min-w-[160px]`}>
+          <option value="">{fr ? 'Tous les statuts' : 'All statuses'}</option>
+          <option value="new">new</option>
+          <option value="reviewed">reviewed</option>
+          <option value="converted">converted</option>
+          <option value="closed">closed</option>
+        </select>
+      </div>
+
+      <div className="space-y-3">
+        {filtered.map((item) => {
+          const curNotes = notesById[item.id] ?? { availabilityNote: item.availabilityNote ?? '', dispatcherResponse: item.dispatcherResponse ?? '' };
+          return (
+            <article key={item.id} className="rounded-2xl border border-[var(--border)] bg-[var(--surface)] p-4 text-xs space-y-3 shadow-2xs">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <strong className="text-sm">{item.companyName} · {item.serviceType}</strong>
+                  <div className="text-[var(--text-muted)]">{item.contactName} · {item.requestedDate.slice(0, 10)} {item.requestedTime ?? ''} · {item.location}</div>
+                </div>
+                <StatusBadge status={(item.status ?? 'new').toUpperCase()} locale={locale} />
+              </div>
+              {item.details && <p className="text-[var(--text-muted)]">{item.details}</p>}
+              {staff && (
+                <div className="grid sm:grid-cols-2 gap-2.5 pt-2.5 border-t border-[var(--border)]">
+                  <input className={fieldInput} placeholder={fr ? 'Note de disponibilité' : 'Availability note'} value={curNotes.availabilityNote} onChange={(e) => setNotesById({ ...notesById, [item.id]: { ...curNotes, availabilityNote: e.target.value } })} />
+                  <input className={fieldInput} placeholder={fr ? 'Réponse du répartiteur' : 'Dispatcher response'} value={curNotes.dispatcherResponse} onChange={(e) => setNotesById({ ...notesById, [item.id]: { ...curNotes, dispatcherResponse: e.target.value } })} />
+                  <div className="sm:col-span-2 flex flex-wrap gap-2">
+                    <button type="button" className={secondaryBtn} onClick={() => void updateReq(item)}>{fr ? 'Sauver notes' : 'Save Notes'}</button>
+                    {item.status === 'new' && <button type="button" className={primaryBtn} onClick={() => void updateReq(item, 'reviewed')}>{fr ? 'Marquer révisée' : 'Mark Reviewed'}</button>}
+                    {['new', 'reviewed'].includes(item.status) && (
+                      <button type="button" className="rounded-xl bg-emerald-600 px-3.5 py-2 text-xs font-semibold text-white cursor-pointer" onClick={() => void convertToJob(item)}>
+                        {fr ? 'Convertir en travail' : 'Convert to Job'}
+                      </button>
+                    )}
+                    {item.status === 'reviewed' && <button type="button" className="px-3 py-2 rounded-xl border border-red-300 text-red-600 cursor-pointer" onClick={() => void updateReq(item, 'closed')}>{fr ? 'Fermer' : 'Close'}</button>}
+                  </div>
+                </div>
+              )}
+            </article>
+          );
+        })}
+      </div>
+    </div>
+    </div>
+  );
+}
+
+// ── 2. Bills Management — Job / Gas / Other (§8) ───────────────────────────
+interface BillItem {
+  id: string;
+  billDate: string;
+  vendor: string | null;
+  billNumber: string | null;
+  billType: string;
+  amount: string | null;
+  litres: string | null;
+  quantityValue: string | null;
+  quantityUnit: string | null;
+  status: string;
+  rejectionReason: string | null;
+  filePath: string | null;
+}
+
+export function BillsPage({ category }: { category: 'job' | 'gas' | 'other' }) {
+  const { accessToken, user, locale } = useAuthStore();
+  const fr = locale === 'fr-CA';
+  const canOverride = Boolean(user?.abilities?.includes('override_financial_records'));
+  const [items, setItems] = useState<BillItem[]>([]);
+  const [jobs, setJobs] = useState<Array<{ id: string; jobNumber: string; title: string | null }>>([]);
+  const [drivers, setDrivers] = useState<Array<{ id: string; fullName: string }>>([]);
+  const [trucks, setTrucks] = useState<Array<{ id: string; unitNumber: string; plate: string }>>([]);
+  const [formOpen, setFormOpen] = useState(false);
+  const [statusFilter, setStatusFilter] = useState('');
+  const [file, setFile] = useState<File | null>(null);
+  const [error, setError] = useState('');
+  const [form, setForm] = useState({
+    jobId: '',
+    driverId: '',
+    vehicleId: '',
+    billType: category === 'job' ? 'by_hour' : category === 'gas' ? 'gas' : 'toll',
+    jobBillMode: category === 'job' ? 'by_hour' : '',
+    billNumber: '',
+    billDate: new Date().toISOString().slice(0, 10),
+    vendor: '',
+    amount: '',
+    quantityValue: '',
+    quantityUnit: category === 'job' ? 'hours' : '',
+    litres: '',
+    cardType: 'SuperPass',
+    cardNumber: '',
+    paidBridge: false,
+    notes: '',
+  });
+
+  const load = () => {
+    if (!accessToken) return;
+    void Promise.all([
+      apiFetch<{ items: BillItem[] }>(`/api/v1/bills?category=${category}`, { token: accessToken }),
+      apiFetch<{ items: typeof jobs }>('/api/v1/jobs', { token: accessToken }),
+      apiFetch<{ items: typeof drivers }>('/api/v1/drivers', { token: accessToken }),
+      apiFetch<{ items: typeof trucks }>('/api/v1/trucks', { token: accessToken }),
+    ])
+      .then(([b, j, d, t]) => {
+        setItems(b.items);
+        setJobs(j.items);
+        setDrivers(d.items);
+        setTrucks(t.items);
+      })
+      .catch((e: Error) => setError(e.message));
+  };
+  useEffect(() => {
+    setForm((f) => ({
+      ...f,
+      billType: category === 'job' ? 'by_hour' : category === 'gas' ? 'gas' : 'toll',
+      jobBillMode: category === 'job' ? 'by_hour' : '',
+      quantityUnit: category === 'job' ? 'hours' : '',
+    }));
+    load();
+  }, [accessToken, category]);
+
+  async function submit(e: FormEvent) {
+    e.preventDefault();
+    if (!accessToken) return;
+    setError('');
+    const nullable = (v: string) => v || null;
+    try {
+      const created = await apiFetch<{ id: string }>('/api/v1/bills', {
+        method: 'POST',
+        token: accessToken,
+        body: JSON.stringify({
+          receiptCategory: category,
+          billType: form.billType,
+          jobBillMode: category === 'job' ? form.jobBillMode : null,
+          jobId: nullable(form.jobId),
+          driverId: nullable(form.driverId),
+          vehicleId: nullable(form.vehicleId),
+          billNumber: nullable(form.billNumber),
+          billDate: form.billDate,
+          vendor: nullable(form.vendor),
+          amount: nullable(form.amount),
+          quantityValue: nullable(form.quantityValue),
+          quantityUnit: nullable(form.quantityUnit),
+          litres: nullable(form.litres),
+          cardType: category === 'gas' ? nullable(form.cardType) : null,
+          cardNumber: category === 'gas' ? nullable(form.cardNumber) : null,
+          paidBridge: category === 'other' ? form.paidBridge : false,
+          notes: nullable(form.notes),
+        }),
+      });
+      if (file) {
+        const fd = new FormData();
+        fd.append('file', file);
+        await fetch(`${apiBase}/api/v1/bills/${created.id}/upload`, {
+          method: 'POST',
+          credentials: 'include',
+          headers: { Authorization: `Bearer ${accessToken}` },
+          body: fd,
+        });
+        setFile(null);
+      }
+      setFormOpen(false);
+      load();
+    } catch (x) {
+      setError(x instanceof Error ? x.message : 'Save failed');
+    }
+  }
+
+  async function review(id: string, action: 'approve' | 'reject' | 'reopen') {
+    if (!accessToken) return;
+    const reason = action === 'approve' ? null : window.prompt(fr ? 'Raison obligatoire :' : 'Reason (required):');
+    if (action !== 'approve' && !reason) return;
+    try {
+      await apiFetch(`/api/v1/bills/${id}/${action}`, { method: 'POST', token: accessToken, body: JSON.stringify({ reason }) });
+      load();
+    } catch (x) {
+      setError(x instanceof ApiClientError ? `${x.code}: ${x.messageKey}` : 'Action failed');
+    }
+  }
+
+  async function viewReceipt(billId: string) {
+    if (!accessToken) return;
+    const res = await fetch(`${apiBase}/api/v1/bills/${billId}/file`, {
+      credentials: 'include',
+      headers: { Authorization: `Bearer ${accessToken}` },
+    });
+    if (!res.ok) return;
+    const blob = await res.blob();
+    const url = URL.createObjectURL(blob);
+    window.open(url, '_blank', 'noopener,noreferrer');
+  }
+
+  const totalAmount = items.reduce((s, b) => s + Number(b.amount ?? 0), 0);
+  const filtered = items.filter((b) => !statusFilter || b.status === statusFilter);
+
+  return (
+    <div className="space-y-5 max-w-7xl mx-auto">
+      <PageHeader
+        title={category === 'job' ? (fr ? 'Factures de travail' : 'Job Bills') : category === 'gas' ? (fr ? 'Factures de carburant' : 'Gas Bills') : fr ? 'Autres factures' : 'Other Bills'}
+        subtitle={fr ? 'Vérification, approbation/rejet avec journal d’audit et pièces jointes sécurisées.' : 'Audit-logged bill review with secure receipt attachments and financial lock protection.'}
+        actionLabel={fr ? 'Nouvelle facture' : 'Record Bill'}
+        formOpen={formOpen}
+        onToggleForm={() => setFormOpen((v) => !v)}
+      />
+
+      <KpiStrip
+        items={[
+          { label: fr ? 'Total factures' : 'Total Bills', value: items.length },
+          { label: fr ? 'En attente' : 'Submitted', value: items.filter((b) => b.status === 'submitted').length },
+          { label: fr ? 'Approuvées' : 'Approved', value: items.filter((b) => b.status === 'approved').length },
+          { label: fr ? 'Montant total' : 'Total Amount', value: `$${totalAmount.toFixed(2)}` },
+        ]}
+      />
+
+      <CollapsibleFormPanel
+        open={formOpen}
+        title={fr ? 'Enregistrer une facture' : 'Record New Bill'}
+        onClose={() => setFormOpen(false)}
+      >
+        <form onSubmit={submit} className="grid gap-3.5 sm:grid-cols-4">
+          <div>
+            <label className={fieldLabel}>{fr ? 'Travail' : 'Job'}</label>
+            <select className={fieldSelect} value={form.jobId} onChange={(e) => setForm({ ...form, jobId: e.target.value })}>
+              <option value="">—</option>
+              {jobs.map((j) => <option key={j.id} value={j.id}>{j.jobNumber} · {j.title}</option>)}
+            </select>
+          </div>
+          <div>
+            <label className={fieldLabel}>{fr ? 'Chauffeur' : 'Driver'}</label>
+            <select className={fieldSelect} value={form.driverId} onChange={(e) => setForm({ ...form, driverId: e.target.value })}>
+              <option value="">—</option>
+              {drivers.map((d) => <option key={d.id} value={d.id}>{d.fullName}</option>)}
+            </select>
+          </div>
+          <div>
+            <label className={fieldLabel}>{fr ? 'Véhicule' : 'Vehicle'}</label>
+            <select className={fieldSelect} value={form.vehicleId} onChange={(e) => setForm({ ...form, vehicleId: e.target.value })}>
+              <option value="">—</option>
+              {trucks.map((t) => <option key={t.id} value={t.id}>{t.unitNumber} ({t.plate})</option>)}
+            </select>
+          </div>
+          <div>
+            <label className={fieldLabel}>{fr ? 'Date *' : 'Bill Date *'}</label>
+            <input type="date" required className={fieldInput} value={form.billDate} onChange={(e) => setForm({ ...form, billDate: e.target.value })} />
+          </div>
+          <div>
+            <label className={fieldLabel}>{fr ? '# Facture' : 'Bill #'}</label>
+            <input className={fieldInput} value={form.billNumber} onChange={(e) => setForm({ ...form, billNumber: e.target.value })} />
+          </div>
+          <div>
+            <label className={fieldLabel}>{fr ? 'Fournisseur / Client' : 'Vendor / Client'}</label>
+            <input className={fieldInput} value={form.vendor} onChange={(e) => setForm({ ...form, vendor: e.target.value })} />
+          </div>
+          <div>
+            <label className={fieldLabel}>{fr ? 'Montant (CAD)' : 'Amount (CAD)'}</label>
+            <input className={fieldInput} value={form.amount} onChange={(e) => setForm({ ...form, amount: e.target.value })} placeholder="0.00" />
+          </div>
+          {category === 'job' && (
+            <>
+              <div>
+                <label className={fieldLabel}>Mode</label>
+                <select className={fieldSelect} value={form.jobBillMode} onChange={(e) => setForm({ ...form, jobBillMode: e.target.value, billType: e.target.value, quantityUnit: e.target.value === 'by_hour' ? 'hours' : e.target.value === 'by_ton' ? 'tons' : 'voyages' })}>
+                  <option value="by_hour">By Hour</option>
+                  <option value="by_ton">By Ton</option>
+                  <option value="voyage">A Voyage</option>
+                </select>
+              </div>
+              <div>
+                <label className={fieldLabel}>{fr ? 'Quantité' : 'Quantity'}</label>
+                <input className={fieldInput} value={form.quantityValue} onChange={(e) => setForm({ ...form, quantityValue: e.target.value })} />
+              </div>
+            </>
+          )}
+          {category === 'gas' && (
+            <>
+              <div>
+                <label className={fieldLabel}>Litres</label>
+                <input className={fieldInput} value={form.litres} onChange={(e) => setForm({ ...form, litres: e.target.value })} />
+              </div>
+              <div>
+                <label className={fieldLabel}>{fr ? 'Carte' : 'Card Type'}</label>
+                <select className={fieldSelect} value={form.cardType} onChange={(e) => setForm({ ...form, cardType: e.target.value })}>
+                  {['SuperPass', 'PETRO', 'AMEX', 'VISA', 'TD VISA', 'MasterCard', 'Cash', 'Other'].map((c) => <option key={c} value={c}>{c}</option>)}
+                </select>
+              </div>
+              <div>
+                <label className={fieldLabel}>{fr ? '# Carte' : 'Card #'}</label>
+                <input className={fieldInput} value={form.cardNumber} onChange={(e) => setForm({ ...form, cardNumber: e.target.value })} />
+              </div>
+            </>
+          )}
+          {category === 'other' && (
+            <>
+              <div>
+                <label className={fieldLabel}>Type</label>
+                <select className={fieldSelect} value={form.billType} onChange={(e) => setForm({ ...form, billType: e.target.value })}>
+                  <option value="toll">Pont / Péage</option>
+                  <option value="parking">Parking</option>
+                  <option value="repair">Repair</option>
+                  <option value="material">Material</option>
+                  <option value="other">Other</option>
+                </select>
+              </div>
+              <label className="flex items-center gap-2 pt-5 text-xs">
+                <input type="checkbox" checked={form.paidBridge} onChange={(e) => setForm({ ...form, paidBridge: e.target.checked })} />
+                <span>Pont / Péage</span>
+              </label>
+            </>
+          )}
+          <div>
+            <label className={fieldLabel}>{fr ? 'Reçu (Image/PDF)' : 'Receipt (Image/PDF)'}</label>
+            <input type="file" accept="image/*,application/pdf" className="text-xs" onChange={(e) => setFile(e.target.files?.[0] ?? null)} />
+          </div>
+          <div className="sm:col-span-4 flex justify-end gap-2 pt-2 border-t border-[var(--border)]">
+            <button type="button" onClick={() => setFormOpen(false)} className={secondaryBtn}>{fr ? 'Annuler' : 'Cancel'}</button>
+            <button type="submit" className={primaryBtn}>{fr ? 'Enregistrer la facture' : 'Save Bill'}</button>
+          </div>
+        </form>
+      </CollapsibleFormPanel>
+
+      {error && <p className="text-xs text-red-600">{error}</p>}
+
+      <div className="rounded-2xl border border-[var(--border)] bg-[var(--surface)] overflow-hidden shadow-2xs">
+        <div className="p-3.5 border-b border-[var(--border)] flex items-center justify-between">
+          <select value={statusFilter} onChange={(e) => setStatusFilter(e.target.value)} className={`${fieldSelect} w-auto min-w-[160px]`}>
+            <option value="">{fr ? 'Tous les statuts' : 'All statuses'}</option>
+            <option value="submitted">submitted</option>
+            <option value="approved">approved</option>
+            <option value="rejected">rejected</option>
+          </select>
+          <span className="text-xs text-[var(--text-muted)]">{filtered.length} {fr ? 'factures' : 'bills'}</span>
+        </div>
+        <div className="overflow-x-auto">
+          <table className="w-full text-xs">
+            <thead>
+              <tr className="border-b border-[var(--border)] bg-[var(--bg)]/50 text-left text-[var(--text-muted)]">
+                <th className="p-3 font-semibold">Date</th>
+                <th className="p-3 font-semibold">Type</th>
+                <th className="p-3 font-semibold">{fr ? 'Fournisseur' : 'Vendor'}</th>
+                <th className="p-3 font-semibold">#</th>
+                <th className="p-3 font-semibold">{fr ? 'Montant / Qté' : 'Amount / Qty'}</th>
+                <th className="p-3 font-semibold">Status</th>
+                <th className="p-3 text-right font-semibold">Actions</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-[var(--border)]">
+              {filtered.map((item) => (
+                <tr key={item.id} className="hover:bg-[var(--bg)]/40">
+                  <td className="p-3 font-mono">{item.billDate.slice(0, 10)}</td>
+                  <td className="p-3">{item.billType}</td>
+                  <td className="p-3">{item.vendor ?? '—'}</td>
+                  <td className="p-3 font-mono">{item.billNumber ?? '—'}</td>
+                  <td className="p-3 font-mono">
+                    {item.amount ? `$${item.amount}` : '—'}
+                    {item.litres ? ` · ${item.litres} L` : ''}
+                    {item.quantityValue ? ` · ${item.quantityValue} ${item.quantityUnit ?? ''}` : ''}
+                  </td>
+                  <td className="p-3">
+                    <StatusBadge status={(item.status ?? 'submitted').toUpperCase()} locale={locale} />
+                    {item.rejectionReason && <div className="text-[10px] text-red-600 mt-0.5">{item.rejectionReason}</div>}
+                  </td>
+                  <td className="p-3 text-right space-x-1.5 whitespace-nowrap">
+                    {item.filePath && (
+                      <button type="button" onClick={() => void viewReceipt(item.id)} className="px-2.5 py-1 rounded-lg border border-[var(--border)] cursor-pointer">
+                        <FileText className="h-3 w-3 inline mr-1" />{fr ? 'Reçu' : 'File'}
+                      </button>
+                    )}
+                    {item.status === 'submitted' && (
+                      <>
+                        <button type="button" onClick={() => void review(item.id, 'approve')} className="px-2.5 py-1 rounded-lg bg-emerald-600 text-white cursor-pointer">{fr ? 'Approuver' : 'Approve'}</button>
+                        <button type="button" onClick={() => void review(item.id, 'reject')} className="px-2.5 py-1 rounded-lg border border-red-300 text-red-600 cursor-pointer">{fr ? 'Rejeter' : 'Reject'}</button>
+                      </>
+                    )}
+                    {item.status !== 'submitted' && canOverride && (
+                      <button type="button" onClick={() => void review(item.id, 'reopen')} className="px-2.5 py-1 rounded-lg border border-amber-400 text-amber-600 cursor-pointer">Override Reopen</button>
+                    )}
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+// ── 3. Weekly Timesheets Staff Review (§7) ─────────────────────────────────
+interface WeeklySheetRow {
+  id: string;
+  weekStart: string;
+  weekEnd: string;
+  status: string;
+  totalNetWorkSec: number;
+  totalTravelSec: number;
+  adjustmentNotes: string | null;
+  driver: { id: string; fullName: string };
+  days: Array<{ id: string; date: string; dayName: string | null; firstStart: string | null; lastFinish: string | null; breakSec: number; netWorkSec: number; travelSec: number; observations: string | null }>;
+}
+
+export function WeeklyTimesheetsPage() {
+  const { accessToken, user, locale } = useAuthStore();
+  const fr = locale === 'fr-CA';
+  const canOverride = Boolean(user?.abilities?.includes('override_financial_records'));
+  const [items, setItems] = useState<WeeklySheetRow[]>([]);
+  const [drivers, setDrivers] = useState<Array<{ id: string; fullName: string }>>([]);
+  const [formOpen, setFormOpen] = useState(false);
+  const [buildDriverId, setBuildDriverId] = useState('');
+  const [buildDate, setBuildDate] = useState(() => new Date().toISOString().slice(0, 10));
+  const [error, setError] = useState('');
+
+  const load = () => {
+    if (!accessToken) return;
+    void Promise.all([
+      apiFetch<{ items: WeeklySheetRow[] }>('/api/v1/weekly-timesheets', { token: accessToken }),
+      apiFetch<{ items: typeof drivers }>('/api/v1/drivers', { token: accessToken }),
+    ])
+      .then(([w, d]) => {
+        setItems(w.items);
+        setDrivers(d.items);
+        if (!buildDriverId && d.items[0]) setBuildDriverId(d.items[0].id);
+      })
+      .catch((e: Error) => setError(e.message));
+  };
+  useEffect(() => { load(); }, [accessToken]);
+
+  async function buildWeek(e: FormEvent) {
+    e.preventDefault();
+    if (!accessToken || !buildDriverId) return;
+    await apiFetch('/api/v1/weekly-timesheets/build', { method: 'POST', token: accessToken, body: JSON.stringify({ driverId: buildDriverId, date: buildDate }) });
+    setFormOpen(false);
+    load();
+  }
+
+  async function act(id: string, action: 'review' | 'adjust' | 'approve' | 'reject' | 'paid' | 'close' | 'reopen') {
+    if (!accessToken) return;
+    const needsNote = ['adjust', 'reject', 'reopen'].includes(action);
+    const notes = needsNote ? window.prompt(fr ? 'Notes / Raison obligatoire :' : 'Notes / Reason (required):') : null;
+    if (needsNote && !notes) return;
+    try {
+      await apiFetch(`/api/v1/weekly-timesheets/${id}/${action}`, {
+        method: 'POST',
+        token: accessToken,
+        body: JSON.stringify({ notes, adjustmentNotes: action === 'adjust' ? notes : null }),
+      });
+      load();
+    } catch (x) {
+      setError(x instanceof ApiClientError ? `${x.code}: ${x.messageKey}` : 'Transition failed');
+    }
+  }
+
+  return (
+    <div className="space-y-5 max-w-7xl mx-auto">
+      <PageHeader
+        title={fr ? 'Feuilles de temps hebdomadaires' : 'Weekly Timesheets'}
+        subtitle={fr ? 'Révision, ajustements, approbation et paiement (cycle 8 états).' : 'Review, adjust, approve, mark paid, and close weekly driver timesheets.'}
+        actionLabel={fr ? 'Générer semaine' : 'Build Week'}
+        formOpen={formOpen}
+        onToggleForm={() => setFormOpen((v) => !v)}
+      />
+
+      <CollapsibleFormPanel
+        open={formOpen}
+        title={fr ? 'Générer / Reconstruire une feuille hebdomadaire' : 'Build / Refresh Weekly Timesheet'}
+        onClose={() => setFormOpen(false)}
+      >
+        <form onSubmit={buildWeek} className="grid sm:grid-cols-3 gap-3 items-end">
+          <div>
+            <label className={fieldLabel}>{fr ? 'Chauffeur *' : 'Driver *'}</label>
+            <select className={fieldSelect} value={buildDriverId} onChange={(e) => setBuildDriverId(e.target.value)}>
+              {drivers.map((d) => <option key={d.id} value={d.id}>{d.fullName}</option>)}
+            </select>
+          </div>
+          <div>
+            <label className={fieldLabel}>{fr ? 'Date de référence' : 'Reference date'}</label>
+            <input type="date" className={fieldInput} value={buildDate} onChange={(e) => setBuildDate(e.target.value)} />
+          </div>
+          <div className="flex gap-2">
+            <button type="submit" className={primaryBtn}>{fr ? 'Générer' : 'Build Week'}</button>
+            <button type="button" onClick={() => setFormOpen(false)} className={secondaryBtn}>{fr ? 'Annuler' : 'Cancel'}</button>
+          </div>
+        </form>
+      </CollapsibleFormPanel>
+
+      {error && <p className="text-xs text-red-600">{error}</p>}
+      <div className="space-y-3">
+        {items.map((w) => {
+          const st = (w.status ?? 'draft').toLowerCase();
+          return (
+            <div key={w.id} className="rounded-2xl border border-[var(--border)] bg-[var(--surface)] p-4 text-xs space-y-3 shadow-2xs">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <strong className="text-sm">{w.driver.fullName}</strong> · <span className="font-mono">{w.weekStart.slice(0, 10)} → {w.weekEnd.slice(0, 10)}</span>
+                  <div className="font-mono text-[var(--text-muted)]">
+                    Work: {(w.totalNetWorkSec / 3600).toFixed(2)}h · Travel: {(w.totalTravelSec / 3600).toFixed(2)}h
+                  </div>
+                </div>
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <StatusBadge status={st.toUpperCase()} locale={locale} />
+                  {st === 'submitted' && <button type="button" className={primaryBtn} onClick={() => void act(w.id, 'review')}>{fr ? 'Réviser' : 'Under Review'}</button>}
+                  {['under_review', 'adjusted'].includes(st) && (
+                    <>
+                      <button type="button" className={secondaryBtn} onClick={() => void act(w.id, 'adjust')}>{fr ? 'Ajuster' : 'Adjust'}</button>
+                      <button type="button" className="px-3 py-2 rounded-xl bg-emerald-600 text-white font-semibold cursor-pointer" onClick={() => void act(w.id, 'approve')}>{fr ? 'Approuver' : 'Approve'}</button>
+                      <button type="button" className="px-3 py-2 rounded-xl border border-red-300 text-red-600 cursor-pointer" onClick={() => void act(w.id, 'reject')}>{fr ? 'Rejeter' : 'Reject'}</button>
+                    </>
+                  )}
+                  {st === 'approved' && <button type="button" className={primaryBtn} onClick={() => void act(w.id, 'paid')}>{fr ? 'Marquer payé' : 'Mark Paid'}</button>}
+                  {st === 'paid' && <button type="button" className="px-3 py-2 rounded-xl bg-[#0F172A] text-white cursor-pointer" onClick={() => void act(w.id, 'close')}>{fr ? 'Clôturer' : 'Close'}</button>}
+                  {['approved', 'paid', 'closed'].includes(st) && canOverride && (
+                    <button type="button" className="px-3 py-2 rounded-xl border border-amber-400 text-amber-600 cursor-pointer" onClick={() => void act(w.id, 'reopen')}>Override Reopen</button>
+                  )}
+                </div>
+              </div>
+              {w.adjustmentNotes && <p className="text-[11px] text-amber-700 bg-amber-50 rounded-xl px-3 py-1.5">{w.adjustmentNotes}</p>}
+              <div className="grid sm:grid-cols-7 gap-2">
+                {w.days.map((d) => (
+                  <div key={d.id} className="rounded-xl border border-[var(--border)] bg-[var(--bg)]/40 p-2.5 text-[11px]">
+                    <div className="font-semibold">{d.dayName?.slice(0, 3) ?? d.date.slice(5, 10)}</div>
+                    <div className="font-mono font-bold mt-0.5">{(d.netWorkSec / 3600).toFixed(2)}h</div>
+                    {d.travelSec > 0 && <div className="font-mono text-[10px] text-[var(--text-muted)]">T:{(d.travelSec / 3600).toFixed(1)}h</div>}
+                  </div>
+                ))}
+              </div>
+            </div>
+          );
+        })}
+      </div>
+    </div>
+  );
+}
+
+// ── 4. Snow Operations (§11) ───────────────────────────────────────────────
+interface SnowItem {
+  id: string;
+  propertyName: string;
+  routeName: string | null;
+  serviceType: string;
+  snowDepth: string | null;
+  weatherCondition: string | null;
+  saltUsed: string | null;
+  visitCount: number;
+  status: string;
+}
+
+export function SnowPage() {
+  const { accessToken, locale } = useAuthStore();
+  const fr = locale === 'fr-CA';
+  const [items, setItems] = useState<SnowItem[]>([]);
+  const [formOpen, setFormOpen] = useState(false);
+  const [form, setForm] = useState({ propertyName: '', routeName: '', serviceType: 'plowing', snowDepth: '', weatherCondition: WEATHER_CONDITIONS[0]!, saltUsed: '', visitCount: 1, beforeNotes: '' });
+
+  const load = () => accessToken && apiFetch<{ items: SnowItem[] }>('/api/v1/snow-operations', { token: accessToken }).then((r) => setItems(r.items));
+  useEffect(() => { void load(); }, [accessToken]);
+
+  async function submit(e: FormEvent) {
+    e.preventDefault();
+    if (!accessToken) return;
+    await apiFetch('/api/v1/snow-operations', {
+      method: 'POST',
+      token: accessToken,
+      body: JSON.stringify({
+        propertyName: form.propertyName,
+        routeName: form.routeName || null,
+        serviceType: form.serviceType,
+        snowDepth: form.snowDepth || null,
+        weatherCondition: form.weatherCondition || null,
+        saltUsed: form.saltUsed || null,
+        visitCount: Number(form.visitCount),
+        beforeNotes: form.beforeNotes || null,
+        status: 'open',
+      }),
+    });
+    setForm({ propertyName: '', routeName: '', serviceType: 'plowing', snowDepth: '', weatherCondition: WEATHER_CONDITIONS[0]!, saltUsed: '', visitCount: 1, beforeNotes: '' });
+    setFormOpen(false);
+    void load();
+  }
+
+  async function complete(id: string) {
+    if (!accessToken) return;
+    await apiFetch(`/api/v1/snow-operations/${id}`, { method: 'PATCH', token: accessToken, body: JSON.stringify({ status: 'completed' }) });
+    void load();
+  }
+
+  return (
+    <div className="space-y-5 max-w-7xl mx-auto">
+      <PageHeader
+        title={fr ? 'Opérations de neige (Hiver Québec)' : 'Snow Operations (Quebec Winter)'}
+        subtitle={fr ? 'Suivi des routes, déneigement, épandage de sel et visites hivernales.' : 'Track plowing routes, salting, snow depth, and winter visits.'}
+        actionLabel={fr ? 'Nouvelle opération' : 'Add Snow Operation'}
+        formOpen={formOpen}
+        onToggleForm={() => setFormOpen((v) => !v)}
+      />
+
+      <KpiStrip
+        items={[
+          { label: fr ? 'Total opérations' : 'Total Ops', value: items.length },
+          { label: fr ? 'Ouvertes' : 'Open', value: items.filter((i) => i.status === 'open').length },
+          { label: fr ? 'Complétées' : 'Completed', value: items.filter((i) => i.status === 'completed').length },
+          { label: fr ? 'Total visites' : 'Total Visits', value: items.reduce((s, i) => s + i.visitCount, 0) },
+        ]}
+      />
+
+      <CollapsibleFormPanel
+        open={formOpen}
+        title={fr ? 'Enregistrer une opération hivernale' : 'Log Snow Operation'}
+        onClose={() => setFormOpen(false)}
+      >
+        <form onSubmit={submit} className="grid gap-3.5 sm:grid-cols-4">
+          <div>
+            <label className={fieldLabel}>{fr ? 'Propriété / Site *' : 'Property / Site *'}</label>
+            <input className={fieldInput} required value={form.propertyName} onChange={(e) => setForm({ ...form, propertyName: e.target.value })} />
+          </div>
+          <div>
+            <label className={fieldLabel}>{fr ? 'Route' : 'Route name'}</label>
+            <input className={fieldInput} value={form.routeName} onChange={(e) => setForm({ ...form, routeName: e.target.value })} />
+          </div>
+          <div>
+            <label className={fieldLabel}>{fr ? 'Service' : 'Service type'}</label>
+            <select className={fieldSelect} value={form.serviceType} onChange={(e) => setForm({ ...form, serviceType: e.target.value })}>
+              <option value="plowing">Plowing / Déneigement</option>
+              <option value="salting">Salting / Épandage</option>
+              <option value="loader">Loader / Chargeuse</option>
+              <option value="emergency">Emergency / Urgence</option>
+              <option value="other">Other / Autre</option>
+            </select>
+          </div>
+          <div>
+            <label className={fieldLabel}>{fr ? 'Condition météo' : 'Weather condition'}</label>
+            <select className={fieldSelect} value={form.weatherCondition} onChange={(e) => setForm({ ...form, weatherCondition: e.target.value })}>
+              {WEATHER_CONDITIONS.map((w) => <option key={w} value={w}>{w}</option>)}
+            </select>
+          </div>
+          <div>
+            <label className={fieldLabel}>{fr ? 'Accumulation (cm)' : 'Snow depth (cm)'}</label>
+            <input className={fieldInput} value={form.snowDepth} onChange={(e) => setForm({ ...form, snowDepth: e.target.value })} />
+          </div>
+          <div>
+            <label className={fieldLabel}>{fr ? 'Sel utilisé (kg)' : 'Salt used (kg)'}</label>
+            <input className={fieldInput} value={form.saltUsed} onChange={(e) => setForm({ ...form, saltUsed: e.target.value })} />
+          </div>
+          <div>
+            <label className={fieldLabel}>{fr ? 'Nombre de visites' : 'Visit count'}</label>
+            <input type="number" min={1} className={fieldInput} value={form.visitCount} onChange={(e) => setForm({ ...form, visitCount: Number(e.target.value) })} />
+          </div>
+          <div className="flex items-end gap-2">
+            <button type="submit" className={`${primaryBtn} flex-1`}>{fr ? 'Enregistrer' : 'Save'}</button>
+          </div>
+        </form>
+      </CollapsibleFormPanel>
+
+      <div className="space-y-2.5">
+        {items.map((x) => (
+          <div key={x.id} className="rounded-2xl border border-[var(--border)] bg-[var(--surface)] p-4 text-xs flex flex-wrap items-center justify-between gap-2 shadow-2xs">
+            <div>
+              <strong className="text-sm">{x.propertyName}</strong> {x.routeName ? `· ${x.routeName}` : ''} · {x.serviceType}
+              <div className="text-[var(--text-muted)] mt-0.5">
+                {x.snowDepth ? `${x.snowDepth} cm · ` : ''}{x.weatherCondition ? `${x.weatherCondition} · ` : ''}{x.saltUsed ? `Salt: ${x.saltUsed} kg · ` : ''}Visits: {x.visitCount}
+              </div>
+            </div>
+            <div className="flex items-center gap-2">
+              <StatusBadge status={(x.status ?? 'open').toUpperCase()} locale={locale} />
+              {x.status === 'open' && (
+                <button type="button" onClick={() => void complete(x.id)} className="px-3 py-1.5 rounded-xl bg-emerald-600 text-white font-semibold cursor-pointer">
+                  <CheckCircle2 className="h-3.5 w-3.5 inline mr-1" />{fr ? 'Terminer' : 'Complete'}
+                </button>
+              )}
+            </div>
+          </div>
+        ))}
+      </div>
+    </div>
+  );
+}
+
+// ── 5. Maintenance Records (§12) ───────────────────────────────────────────
+interface MaintenanceItem {
+  id: string;
+  vehicleId: string;
+  serviceType: string;
+  provider: string | null;
+  serviceDate: string;
+  unavailableStart: string | null;
+  unavailableEnd: string | null;
+  status: string;
+  cost: string | null;
+}
+
+export function MaintenancePage() {
+  const { accessToken, locale } = useAuthStore();
+  const fr = locale === 'fr-CA';
+  const [items, setItems] = useState<MaintenanceItem[]>([]);
+  const [trucks, setTrucks] = useState<Array<{ id: string; unitNumber: string; plate: string }>>([]);
+  const [formOpen, setFormOpen] = useState(false);
+  const [form, setForm] = useState({ vehicleId: '', serviceType: MAINTENANCE_TYPES[0]!, provider: '', serviceDate: new Date().toISOString().slice(0, 10), unavailableStart: '', unavailableEnd: '', cost: '', notes: '' });
+
+  const load = () => {
+    if (!accessToken) return;
+    void Promise.all([
+      apiFetch<{ items: MaintenanceItem[] }>('/api/v1/maintenance-records', { token: accessToken }),
+      apiFetch<{ items: typeof trucks }>('/api/v1/trucks', { token: accessToken }),
+    ]).then(([m, t]) => {
+      setItems(m.items);
+      setTrucks(t.items);
+      if (!form.vehicleId && t.items[0]) setForm((f) => ({ ...f, vehicleId: t.items[0]!.id }));
+    });
+  };
+  useEffect(() => { load(); }, [accessToken]);
+
+  async function submit(e: FormEvent) {
+    e.preventDefault();
+    if (!accessToken) return;
+    await apiFetch('/api/v1/maintenance-records', {
+      method: 'POST',
+      token: accessToken,
+      body: JSON.stringify({
+        ...form,
+        provider: form.provider || null,
+        unavailableStart: form.unavailableStart ? new Date(form.unavailableStart).toISOString() : null,
+        unavailableEnd: form.unavailableEnd ? new Date(form.unavailableEnd).toISOString() : null,
+        cost: form.cost || null,
+        notes: form.notes || null,
+        status: 'open',
+      }),
+    });
+    setForm({ ...form, provider: '', cost: '', notes: '' });
+    setFormOpen(false);
+    load();
+  }
+
+  async function complete(id: string) {
+    if (!accessToken) return;
+    await apiFetch(`/api/v1/maintenance-records/${id}`, { method: 'PATCH', token: accessToken, body: JSON.stringify({ status: 'completed' }) });
+    load();
+  }
+
+  const truckLabel = (id: string) => {
+    const t = trucks.find((x) => x.id === id);
+    return t ? `${t.unitNumber} (${t.plate})` : id;
+  };
+  const totalCost = items.reduce((s, m) => s + Number(m.cost ?? 0), 0);
+
+  return (
+    <div className="space-y-5 max-w-7xl mx-auto">
+      <PageHeader
+        title={fr ? 'Entretien des véhicules' : 'Vehicle Maintenance'}
+        subtitle={fr ? 'Les fenêtres d’indisponibilité ouvertes bloquent automatiquement la répartition.' : 'Open unavailability windows automatically block dispatch conflicts.'}
+        actionLabel={fr ? 'Nouvel entretien' : 'Log Maintenance'}
+        formOpen={formOpen}
+        onToggleForm={() => setFormOpen((v) => !v)}
+      />
+
+      <KpiStrip
+        items={[
+          { label: fr ? 'Total dossiers' : 'Total Records', value: items.length },
+          { label: fr ? 'Ouverts' : 'Open', value: items.filter((m) => m.status === 'open').length },
+          { label: fr ? 'Complétés' : 'Completed', value: items.filter((m) => m.status === 'completed').length },
+          { label: fr ? 'Coût total (CAD)' : 'Total Cost (CAD)', value: `$${totalCost.toFixed(2)}` },
+        ]}
+      />
+
+      <CollapsibleFormPanel
+        open={formOpen}
+        title={fr ? 'Enregistrer un entretien véhicule' : 'Log Vehicle Maintenance'}
+        onClose={() => setFormOpen(false)}
+      >
+        <form onSubmit={submit} className="grid gap-3.5 sm:grid-cols-4">
+          <div>
+            <label className={fieldLabel}>{fr ? 'Véhicule *' : 'Vehicle *'}</label>
+            <select required className={fieldSelect} value={form.vehicleId} onChange={(e) => setForm({ ...form, vehicleId: e.target.value })}>
+              {trucks.map((t) => <option key={t.id} value={t.id}>{t.unitNumber} ({t.plate})</option>)}
+            </select>
+          </div>
+          <div>
+            <label className={fieldLabel}>{fr ? 'Type d’entretien *' : 'Service type *'}</label>
+            <select className={fieldSelect} value={form.serviceType} onChange={(e) => setForm({ ...form, serviceType: e.target.value })}>
+              {MAINTENANCE_TYPES.map((t) => <option key={t} value={t}>{t}</option>)}
+            </select>
+          </div>
+          <div>
+            <label className={fieldLabel}>{fr ? 'Fournisseur / Garage' : 'Provider / Shop'}</label>
+            <input className={fieldInput} value={form.provider} onChange={(e) => setForm({ ...form, provider: e.target.value })} />
+          </div>
+          <div>
+            <label className={fieldLabel}>{fr ? 'Date *' : 'Service date *'}</label>
+            <input type="date" required className={fieldInput} value={form.serviceDate} onChange={(e) => setForm({ ...form, serviceDate: e.target.value })} />
+          </div>
+          <div>
+            <label className={fieldLabel}>{fr ? 'Indisponible du' : 'Unavailable start'}</label>
+            <input type="datetime-local" className={fieldInput} value={form.unavailableStart} onChange={(e) => setForm({ ...form, unavailableStart: e.target.value })} />
+          </div>
+          <div>
+            <label className={fieldLabel}>{fr ? 'Indisponible au' : 'Unavailable end'}</label>
+            <input type="datetime-local" className={fieldInput} value={form.unavailableEnd} onChange={(e) => setForm({ ...form, unavailableEnd: e.target.value })} />
+          </div>
+          <div>
+            <label className={fieldLabel}>{fr ? 'Coût (CAD)' : 'Cost (CAD)'}</label>
+            <input className={fieldInput} value={form.cost} onChange={(e) => setForm({ ...form, cost: e.target.value })} placeholder="450.00" />
+          </div>
+          <div className="flex items-end">
+            <button type="submit" className={`${primaryBtn} w-full`}>{fr ? 'Enregistrer' : 'Save Record'}</button>
+          </div>
+        </form>
+      </CollapsibleFormPanel>
+
+      <div className="space-y-2.5">
+        {items.map((x) => (
+          <div key={x.id} className="rounded-2xl border border-[var(--border)] bg-[var(--surface)] p-4 text-xs flex flex-wrap items-center justify-between gap-2 shadow-2xs">
+            <div>
+              <strong className="text-sm">{truckLabel(x.vehicleId)}</strong> · {x.serviceType} ({x.serviceDate.slice(0, 10)})
+              <div className="text-[var(--text-muted)] mt-0.5">{x.provider ?? '—'} {x.cost ? `· $${x.cost} CAD` : ''}</div>
+            </div>
+            <div className="flex items-center gap-2">
+              <StatusBadge status={(x.status ?? 'open').toUpperCase()} locale={locale} />
+              {x.status === 'open' && (
+                <button type="button" onClick={() => void complete(x.id)} className="px-3 py-1.5 rounded-xl bg-emerald-600 text-white font-semibold cursor-pointer">
+                  {fr ? 'Compléter' : 'Complete'}
+                </button>
+              )}
+            </div>
+          </div>
+        ))}
+      </div>
+    </div>
+  );
+}
+
+// ── 6. Live Map — Job Destinations & Yard (§10) ────────────────────────────
+interface MapItem {
+  id: string;
+  jobNumber: string;
+  title: string | null;
+  clientName?: string | null;
+  status: string;
+  location: string | null;
+  driver?: { fullName: string; phoneE164: string | null } | null;
+  vehicle?: { unitNumber: string; plate: string } | null;
+  navigationUrl: string;
+  coordinates: { latitude: number; longitude: number } | null;
+}
+
+export function LiveMapPage() {
+  const { accessToken, locale } = useAuthStore();
+  const fr = locale === 'fr-CA';
+  const container = useRef<HTMLDivElement>(null);
+  const map = useRef<maplibregl.Map | null>(null);
+  const [items, setItems] = useState<MapItem[]>([]);
+  const [yardVehicles, setYardVehicles] = useState<Array<{ id: string; unitNumber: string; plate: string; status: string }>>([]);
+
+  useEffect(() => {
+    if (!accessToken) return;
+    void apiFetch<{ items: MapItem[]; yardVehicles?: typeof yardVehicles }>('/api/v1/live-map', { token: accessToken }).then((r) => {
+      setItems(r.items);
+      setYardVehicles(r.yardVehicles ?? []);
+    });
+  }, [accessToken]);
+
+  useEffect(() => {
+    if (!container.current || map.current) return;
+    map.current = new maplibregl.Map({
+      container: container.current,
+      center: [-73.5673, 45.5017],
+      zoom: 9,
+      style: {
+        version: 8,
+        sources: { osm: { type: 'raster', tiles: ['https://tile.openstreetmap.org/{z}/{x}/{y}.png'], tileSize: 256, attribution: '© OpenStreetMap contributors' } },
+        layers: [{ id: 'osm', type: 'raster', source: 'osm' }],
+      },
+    });
+    return () => { map.current?.remove(); map.current = null; };
+  }, []);
+
+  useEffect(() => {
+    if (!map.current) return;
+    const markers = items
+      .filter((x) => x.coordinates)
+      .map((x) =>
+        new maplibregl.Marker()
+          .setLngLat([x.coordinates!.longitude, x.coordinates!.latitude])
+          .setPopup(new maplibregl.Popup().setText(`${x.jobNumber} · ${x.status} · ${x.driver?.fullName ?? ''}`))
+          .addTo(map.current!),
+      );
+    return () => markers.forEach((m) => m.remove());
+  }, [items]);
+
+  return (
+    <div className="space-y-5 max-w-7xl mx-auto">
+      <PageHeader
+        title={fr ? 'Carte des chantiers & cour' : 'Live Map (Job Destinations & Yard)'}
+        subtitle={fr ? 'Positionnement des destinations via URL Google Maps et véhicules à la cour.' : 'Plots active job destinations from Google Maps URLs and idle yard vehicles.'}
+      />
+      <div ref={container} className="h-[52vh] rounded-2xl border border-[var(--border)] overflow-hidden shadow-2xs" />
+      <div className="grid lg:grid-cols-3 gap-4">
+        <div className="lg:col-span-2 space-y-2.5">
+          <h2 className="text-sm font-bold">{fr ? 'Travaux actifs' : 'Active Jobs'} ({items.length})</h2>
+          <div className="grid sm:grid-cols-2 gap-2.5">
+            {items.map((x) => (
+              <div key={x.id} className="rounded-2xl border border-[var(--border)] bg-[var(--surface)] p-3.5 text-xs space-y-1 shadow-2xs">
+                <div className="flex items-center justify-between">
+                  <strong className="font-mono">{x.jobNumber}</strong>
+                  <StatusBadge status={(x.status ?? 'assigned').toUpperCase()} locale={locale} />
+                </div>
+                <div className="font-semibold">{x.title}</div>
+                <div className="text-[var(--text-muted)]">{x.location}</div>
+                <div className="text-[11px] text-[var(--text-muted)]">
+                  {x.driver?.fullName ?? '—'} {x.driver?.phoneE164 ? `(${x.driver.phoneE164})` : ''} · {x.vehicle ? `${x.vehicle.unitNumber} (${x.vehicle.plate})` : '—'}
+                </div>
+                <a href={x.navigationUrl} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 text-[var(--primary)] font-semibold pt-1 hover:underline">
+                  <ExternalLink className="h-3 w-3" /> Google Maps
+                </a>
+              </div>
+            ))}
+          </div>
+        </div>
+        <div className="space-y-2.5">
+          <h2 className="text-sm font-bold">{fr ? 'Véhicules à la cour' : 'Idle / Yard Vehicles'} ({yardVehicles.length})</h2>
+          <div className="rounded-2xl border border-[var(--border)] bg-[var(--surface)] divide-y divide-[var(--border)] text-xs shadow-2xs">
+            {yardVehicles.map((v) => (
+              <div key={v.id} className="p-3 flex justify-between items-center">
+                <span className="font-semibold">{v.unitNumber} <span className="font-mono text-[var(--text-muted)] font-normal">({v.plate})</span></span>
+                <StatusBadge status={v.status} locale={locale} />
+              </div>
+            ))}
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+// ── 7. Secure Documents (§13) ──────────────────────────────────────────────
+export function DocumentsPage() {
+  const { accessToken, locale } = useAuthStore();
+  const fr = locale === 'fr-CA';
+  const [items, setItems] = useState<Array<{ id: string; originalName: string; documentType: string; mimeType: string; sizeBytes: number; uploadedAt: string }>>([]);
+  const [formOpen, setFormOpen] = useState(false);
+  const [docType, setDocType] = useState('OTHER');
+  const [file, setFile] = useState<File | null>(null);
+
+  const load = () => accessToken && apiFetch<{ items: typeof items }>('/api/v1/documents', { token: accessToken }).then((r) => setItems(r.items));
+  useEffect(() => { void load(); }, [accessToken]);
+
+  async function upload(e: FormEvent) {
+    e.preventDefault();
+    if (!accessToken || !file) return;
+    const fd = new FormData();
+    fd.append('file', file);
+    fd.append('documentType', docType);
+    await fetch(`${apiBase}/api/v1/documents`, {
+      method: 'POST',
+      credentials: 'include',
+      headers: { Authorization: `Bearer ${accessToken}` },
+      body: fd,
+    });
+    setFile(null);
+    setFormOpen(false);
+    void load();
+  }
+
+  async function download(id: string) {
+    if (!accessToken) return;
+    const res = await fetch(`${apiBase}/api/v1/documents/${id}/file`, {
+      credentials: 'include',
+      headers: { Authorization: `Bearer ${accessToken}` },
+    });
+    if (!res.ok) return;
+    const blob = await res.blob();
+    const url = URL.createObjectURL(blob);
+    window.open(url, '_blank', 'noopener,noreferrer');
+  }
+
+  return (
+    <div className="space-y-5 max-w-6xl mx-auto">
+      <PageHeader
+        title={fr ? 'Documents sécurisés' : 'Secure Documents'}
+        subtitle={fr ? 'Images et PDF (max 12 Mo) servis uniquement via authentification serveur.' : 'Images and PDFs (max 12 MB) delivered exclusively through authenticated endpoints.'}
+        actionLabel={fr ? 'Téléverser document' : 'Upload Document'}
+        formOpen={formOpen}
+        onToggleForm={() => setFormOpen((v) => !v)}
+      />
+
+      <CollapsibleFormPanel
+        open={formOpen}
+        title={fr ? 'Téléverser un fichier sécurisé' : 'Upload Secure File'}
+        onClose={() => setFormOpen(false)}
+      >
+        <form onSubmit={upload} className="grid sm:grid-cols-3 gap-3 items-end">
+          <div>
+            <label className={fieldLabel}>{fr ? 'Catégorie' : 'Document Type'}</label>
+            <select className={fieldSelect} value={docType} onChange={(e) => setDocType(e.target.value)}>
+              <option value="JOB_TICKET">Job Ticket / Proof</option>
+              <option value="FUEL_RECEIPT">Fuel Receipt</option>
+              <option value="MAINTENANCE_INVOICE">Maintenance Invoice</option>
+              <option value="OTHER">General Document</option>
+            </select>
+          </div>
+          <div>
+            <label className={fieldLabel}>{fr ? 'Fichier (Image / PDF, max 12 Mo)' : 'File (Image / PDF, max 12 MB)'}</label>
+            <input type="file" required accept="image/*,application/pdf" className="text-xs" onChange={(e) => setFile(e.target.files?.[0] ?? null)} />
+          </div>
+          <div>
+            <button type="submit" className={`${primaryBtn} w-full`}><Upload className="h-3.5 w-3.5" />{fr ? 'Téléverser' : 'Upload'}</button>
+          </div>
+        </form>
+      </CollapsibleFormPanel>
+
+      <div className="rounded-2xl border border-[var(--border)] bg-[var(--surface)] divide-y divide-[var(--border)] text-xs shadow-2xs">
+        {items.map((d) => (
+          <div key={d.id} className="p-3.5 flex items-center justify-between gap-2 hover:bg-[var(--bg)]/40">
+            <div>
+              <div className="font-semibold">{d.originalName}</div>
+              <div className="text-[11px] text-[var(--text-muted)]">{d.documentType} · {(d.sizeBytes / 1024).toFixed(1)} KB · {d.uploadedAt.slice(0, 10)}</div>
+            </div>
+            <button type="button" onClick={() => void download(d.id)} className={secondaryBtn}>
+              <Download className="h-3.5 w-3.5" />{fr ? 'Ouvrir' : 'View'}
+            </button>
+          </div>
+        ))}
+        {items.length === 0 && <div className="p-8 text-center text-[var(--text-muted)]">{fr ? 'Aucun document.' : 'No documents uploaded yet.'}</div>}
+      </div>
+    </div>
+  );
+}
+
+// ── 8. Reports & Analytics + CSV Export + Print (§14) ──────────────────────
+interface AnalyticsData {
+  kpis: {
+    totalJobs: number;
+    completedJobs: number;
+    billReceiptsCount: number;
+    approvedGasOtherTotal: number;
+    gasBillsCount: number;
+    gasBillsAmount: number;
+    gasLitres: number;
+    jobBillsCount: number;
+    otherBillsCount: number;
+    otherBillsAmount: number;
+    finalizedDriverWorkHours: number;
+    finalizedTravelHours: number;
+  };
+  jobsByType: Array<{ jobType: string; count: number }>;
+  finalizedDriverHours: Array<{ driver: string; workHours: number; travelHours: number; weeks: number }>;
+  vehicleUtilization: Array<{ vehicle: string; jobs: number; workHours: number }>;
+  jobDetails: Array<{ id: string; jobNumber: string; serviceDate: string; client: string; title: string; jobType: string; status: string; driver: string; vehicle: string; workHours: number }>;
+  billDetails: Array<{ id: string; billDate: string; category: string; billType: string; billNumber: string; vendor: string; amount: number; litres: number; status: string }>;
+}
+
+export function ReportsAnalyticsPage() {
+  const { accessToken, locale } = useAuthStore();
+  const fr = locale === 'fr-CA';
+  const [from, setFrom] = useState('');
+  const [to, setTo] = useState('');
+  const [q, setQ] = useState('');
+  const [data, setData] = useState<AnalyticsData | null>(null);
+
+  const load = () => {
+    if (!accessToken) return;
+    const params = new URLSearchParams();
+    if (from) params.set('from', from);
+    if (to) params.set('to', to);
+    if (q) params.set('q', q);
+    void apiFetch<AnalyticsData>(`/api/v1/reports/analytics?${params.toString()}`, { token: accessToken }).then(setData);
+  };
+  useEffect(() => { load(); }, [accessToken]);
+
+  async function downloadCsv(kind: 'jobs' | 'bills') {
+    if (!accessToken) return;
+    const params = new URLSearchParams();
+    if (from) params.set('from', from);
+    if (to) params.set('to', to);
+    if (q) params.set('q', q);
+    const res = await fetch(`${apiBase}/api/v1/reports/export/${kind}.csv?${params.toString()}`, {
+      credentials: 'include',
+      headers: { Authorization: `Bearer ${accessToken}` },
+    });
+    if (!res.ok) return;
+    const blob = await res.blob();
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `veloce-${kind}-report.csv`;
+    a.click();
+    URL.revokeObjectURL(url);
+  }
+
+  return (
+    <div className="space-y-5 max-w-7xl mx-auto">
+      <PageHeader
+        title={fr ? 'Rapports & Analytique' : 'Reports & Analytics'}
+        subtitle={fr ? 'Filtres par période, KPI opérationnels, exports CSV sécurisés et impression.' : 'Date-range analytics, finalized driver hours, CSV exports, and print view.'}
+        extraActions={
+          <div className="flex flex-wrap gap-2 print:hidden">
+            <button type="button" onClick={() => void downloadCsv('jobs')} className={secondaryBtn}><Download className="h-3.5 w-3.5" />Jobs CSV</button>
+            <button type="button" onClick={() => void downloadCsv('bills')} className={secondaryBtn}><Download className="h-3.5 w-3.5" />Bills CSV</button>
+            <button type="button" onClick={() => window.print()} className={secondaryBtn}><Printer className="h-3.5 w-3.5" />{fr ? 'Imprimer' : 'Print'}</button>
+          </div>
+        }
+      />
+
+      <div className="rounded-2xl border border-[var(--border)] bg-[var(--surface)] p-4 grid sm:grid-cols-4 gap-3 items-end print:hidden shadow-2xs">
+        <div><label className={fieldLabel}>{fr ? 'Du' : 'From'}</label><input type="date" className={fieldInput} value={from} onChange={(e) => setFrom(e.target.value)} /></div>
+        <div><label className={fieldLabel}>{fr ? 'Au' : 'To'}</label><input type="date" className={fieldInput} value={to} onChange={(e) => setTo(e.target.value)} /></div>
+        <div><label className={fieldLabel}>{fr ? 'Recherche' : 'Search'}</label><input className={fieldInput} value={q} onChange={(e) => setQ(e.target.value)} placeholder="Job #, client, vendor…" /></div>
+        <button type="button" onClick={load} className={`${primaryBtn} w-full`}>{fr ? 'Appliquer filtres' : 'Apply Filters'}</button>
+      </div>
+
+      {data && (
+        <>
+          <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3 text-xs">
+            {[
+              [fr ? 'Total travaux' : 'Total Jobs', data.kpis.totalJobs],
+              [fr ? 'Complétés' : 'Completed', data.kpis.completedJobs],
+              [fr ? 'Reçus' : 'Bill Receipts', data.kpis.billReceiptsCount],
+              [fr ? 'Approuvé Gaz+Autre' : 'Approved Gas+Other', `$${data.kpis.approvedGasOtherTotal.toFixed(2)}`],
+              [fr ? 'Litres carburant' : 'Gas Litres', `${data.kpis.gasLitres} L`],
+              [fr ? 'Heures finalisées' : 'Finalized Work Hrs', `${data.kpis.finalizedDriverWorkHours} h`],
+            ].map(([label, val]) => (
+              <div key={String(label)} className="rounded-2xl border border-[var(--border)] bg-[var(--surface)] p-4 shadow-2xs">
+                <div className="text-[11px] font-semibold uppercase tracking-wide text-[var(--text-muted)]">{label}</div>
+                <div className="text-lg font-extrabold font-mono mt-1">{val}</div>
+              </div>
+            ))}
+          </div>
+
+          <div className="grid lg:grid-cols-3 gap-4 text-xs">
+            <div className="rounded-2xl border border-[var(--border)] bg-[var(--surface)] p-4 space-y-2 shadow-2xs">
+              <h2 className="font-bold text-sm">{fr ? 'Travaux par type' : 'Jobs by Type'}</h2>
+              {data.jobsByType.map((r) => <div key={r.jobType} className="flex justify-between py-1 border-b border-[var(--border)]/50 last:border-0"><span>{r.jobType}</span><strong className="font-mono">{r.count}</strong></div>)}
+            </div>
+            <div className="rounded-2xl border border-[var(--border)] bg-[var(--surface)] p-4 space-y-2 shadow-2xs">
+              <h2 className="font-bold text-sm">{fr ? 'Heures chauffeurs finalisées' : 'Finalized Driver Hours'}</h2>
+              {data.finalizedDriverHours.map((r) => <div key={r.driver} className="flex justify-between py-1 border-b border-[var(--border)]/50 last:border-0"><span>{r.driver}</span><strong className="font-mono">{r.workHours}h (T:{r.travelHours}h)</strong></div>)}
+            </div>
+            <div className="rounded-2xl border border-[var(--border)] bg-[var(--surface)] p-4 space-y-2 shadow-2xs">
+              <h2 className="font-bold text-sm">{fr ? 'Utilisation des véhicules' : 'Vehicle Utilization'}</h2>
+              {data.vehicleUtilization.map((r) => <div key={r.vehicle} className="flex justify-between py-1 border-b border-[var(--border)]/50 last:border-0"><span>{r.vehicle}</span><strong className="font-mono">{r.jobs} jobs · {r.workHours}h</strong></div>)}
+            </div>
+          </div>
+        </>
+      )}
+    </div>
+  );
+}
+
+// ── 9. Settings, Branding & User Hierarchy (§16 + §2) ──────────────────────
+export function AppSettingsBrandingPage() {
+  const { accessToken, user, locale } = useAuthStore();
+  const fr = locale === 'fr-CA';
+  const [settings, setSettings] = useState<Record<string, string>>({
+    app_name: 'DP FleetCore',
+    tagline: 'One Core. Total Control. Fleet Dispatching & Back-Office Unified.',
+    weekly_start_day: '1',
+    timezone: 'America/Toronto',
+    support_email: 'dispatch@veloce.local',
+    company_yard: '100 Rue Principale, Montréal, QC',
+  });
+  const [users, setUsers] = useState<Array<{ id: string; email: string | null; displayName: string; role: string; active: boolean }>>([]);
+  const [userFormOpen, setUserFormOpen] = useState(false);
+  const [newUser, setNewUser] = useState({ displayName: '', email: '', password: '', role: 'dispatcher' });
+  const [msg, setMsg] = useState('');
+
+  const load = () => {
+    if (!accessToken) return;
+    void apiFetch<{ items: Array<{ key: string; value: unknown }> }>('/api/v1/app-settings', { token: accessToken })
+      .then((r) => {
+        const next = { ...settings };
+        for (const item of r.items) next[item.key] = String(item.value ?? '');
+        setSettings(next);
+      })
+      .catch(() => undefined);
+    void apiFetch<{ items: typeof users }>('/api/v1/users', { token: accessToken })
+      .then((r) => setUsers(r.items))
+      .catch(() => undefined);
+  };
+  useEffect(() => { load(); }, [accessToken]);
+
+  async function saveSetting(key: string) {
+    if (!accessToken) return;
+    const val = key === 'weekly_start_day' ? Number(settings[key]) : settings[key];
+    await apiFetch(`/api/v1/app-settings/${key}`, { method: 'PUT', token: accessToken, body: JSON.stringify({ value: val }) });
+    setMsg(`Saved ${key}`);
+  }
+
+  async function createUser(e: FormEvent) {
+    e.preventDefault();
+    if (!accessToken) return;
+    try {
+      await apiFetch('/api/v1/users', { method: 'POST', token: accessToken, body: JSON.stringify(newUser) });
+      setNewUser({ displayName: '', email: '', password: '', role: 'dispatcher' });
+      setUserFormOpen(false);
+      setMsg(fr ? 'Utilisateur créé.' : 'User created.');
+      load();
+    } catch (x) {
+      setMsg(x instanceof ApiClientError ? `${x.code}: ${x.messageKey}` : 'Failed');
+    }
+  }
+
+  const assignableRoles = user?.role === 'super_admin'
+    ? ['super_admin', 'admin', 'dispatcher', 'driver', 'client', 'report_viewer']
+    : ['dispatcher', 'driver', 'client', 'report_viewer'];
+
+  return (
+    <div className="space-y-5 max-w-7xl mx-auto">
+      <PageHeader
+        title={fr ? 'Paramètres, Image de marque & Utilisateurs' : 'Settings, Branding & Users'}
+        subtitle={fr ? 'Configuration entreprise, jour de début de semaine et gestion des rôles.' : 'Company configuration, weekly payroll start day, and role-hierarchy user management.'}
+        actionLabel={fr ? 'Nouvel utilisateur' : 'Create User'}
+        formOpen={userFormOpen}
+        onToggleForm={() => setUserFormOpen((v) => !v)}
+      />
+
+      {msg && <div className="rounded-xl bg-emerald-50 border border-emerald-200 px-4 py-2.5 text-xs text-emerald-800">{msg}</div>}
+
+      <CollapsibleFormPanel
+        open={userFormOpen}
+        title={fr ? 'Créer un compte utilisateur' : 'Create User Account'}
+        subtitle={fr ? 'Les rôles disponibles respectent la hiérarchie serveur (§2).' : 'Assignable roles follow strict server-enforced hierarchy (§2).'}
+        onClose={() => setUserFormOpen(false)}
+      >
+        <form onSubmit={createUser} className="grid sm:grid-cols-4 gap-3 items-end">
+          <div><label className={fieldLabel}>{fr ? 'Nom complet *' : 'Full name *'}</label><input required className={fieldInput} value={newUser.displayName} onChange={(e) => setNewUser({ ...newUser, displayName: e.target.value })} /></div>
+          <div><label className={fieldLabel}>Email *</label><input required type="email" className={fieldInput} value={newUser.email} onChange={(e) => setNewUser({ ...newUser, email: e.target.value })} /></div>
+          <div><label className={fieldLabel}>{fr ? 'Mot de passe (min 8) *' : 'Password (min 8) *'}</label><input required type="password" minLength={8} className={fieldInput} value={newUser.password} onChange={(e) => setNewUser({ ...newUser, password: e.target.value })} /></div>
+          <div>
+            <label className={fieldLabel}>{fr ? 'Rôle *' : 'Role *'}</label>
+            <select className={fieldSelect} value={newUser.role} onChange={(e) => setNewUser({ ...newUser, role: e.target.value })}>
+              {assignableRoles.map((r) => <option key={r} value={r}>{r}</option>)}
+            </select>
+          </div>
+          <div className="sm:col-span-4 flex justify-end gap-2 pt-2 border-t border-[var(--border)]">
+            <button type="button" onClick={() => setUserFormOpen(false)} className={secondaryBtn}>{fr ? 'Annuler' : 'Cancel'}</button>
+            <button type="submit" className={primaryBtn}>{fr ? 'Créer utilisateur' : 'Create User'}</button>
+          </div>
+        </form>
+      </CollapsibleFormPanel>
+
+      <div className="rounded-2xl border border-[var(--border)] bg-[var(--surface)] p-5 space-y-4 text-xs shadow-2xs">
+        <h2 className="text-sm font-bold flex items-center gap-1.5"><ShieldCheck className="h-4 w-4" /> {fr ? 'Configuration & Image de marque' : 'Branding & App Configuration'}</h2>
+        <div className="grid sm:grid-cols-2 gap-3.5">
+          {Object.entries(settings).map(([k, v]) => (
+            <div key={k} className="flex gap-2 items-end">
+              <div className="flex-1">
+                <label className={fieldLabel}>{k}</label>
+                {k === 'weekly_start_day' ? (
+                  <select className={fieldSelect} value={v} onChange={(e) => setSettings({ ...settings, [k]: e.target.value })}>
+                    <option value="0">Sunday (0)</option>
+                    <option value="1">Monday (1)</option>
+                    <option value="2">Tuesday (2)</option>
+                    <option value="3">Wednesday (3)</option>
+                    <option value="4">Thursday (4)</option>
+                    <option value="5">Friday (5)</option>
+                    <option value="6">Saturday (6)</option>
+                  </select>
+                ) : k === 'timezone' ? (
+                  <select className={fieldSelect} value={v} onChange={(e) => setSettings({ ...settings, [k]: e.target.value })}>
+                    <option value="America/Toronto">America/Toronto (Eastern)</option>
+                    <option value="America/Montreal">America/Montreal (Eastern)</option>
+                    <option value="America/New_York">America/New_York (Eastern US)</option>
+                  </select>
+                ) : (
+                  <input className={fieldInput} value={v} onChange={(e) => setSettings({ ...settings, [k]: e.target.value })} />
+                )}
+              </div>
+              <button type="button" onClick={() => void saveSetting(k)} className={primaryBtn}>{fr ? 'Sauver' : 'Save'}</button>
+            </div>
+          ))}
+        </div>
+      </div>
+
+      <div className="rounded-2xl border border-[var(--border)] bg-[var(--surface)] p-5 space-y-3 text-xs shadow-2xs">
+        <h2 className="text-sm font-bold flex items-center gap-1.5"><Users className="h-4 w-4" /> {fr ? 'Utilisateurs de l’entreprise' : 'Company Users'} ({users.length})</h2>
+        <div className="divide-y divide-[var(--border)]">
+          {users.map((u) => (
+            <div key={u.id} className="py-2.5 flex items-center justify-between">
+              <div>
+                <strong className="text-sm">{u.displayName}</strong> <span className="font-mono text-[var(--text-muted)]">({u.email})</span>
+              </div>
+              <div className="flex items-center gap-2">
+                <span className="px-2.5 py-0.5 rounded-full bg-[var(--bg)] border border-[var(--border)] font-mono">{u.role}</span>
+                <span className={u.active ? 'text-emerald-600 font-semibold' : 'text-red-600'}>{u.active ? 'active' : 'inactive'}</span>
+              </div>
+            </div>
+          ))}
+        </div>
+      </div>
+    </div>
+  );
+}

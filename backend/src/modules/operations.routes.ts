@@ -1,0 +1,880 @@
+import { Router } from 'express';
+import fs from 'node:fs/promises';
+import path from 'node:path';
+import { AssignmentStatus, Prisma } from '@prisma/client';
+import multer from 'multer';
+import { ulid } from 'ulid';
+import { z } from 'zod';
+import { prisma } from '../config/prisma.ts';
+import { requireAbility, requireAuth, requireTenant } from '../middleware/auth.ts';
+import { AppError } from '../middleware/errorHandler.ts';
+import { canTransitionBill, canTransitionRequest, type BillStatus, type ClientRequestStatus } from '../domain/status/business.ts';
+import { coordinatesFromGoogleMapsUrl, mapsNavigationUrl } from '../domain/map/coordinates.ts';
+import { createNotification, writeAudit } from '../services/audit.ts';
+import { assignmentsLocked, driverNextStatus, transitionJob, type JobActor, type JobStatus } from '../domain/status/job.ts';
+import { canTransitionWeek, financialPeriodLocked, type WeeklyTimesheetStatus } from '../domain/status/business.ts';
+import { weekStartFor } from '../domain/timesheet/weekly.ts';
+
+export const operationsRouter = Router();
+
+const ALLOWED_MIME = new Set(['image/jpeg', 'image/png', 'image/webp', 'application/pdf']);
+const STORAGE_ROOT = path.resolve(process.cwd(), 'storage');
+const uploadFile = multer({
+  storage: multer.memoryStorage(),
+  limits: { fileSize: 12 * 1024 * 1024 },
+});
+
+function formatCsv(headers: readonly string[], rows: ReadonlyArray<ReadonlyArray<string | number>>): string {
+  const esc = (v: string | number) => {
+    const raw = String(v ?? '');
+    const guarded = /^[=+\-@\t\r]/.test(raw) ? `'${raw}` : raw;
+    return /[",\r\n]/.test(guarded) ? `"${guarded.replaceAll('"', '""')}"` : guarded;
+  };
+  return [headers.map(esc).join(','), ...rows.map((r) => r.map(esc).join(','))].join('\r\n');
+}
+
+const id = z.string().min(1).max(64);
+const dateOnly = z.string().regex(/^\d{4}-\d{2}-\d{2}$/);
+const timeOnly = z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/);
+const JOB_STATUS_DB: Readonly<Record<JobStatus, AssignmentStatus>> = {
+  requested: AssignmentStatus.REQUESTED, scheduled: AssignmentStatus.SCHEDULED, assigned: AssignmentStatus.ASSIGNED,
+  accepted: AssignmentStatus.ACCEPTED, en_route: AssignmentStatus.EN_ROUTE, arrived: AssignmentStatus.ARRIVED,
+  working: AssignmentStatus.WORKING, completed: AssignmentStatus.COMPLETED, approved: AssignmentStatus.APPROVED,
+  closed: AssignmentStatus.CLOSED, cancelled: AssignmentStatus.CANCELLED,
+};
+const DB_JOB_STATUS: Partial<Record<AssignmentStatus, JobStatus>> = Object.fromEntries(
+  Object.entries(JOB_STATUS_DB).map(([key, value]) => [value, key]),
+) as Partial<Record<AssignmentStatus, JobStatus>>;
+
+function toPublicJobStatus(status: AssignmentStatus): JobStatus {
+  const mapped = DB_JOB_STATUS[status];
+  if (mapped) return mapped;
+  const raw = String(status).toUpperCase();
+  if (raw === 'DRAFT' || raw === 'UNASSIGNED') return 'requested';
+  if (raw === 'DISPATCHED') return 'assigned';
+  if (raw === 'IN_PROGRESS' || raw === 'ON_BREAK') return 'working';
+  return 'requested';
+}
+
+function actorFor(role: string, status: JobStatus): JobActor {
+  if (role === 'super_admin') return 'super_admin';
+  if (role === 'driver') return 'driver';
+  if (status === 'completed' || status === 'approved') return 'management';
+  return 'staff';
+}
+
+function intervalsOverlap(aStart: string, aEnd: string, bStart: string, bEnd: string): boolean {
+  return aStart < bEnd && bStart < aEnd;
+}
+
+function dayKey(value: Date): string { return value.toISOString().slice(0, 10); }
+function addUtcDays(value: Date, days: number): Date { const result = new Date(value); result.setUTCDate(result.getUTCDate() + days); return result; }
+function timeMinutes(value: string): number { const [hours, minutes] = value.split(':').map(Number); return (hours ?? 0) * 60 + (minutes ?? 0); }
+function workSeconds(start: string, end: string, breakMinutes: number): number {
+  let minutes = timeMinutes(end) - timeMinutes(start);
+  if (minutes < 0) minutes += 24 * 60;
+  const net = minutes - breakMinutes;
+  if (net < 0) throw new AppError(400, 'BREAK_EXCEEDS_SHIFT', 'timesheet.breakExceedsShift');
+  return net * 60;
+}
+
+const jobInput = z.object({
+  title: z.string().min(1).max(160), clientId: id, jobType: z.string().min(1).max(64), jobDate: dateOnly,
+  startTime: timeOnly, endTime: timeOnly, priority: z.enum(['low', 'medium', 'high', 'urgent']).default('medium'),
+  location: z.string().min(1).max(500), googleMapsUrl: z.string().url().max(1000).nullable().optional(),
+  truckType: z.string().max(64).nullable().optional(), truckQuantity: z.number().int().min(1).max(99).default(1),
+  billingMethod: z.enum(['by_hour', 'by_ton', 'voyage']), assignedDriverId: id.nullable().optional(),
+  assignedVehicleId: id.nullable().optional(), instructions: z.string().max(10000).nullable().optional(),
+});
+
+async function assertResourcesAvailable(companyId: string, input: { jobId?: string; jobDate: string; startTime: string; endTime: string; assignedDriverId?: string | null; assignedVehicleId?: string | null }) {
+  if (input.endTime <= input.startTime) throw new AppError(400, 'INVALID_TIME_RANGE', 'job.invalidTimeRange');
+  if (input.assignedDriverId) {
+    const driver = await prisma.driver.findFirst({ where: { id: input.assignedDriverId, companyId } });
+    if (!driver) throw new AppError(404, 'DRIVER_NOT_FOUND', 'driver.notFound');
+    if (!['available', 'assigned'].includes(driver.status)) throw new AppError(409, 'DRIVER_UNAVAILABLE', 'driver.unavailable', { status: driver.status });
+  }
+  if (input.assignedVehicleId) {
+    const vehicle = await prisma.truck.findFirst({ where: { id: input.assignedVehicleId, companyId } });
+    if (!vehicle) throw new AppError(404, 'VEHICLE_NOT_FOUND', 'vehicle.notFound');
+    if (![AssignmentStatus.ASSIGNED.toString(), 'AVAILABLE'].includes(vehicle.status)) throw new AppError(409, 'VEHICLE_UNAVAILABLE', 'vehicle.unavailable', { status: vehicle.status });
+    const dayStart = new Date(`${input.jobDate}T${input.startTime}:00.000Z`);
+    const dayEnd = new Date(`${input.jobDate}T${input.endTime}:00.000Z`);
+    const maintenance = await prisma.maintenanceRecord.findFirst({ where: { companyId, vehicleId: vehicle.id, status: 'open', unavailableStart: { lt: dayEnd }, unavailableEnd: { gt: dayStart } } });
+    if (maintenance) throw new AppError(409, 'VEHICLE_MAINTENANCE_CONFLICT', 'vehicle.maintenanceConflict');
+  }
+  const date = new Date(`${input.jobDate}T00:00:00.000Z`);
+  const conflicts = await prisma.job.findMany({
+    where: {
+      companyId, serviceDate: date, id: input.jobId ? { not: input.jobId } : undefined,
+      status: { notIn: [AssignmentStatus.CANCELLED, AssignmentStatus.CLOSED] },
+      OR: [
+        ...(input.assignedDriverId ? [{ assignedDriverId: input.assignedDriverId }] : []),
+        ...(input.assignedVehicleId ? [{ assignedVehicleId: input.assignedVehicleId }] : []),
+      ],
+    },
+    select: { id: true, jobNumber: true, startTime: true, endTime: true, assignedDriverId: true, assignedVehicleId: true },
+  });
+  const overlap = conflicts.find((other) => other.startTime && other.endTime && intervalsOverlap(input.startTime, input.endTime, other.startTime, other.endTime));
+  if (overlap) throw new AppError(409, 'SCHEDULE_CONFLICT', 'job.scheduleConflict', { jobNumber: overlap.jobNumber });
+}
+
+operationsRouter.get('/jobs', requireAuth, requireTenant, async (req, res, next) => {
+  try {
+    const companyId = req.tenant!.companyId;
+    const role = req.principal!.veloceRole;
+    if (role !== 'driver' && !req.principal!.abilities.has('dispatch') && !req.principal!.abilities.has('view_reports')) {
+      throw new AppError(403, 'FORBIDDEN', 'auth.forbidden');
+    }
+    const own = role === 'driver' ? { assignedDriverId: req.principal!.driverId ?? '__none__' } : {};
+    const status = typeof req.query.status === 'string' && req.query.status ? JOB_STATUS_DB[z.enum(['requested', 'scheduled', 'assigned', 'accepted', 'en_route', 'arrived', 'working', 'completed', 'approved', 'closed', 'cancelled']).parse(req.query.status)] : undefined;
+    const [items, drivers, trucks] = await Promise.all([
+      prisma.job.findMany({ where: { companyId, ...own, ...(status ? { status } : {}) }, include: { client: true }, orderBy: [{ serviceDate: 'desc' }, { startTime: 'asc' }], take: 500 }),
+      prisma.driver.findMany({ where: { companyId }, select: { id: true, fullName: true, phoneE164: true, status: true } }),
+      prisma.truck.findMany({ where: { companyId }, select: { id: true, unitNumber: true, plate: true, status: true } }),
+    ]);
+    const driverMap = new Map(drivers.map((d) => [d.id, d]));
+    const truckMap = new Map(trucks.map((t) => [t.id, t]));
+    res.json({
+      items: items.map((job) => {
+        const pubStatus = toPublicJobStatus(job.status);
+        return {
+          ...job,
+          status: pubStatus,
+          nextDriverStatus: driverNextStatus(pubStatus),
+          assignedDriver: job.assignedDriverId ? (driverMap.get(job.assignedDriverId) ?? null) : null,
+          assignedVehicle: job.assignedVehicleId ? (truckMap.get(job.assignedVehicleId) ?? null) : null,
+          navigationUrl: mapsNavigationUrl(job.location ?? '', job.googleMapsUrl),
+          lockVersion: job.lockVersion,
+        };
+      }),
+    });
+  } catch (error) { next(error); }
+});
+
+operationsRouter.post('/jobs', requireAuth, requireTenant, requireAbility('dispatch'), async (req, res, next) => {
+  try {
+    const body = jobInput.parse(req.body);
+    const companyId = req.tenant!.companyId;
+    await assertResourcesAvailable(companyId, body);
+    const client = await prisma.client.findFirst({ where: { id: body.clientId, companyId } });
+    if (!client) throw new AppError(404, 'CLIENT_NOT_FOUND', 'client.notFound');
+    const created = await prisma.$transaction(async (tx) => {
+      const stamp = body.jobDate.replaceAll('-', '');
+      const jobNumber = `VF-${stamp}-${Math.floor(Math.random() * 1_000_000).toString().padStart(6, '0')}`;
+      const initialStatus = body.assignedDriverId && body.assignedVehicleId ? AssignmentStatus.ASSIGNED : AssignmentStatus.SCHEDULED;
+      const job = await tx.job.create({ data: {
+        id: ulid(), companyId, jobNumber, title: body.title, projectName: body.title, clientId: body.clientId,
+        clientNameSnapshot: client.name, jobType: body.jobType, serviceDate: new Date(`${body.jobDate}T00:00:00.000Z`),
+        startTime: body.startTime, endTime: body.endTime, priority: body.priority, location: body.location,
+        googleMapsUrl: body.googleMapsUrl, truckType: body.truckType, truckQuantity: body.truckQuantity,
+        trucksRequested: body.truckQuantity, billingMethod: body.billingMethod, assignedDriverId: body.assignedDriverId,
+        assignedVehicleId: body.assignedVehicleId, instructions: body.instructions, status: initialStatus,
+        createdById: req.principal!.userId,
+      } });
+      await tx.jobStatusLog.create({ data: { id: ulid(), jobId: job.id, userId: req.principal!.userId, oldStatus: 'requested', newStatus: toPublicJobStatus(initialStatus), notes: 'Job created' } });
+      if (body.assignedDriverId) await tx.driver.update({ where: { id: body.assignedDriverId }, data: { status: 'assigned' } });
+      if (body.assignedVehicleId) await tx.truck.update({ where: { id: body.assignedVehicleId }, data: { status: 'ASSIGNED' } });
+      return job;
+    });
+    await writeAudit({ req, action: 'JOB_CREATED', entityType: 'Job', entityId: created.id, newValue: created });
+    res.status(201).json({ ...created, status: toPublicJobStatus(created.status) });
+  } catch (error) { next(error); }
+});
+
+operationsRouter.patch('/jobs/:id', requireAuth, requireTenant, requireAbility('dispatch'), async (req, res, next) => {
+  try {
+    const jobId = id.parse(req.params.id);
+    const body = jobInput.partial().extend({ lockVersion: z.number().int().min(0), overrideReason: z.string().min(3).max(1000).nullable().optional() }).parse(req.body);
+    const companyId = req.tenant!.companyId;
+    const current = await prisma.job.findFirst({ where: { id: jobId, companyId } });
+    if (!current) throw new AppError(404, 'JOB_NOT_FOUND', 'job.notFound');
+    if (current.lockVersion !== body.lockVersion) throw new AppError(409, 'STALE_JOB', 'job.staleVersion');
+    const currentStatus = toPublicJobStatus(current.status);
+    if (assignmentsLocked(currentStatus) && (body.assignedDriverId !== undefined || body.assignedVehicleId !== undefined)) {
+      if (!req.principal!.abilities.has('override_locked_jobs') || !body.overrideReason?.trim()) throw new AppError(409, 'ASSIGNMENT_LOCKED', 'job.assignmentLocked');
+    }
+    const jobDate = body.jobDate ?? current.serviceDate.toISOString().slice(0, 10);
+    const startTime = body.startTime ?? current.startTime;
+    const endTime = body.endTime ?? current.endTime;
+    if (!startTime || !endTime) throw new AppError(400, 'JOB_TIME_REQUIRED', 'job.timeRequired');
+    await assertResourcesAvailable(companyId, { jobId, jobDate, startTime, endTime, assignedDriverId: body.assignedDriverId === undefined ? current.assignedDriverId : body.assignedDriverId, assignedVehicleId: body.assignedVehicleId === undefined ? current.assignedVehicleId : body.assignedVehicleId });
+    const { lockVersion: _lockVersion, overrideReason, jobDate: _jobDate, ...patch } = body;
+    const updated = await prisma.job.updateMany({
+      where: { id: jobId, companyId, lockVersion: body.lockVersion },
+      data: { ...patch, ...(body.jobDate ? { serviceDate: new Date(`${body.jobDate}T00:00:00.000Z`) } : {}), lockVersion: { increment: 1 } },
+    });
+    if (updated.count !== 1) throw new AppError(409, 'STALE_JOB', 'job.staleVersion');
+    const result = await prisma.job.findUniqueOrThrow({ where: { id: jobId } });
+    await writeAudit({ req, action: overrideReason ? 'JOB_OVERRIDE_UPDATED' : 'JOB_UPDATED', entityType: 'Job', entityId: jobId, previousValue: current, newValue: result, reason: overrideReason });
+    res.json({ ...result, status: toPublicJobStatus(result.status) });
+  } catch (error) { next(error); }
+});
+
+operationsRouter.post('/jobs/:id/status', requireAuth, requireTenant, async (req, res, next) => {
+  try {
+    const jobId = id.parse(req.params.id);
+    const body = z.object({ status: z.enum(['requested', 'scheduled', 'assigned', 'accepted', 'en_route', 'arrived', 'working', 'completed', 'approved', 'closed', 'cancelled']), note: z.string().max(1000).nullable().optional(), overrideReason: z.string().max(1000).nullable().optional(), lockVersion: z.number().int().min(0) }).parse(req.body);
+    const current = await prisma.job.findFirst({ where: { id: jobId, companyId: req.tenant!.companyId } });
+    if (!current) throw new AppError(404, 'JOB_NOT_FOUND', 'job.notFound');
+    if (current.lockVersion !== body.lockVersion) throw new AppError(409, 'STALE_JOB', 'job.staleVersion');
+    const from = toPublicJobStatus(current.status);
+    const actor = actorFor(req.principal!.veloceRole, from);
+    if (actor === 'driver' && current.assignedDriverId !== req.principal!.driverId) throw new AppError(403, 'JOB_NOT_ASSIGNED', 'job.notAssigned');
+    const result = transitionJob(from, body.status, actor, body.overrideReason);
+    if (!result.ok) throw new AppError(409, result.code, 'job.invalidTransition', { nextAllowed: result.nextAllowed, driverNextStatus: actor === 'driver' ? driverNextStatus(from) : null });
+    const now = new Date();
+    const runtime: Prisma.JobUpdateInput = {};
+    if (body.status === 'en_route') runtime.enRouteAt = now;
+    if (body.status === 'arrived') { runtime.arrivedAt = now; if (current.enRouteAt) runtime.travelHours = ((now.getTime() - current.enRouteAt.getTime()) / 3_600_000).toFixed(2); }
+    if (body.status === 'working') runtime.workStartedAt = now;
+    if (body.status === 'completed') { runtime.completedAt = now; if (current.workStartedAt) runtime.workHours = ((now.getTime() - current.workStartedAt.getTime()) / 3_600_000).toFixed(2); }
+    const updated = await prisma.$transaction(async (tx) => {
+      const count = await tx.job.updateMany({ where: { id: jobId, companyId: req.tenant!.companyId, lockVersion: body.lockVersion }, data: { status: JOB_STATUS_DB[body.status], ...runtime, lockVersion: { increment: 1 } } });
+      if (count.count !== 1) throw new AppError(409, 'STALE_JOB', 'job.staleVersion');
+      await tx.jobStatusLog.create({ data: { id: ulid(), jobId, userId: req.principal!.userId, oldStatus: from, newStatus: body.status, notes: result.override ? `${body.overrideReason}: ${body.note ?? ''}` : body.note } });
+      if (['closed', 'cancelled'].includes(body.status)) {
+        if (current.assignedDriverId) await tx.driver.update({ where: { id: current.assignedDriverId }, data: { status: 'available' } });
+        if (current.assignedVehicleId) await tx.truck.update({ where: { id: current.assignedVehicleId }, data: { status: 'AVAILABLE' } });
+      }
+      return tx.job.findUniqueOrThrow({ where: { id: jobId } });
+    });
+    await writeAudit({ req, action: result.override ? 'JOB_STATUS_OVERRIDE' : 'JOB_STATUS_CHANGED', entityType: 'Job', entityId: jobId, previousValue: { status: from }, newValue: { status: body.status }, reason: body.overrideReason ?? body.note });
+    await createNotification({
+      companyId: req.tenant!.companyId,
+      userId: req.principal!.userId,
+      eventType: 'JOB_STATUS_CHANGED',
+      entityType: 'Job',
+      entityId: jobId,
+      payload: { jobNumber: current.jobNumber, from, to: body.status, note: body.note ?? null },
+    });
+    res.json({ ...updated, status: body.status, nextStatus: driverNextStatus(body.status) });
+  } catch (error) { next(error); }
+});
+
+operationsRouter.get('/jobs/:id/timeline', requireAuth, requireTenant, async (req, res, next) => {
+  try { const jobId = id.parse(req.params.id); const job = await prisma.job.findFirst({ where: { id: jobId, companyId: req.tenant!.companyId } }); if (!job) throw new AppError(404, 'JOB_NOT_FOUND', 'job.notFound'); if (req.principal!.veloceRole === 'driver' && job.assignedDriverId !== req.principal!.driverId) throw new AppError(403, 'FORBIDDEN', 'auth.forbidden'); res.json({ items: await prisma.jobStatusLog.findMany({ where: { jobId }, orderBy: { createdAt: 'asc' } }) }); } catch (error) { next(error); }
+});
+
+operationsRouter.delete('/jobs/:id', requireAuth, requireTenant, requireAbility('override_locked_jobs'), async (req, res, next) => {
+  try { const jobId = id.parse(req.params.id); const reason = z.string().min(3).max(1000).parse(req.body?.reason); const job = await prisma.job.findFirst({ where: { id: jobId, companyId: req.tenant!.companyId } }); if (!job) throw new AppError(404, 'JOB_NOT_FOUND', 'job.notFound'); await prisma.job.delete({ where: { id: jobId } }); await writeAudit({ req, action: 'JOB_DELETED', entityType: 'Job', entityId: jobId, previousValue: job, reason }); res.status(204).end(); } catch (error) { next(error); }
+});
+
+operationsRouter.get('/dispatch-board', requireAuth, requireTenant, requireAbility('dispatch'), async (req, res, next) => {
+  try { const items = await prisma.job.findMany({ where: { companyId: req.tenant!.companyId, status: { notIn: [AssignmentStatus.CLOSED, AssignmentStatus.CANCELLED] } }, include: { client: true }, orderBy: [{ priority: 'desc' }, { serviceDate: 'asc' }, { startTime: 'asc' }] }); res.json({ items: items.map((job) => ({ ...job, status: toPublicJobStatus(job.status) })) }); } catch (error) { next(error); }
+});
+
+operationsRouter.get('/weekly-timesheets', requireAuth, requireTenant, async (req, res, next) => {
+  try {
+    const companyId = req.tenant!.companyId;
+    const ownDriverId = req.principal!.veloceRole === 'driver' ? req.principal!.driverId : null;
+    if (req.principal!.veloceRole === 'driver' && !ownDriverId) throw new AppError(403, 'DRIVER_PROFILE_REQUIRED', 'driver.profileRequired');
+    if (!ownDriverId && !req.principal!.abilities.has('approve_timesheets')) throw new AppError(403, 'FORBIDDEN', 'auth.forbidden');
+    const driverId = ownDriverId ?? (typeof req.query.driverId === 'string' ? req.query.driverId : undefined);
+    const weekStart = typeof req.query.weekStart === 'string' ? new Date(`${dateOnly.parse(req.query.weekStart)}T00:00:00.000Z`) : undefined;
+    const items = await prisma.timesheet.findMany({
+      where: { companyId, ...(driverId ? { driverId } : {}), ...(weekStart ? { weekStart } : {}) },
+      include: { days: { orderBy: { date: 'asc' } }, driver: true }, orderBy: { weekStart: 'desc' }, take: 100,
+    });
+    res.json({ items });
+  } catch (error) { next(error); }
+});
+
+const buildWeekInput = z.object({ driverId: id.optional(), date: dateOnly.optional() });
+operationsRouter.post('/weekly-timesheets/build', requireAuth, requireTenant, async (req, res, next) => {
+  try {
+    const input = buildWeekInput.parse(req.body);
+    const companyId = req.tenant!.companyId;
+    const driverId = req.principal!.veloceRole === 'driver' ? req.principal!.driverId : input.driverId;
+    if (!driverId) throw new AppError(400, 'DRIVER_REQUIRED', 'timesheet.driverRequired');
+    if (req.principal!.veloceRole !== 'driver' && !req.principal!.abilities.has('approve_timesheets')) throw new AppError(403, 'FORBIDDEN', 'auth.forbidden');
+    const driver = await prisma.driver.findFirst({ where: { id: driverId, companyId } });
+    if (!driver) throw new AppError(404, 'DRIVER_NOT_FOUND', 'driver.notFound');
+    const setting = await prisma.appSetting.findFirst({ where: { companyId, key: 'weekly_start_day' } });
+    const configured = typeof setting?.value === 'number' ? setting.value : 1;
+    const reference = input.date ?? new Date().toISOString().slice(0, 10);
+    const startKey = weekStartFor(reference, configured);
+    const start = new Date(`${startKey}T00:00:00.000Z`);
+    const end = addUtcDays(start, 6);
+    const sheet = await prisma.$transaction(async (tx) => {
+      const weekly = await tx.timesheet.upsert({
+        where: { driverId_weekStart: { driverId, weekStart: start } },
+        create: { id: ulid(), companyId, driverId, weekStart: start, weekEnd: end, timeZone: 'America/Toronto', status: 'draft' },
+        update: { weekEnd: end },
+      });
+      const jobs = await tx.job.findMany({ where: { companyId, assignedDriverId: driverId, serviceDate: { gte: start, lte: end }, status: { in: [AssignmentStatus.COMPLETED, AssignmentStatus.APPROVED, AssignmentStatus.CLOSED] } } });
+      for (let offset = 0; offset < 7; offset += 1) {
+        const date = addUtcDays(start, offset);
+        const jobsForDay = jobs.filter((job) => dayKey(job.serviceDate) === dayKey(date));
+        const netWorkSec = Math.round(jobsForDay.reduce((sum, job) => sum + Number(job.workHours ?? 0), 0) * 3600);
+        const travelSec = Math.round(jobsForDay.reduce((sum, job) => sum + Number(job.travelHours ?? 0), 0) * 3600);
+        await tx.timesheetDay.upsert({
+          where: { timesheetId_date: { timesheetId: weekly.id, date } },
+          create: { id: ulid(), timesheetId: weekly.id, date, dayName: date.toLocaleDateString('en-CA', { weekday: 'long', timeZone: 'UTC' }), netWorkSec, travelSec, totalPaidSec: netWorkSec },
+          update: { netWorkSec, travelSec, totalPaidSec: netWorkSec },
+        });
+      }
+      const days = await tx.timesheetDay.findMany({ where: { timesheetId: weekly.id } });
+      return tx.timesheet.update({ where: { id: weekly.id }, data: { totalNetWorkSec: days.reduce((sum, line) => sum + line.netWorkSec, 0), totalTravelSec: days.reduce((sum, line) => sum + line.travelSec, 0), totalPaidSec: days.reduce((sum, line) => sum + line.totalPaidSec, 0) }, include: { days: { orderBy: { date: 'asc' } } } });
+    });
+    res.status(201).json(sheet);
+  } catch (error) { next(error); }
+});
+
+const dayLineInput = z.object({ startTime: timeOnly, endTime: timeOnly, breakMinutes: z.number().int().min(0).max(24 * 60), travelHours: z.number().min(0).max(24).default(0), observations: z.string().max(2000).nullable().optional() });
+operationsRouter.patch('/weekly-timesheets/:sheetId/lines/:lineId', requireAuth, requireTenant, async (req, res, next) => {
+  try {
+    const sheetId = id.parse(req.params.sheetId); const lineId = id.parse(req.params.lineId); const body = dayLineInput.parse(req.body);
+    const sheet = await prisma.timesheet.findFirst({ where: { id: sheetId, companyId: req.tenant!.companyId } });
+    if (!sheet) throw new AppError(404, 'TIMESHEET_NOT_FOUND', 'timesheet.notFound');
+    const status = sheet.status.toLowerCase() as WeeklyTimesheetStatus;
+    const isOwner = req.principal!.veloceRole === 'driver' && sheet.driverId === req.principal!.driverId;
+    if (isOwner && !['draft', 'submitted'].includes(status)) throw new AppError(409, 'TIMESHEET_LOCKED', 'timesheet.locked');
+    if (!isOwner && !req.principal!.abilities.has('approve_timesheets')) throw new AppError(403, 'FORBIDDEN', 'auth.forbidden');
+    const netWorkSec = workSeconds(body.startTime, body.endTime, body.breakMinutes);
+    const travelSec = Math.round(body.travelHours * 3600);
+    const line = await prisma.timesheetDay.update({ where: { id: lineId }, data: { firstStart: body.startTime, lastFinish: body.endTime, breakSec: body.breakMinutes * 60, netWorkSec, travelSec, totalPaidSec: netWorkSec, observations: body.observations } });
+    const days = await prisma.timesheetDay.findMany({ where: { timesheetId: sheetId } });
+    await prisma.timesheet.update({ where: { id: sheetId }, data: { totalNetWorkSec: days.reduce((sum, item) => sum + item.netWorkSec, 0), totalTravelSec: days.reduce((sum, item) => sum + item.travelSec, 0), totalPaidSec: days.reduce((sum, item) => sum + item.totalPaidSec, 0), version: { increment: 1 } } });
+    res.json(line);
+  } catch (error) { next(error); }
+});
+
+operationsRouter.post('/weekly-timesheets/:id/:action', requireAuth, requireTenant, async (req, res, next) => {
+  try {
+    const sheetId = id.parse(req.params.id);
+    const action = z.enum(['submit', 'review', 'adjust', 'approve', 'reject', 'paid', 'close', 'reopen']).parse(req.params.action);
+    const body = z.object({ notes: z.string().max(1000).nullable().optional(), adjustmentNotes: z.string().max(1000).nullable().optional() }).parse(req.body);
+    const current = await prisma.timesheet.findFirst({ where: { id: sheetId, companyId: req.tenant!.companyId } });
+    if (!current) throw new AppError(404, 'TIMESHEET_NOT_FOUND', 'timesheet.notFound');
+    const from = current.status.toLowerCase() as WeeklyTimesheetStatus;
+    const ACTION_TO_STATUS: Record<typeof action, WeeklyTimesheetStatus> = {
+      submit: 'submitted',
+      review: 'under_review',
+      adjust: 'adjusted',
+      approve: 'approved',
+      reject: 'rejected',
+      paid: 'paid',
+      close: 'closed',
+      reopen: 'draft',
+    };
+    const to: WeeklyTimesheetStatus = ACTION_TO_STATUS[action];
+    const isOwner = req.principal!.veloceRole === 'driver' && current.driverId === req.principal!.driverId;
+    if (action === 'submit' && !isOwner) throw new AppError(403, 'DRIVER_ONLY', 'timesheet.driverOnly');
+    if (action !== 'submit' && !req.principal!.abilities.has('approve_timesheets') && !req.principal!.abilities.has('override_financial_records')) throw new AppError(403, 'FORBIDDEN', 'auth.forbidden');
+    const override = req.principal!.abilities.has('override_financial_records');
+    const reason = body.notes ?? body.adjustmentNotes;
+    if (!canTransitionWeek(from, to, override, reason)) throw new AppError(409, 'INVALID_TIMESHEET_TRANSITION', 'timesheet.invalidTransition');
+    if (['adjust', 'reject', 'reopen'].includes(action) && !reason?.trim()) throw new AppError(400, 'REASON_REQUIRED', 'validation.reasonRequired');
+    const updated = await prisma.$transaction(async (tx) => {
+      const sheet = await tx.timesheet.update({ where: { id: current.id }, data: {
+        status: to, submittedById: action === 'submit' ? req.principal!.userId : current.submittedById,
+        submittedAt: action === 'submit' ? new Date() : current.submittedAt,
+        reviewedById: action !== 'submit' ? req.principal!.userId : current.reviewedById,
+        reviewedAt: action !== 'submit' ? new Date() : current.reviewedAt,
+        adjustmentNotes: body.adjustmentNotes ?? current.adjustmentNotes, version: { increment: 1 },
+      } });
+      await tx.timesheetLog.create({ data: { id: ulid(), timesheetId: sheet.id, userId: req.principal!.userId, action, oldValues: current as unknown as Prisma.InputJsonValue, newValues: sheet as unknown as Prisma.InputJsonValue, notes: reason } });
+      return sheet;
+    });
+    res.json(updated);
+  } catch (error) { next(error); }
+});
+
+const requestInput = z.object({
+  clientId: id.nullable().optional(),
+  companyName: z.string().min(1).max(160),
+  contactName: z.string().min(1).max(160),
+  phone: z.string().max(32).nullable().optional(),
+  email: z.string().email().max(254).nullable().optional(),
+  serviceType: z.string().min(1).max(120),
+  requestedDate: dateOnly,
+  requestedTime: timeOnly.nullable().optional(),
+  location: z.string().min(1).max(255),
+  googleMapsUrl: z.string().url().max(1000).nullable().optional(),
+  details: z.string().max(10000).nullable().optional(),
+});
+
+operationsRouter.get('/client-requests', requireAuth, requireTenant, async (req, res, next) => {
+  try {
+    const companyId = req.tenant!.companyId;
+    let clientId: string | undefined;
+    if (req.principal!.veloceRole === 'client') {
+      const client = await prisma.client.findFirst({ where: { companyId, userId: req.principal!.userId }, select: { id: true } });
+      if (!client) throw new AppError(403, 'CLIENT_PROFILE_REQUIRED', 'client.profileRequired');
+      clientId = client.id;
+    } else if (!req.principal!.abilities.has('manage_client_requests')) {
+      throw new AppError(403, 'FORBIDDEN', 'auth.forbidden');
+    }
+    const status = typeof req.query.status === 'string' ? req.query.status : undefined;
+    const items = await prisma.clientRequest.findMany({
+      where: { companyId, ...(clientId ? { clientId } : {}), ...(status ? { status } : {}) },
+      orderBy: [{ requestedDate: 'desc' }, { createdAt: 'desc' }],
+    });
+    res.json({ items });
+  } catch (error) { next(error); }
+});
+
+operationsRouter.post('/client-requests', requireAuth, requireTenant, async (req, res, next) => {
+  try {
+    if (!req.principal!.abilities.has('client_portal') && !req.principal!.abilities.has('manage_client_requests')) {
+      throw new AppError(403, 'FORBIDDEN', 'auth.forbidden');
+    }
+    const body = requestInput.parse(req.body);
+    let clientId = body.clientId ?? null;
+    if (req.principal!.veloceRole === 'client') {
+      const client = await prisma.client.findFirst({ where: { companyId: req.tenant!.companyId, userId: req.principal!.userId } });
+      if (!client) throw new AppError(403, 'CLIENT_PROFILE_REQUIRED', 'client.profileRequired');
+      clientId = client.id;
+    }
+    const created = await prisma.clientRequest.create({
+      data: { id: ulid(), companyId: req.tenant!.companyId, clientId, ...body, requestedDate: new Date(`${body.requestedDate}T00:00:00.000Z`) },
+    });
+    await writeAudit({ req, action: 'CLIENT_REQUEST_CREATED', entityType: 'ClientRequest', entityId: created.id, newValue: created });
+    res.status(201).json(created);
+  } catch (error) { next(error); }
+});
+
+const requestPatch = z.object({
+  status: z.enum(['new', 'reviewed', 'converted', 'closed']).optional(),
+  availabilityNote: z.string().max(10000).nullable().optional(),
+  dispatcherResponse: z.string().max(10000).nullable().optional(),
+});
+
+operationsRouter.patch('/client-requests/:id', requireAuth, requireTenant, requireAbility('manage_client_requests'), async (req, res, next) => {
+  try {
+    const body = requestPatch.parse(req.body);
+    const requestId = id.parse(req.params.id);
+    const current = await prisma.clientRequest.findFirst({ where: { id: requestId, companyId: req.tenant!.companyId } });
+    if (!current) throw new AppError(404, 'REQUEST_NOT_FOUND', 'request.notFound');
+    if (body.status && body.status !== current.status && !canTransitionRequest(current.status as ClientRequestStatus, body.status)) {
+      throw new AppError(409, 'INVALID_REQUEST_TRANSITION', 'request.invalidTransition');
+    }
+    const updated = await prisma.clientRequest.update({ where: { id: current.id }, data: body });
+    await writeAudit({ req, action: 'CLIENT_REQUEST_UPDATED', entityType: 'ClientRequest', entityId: current.id, previousValue: current, newValue: updated });
+    res.json(updated);
+  } catch (error) { next(error); }
+});
+
+const convertRequestInput = z.object({
+  title: z.string().min(1).max(160),
+  jobType: z.string().min(1).max(64),
+  priority: z.enum(['low', 'medium', 'high', 'urgent']).default('medium'),
+  truckType: z.string().max(64).nullable().optional(),
+  truckQuantity: z.number().int().min(1).max(99).default(1),
+  billingMethod: z.enum(['by_hour', 'by_ton', 'voyage']),
+  instructions: z.string().max(10000).nullable().optional(),
+});
+
+operationsRouter.post('/client-requests/:id/convert', requireAuth, requireTenant, requireAbility('manage_client_requests'), async (req, res, next) => {
+  try {
+    const input = convertRequestInput.parse(req.body);
+    const companyId = req.tenant!.companyId;
+    const result = await prisma.$transaction(async (tx) => {
+      const requestId = id.parse(req.params.id);
+      const request = await tx.clientRequest.findFirst({ where: { id: requestId, companyId } });
+      if (!request) throw new AppError(404, 'REQUEST_NOT_FOUND', 'request.notFound');
+      if (!['new', 'reviewed'].includes(request.status)) throw new AppError(409, 'REQUEST_ALREADY_FINAL', 'request.alreadyFinal');
+      const stamp = request.requestedDate.toISOString().slice(0, 10).replaceAll('-', '');
+      const jobNumber = `VF-${stamp}-${Math.floor(Math.random() * 1_000_000).toString().padStart(6, '0')}`;
+      const job = await tx.job.create({
+        data: {
+          id: ulid(), companyId, jobNumber, title: input.title, clientId: request.clientId,
+          clientNameSnapshot: request.companyName, projectName: input.title, serviceDate: request.requestedDate,
+          startTime: request.requestedTime, location: request.location, googleMapsUrl: request.googleMapsUrl,
+          jobType: input.jobType, priority: input.priority, truckType: input.truckType,
+          truckQuantity: input.truckQuantity, trucksRequested: input.truckQuantity, billingMethod: input.billingMethod,
+          instructions: input.instructions ?? request.details, status: AssignmentStatus.REQUESTED,
+          createdById: req.principal!.userId,
+        },
+      });
+      await tx.jobStatusLog.create({ data: { id: ulid(), jobId: job.id, userId: req.principal!.userId, oldStatus: 'requested', newStatus: 'requested', notes: `Converted from request ${request.id}` } });
+      await tx.clientRequest.update({ where: { id: request.id }, data: { status: 'converted', convertedJobId: job.id } });
+      return { requestId: request.id, job };
+    });
+    await writeAudit({ req, action: 'CLIENT_REQUEST_CONVERTED', entityType: 'ClientRequest', entityId: result.requestId, newValue: { jobId: result.job.id } });
+    res.status(201).json(result.job);
+  } catch (error) { next(error); }
+});
+
+const billInput = z.object({
+  weeklyTimesheetId: id.nullable().optional(), timesheetId: id.nullable().optional(), jobId: id.nullable().optional(),
+  driverId: id.nullable().optional(), vehicleId: id.nullable().optional(),
+  receiptCategory: z.enum(['job', 'gas', 'other']), billType: z.string().min(1).max(32),
+  jobBillMode: z.enum(['by_hour', 'by_ton', 'voyage']).nullable().optional(), customBillType: z.string().max(120).nullable().optional(),
+  billNumber: z.string().max(64).nullable().optional(), billDate: dateOnly, vendor: z.string().max(160).nullable().optional(),
+  amount: z.string().regex(/^\d{1,10}(?:\.\d{1,2})?$/).nullable().optional(),
+  quantityValue: z.string().regex(/^\d{1,9}(?:\.\d{1,3})?$/).nullable().optional(), quantityUnit: z.string().max(24).nullable().optional(),
+  litres: z.string().regex(/^\d{1,9}(?:\.\d{1,3})?$/).nullable().optional(), cardType: z.string().max(32).nullable().optional(),
+  cardNumber: z.string().max(64).nullable().optional(), paidBridge: z.boolean().default(false), notes: z.string().max(10000).nullable().optional(),
+  originalName: z.string().max(255).nullable().optional(), filePath: z.string().max(500).nullable().optional(),
+  mimeType: z.enum(['image/jpeg', 'image/png', 'image/webp', 'application/pdf']).nullable().optional(), fileSize: z.number().int().max(12 * 1024 * 1024).nullable().optional(),
+});
+
+operationsRouter.get('/bills', requireAuth, requireTenant, async (req, res, next) => {
+  try {
+    const category = typeof req.query.category === 'string' ? req.query.category : undefined;
+    const status = typeof req.query.status === 'string' ? req.query.status : undefined;
+    let driverId: string | undefined;
+    if (req.principal!.veloceRole === 'driver') {
+      driverId = req.principal!.driverId ?? undefined;
+      if (!driverId) throw new AppError(403, 'DRIVER_PROFILE_REQUIRED', 'driver.profileRequired');
+    } else if (!req.principal!.abilities.has('dispatch')) throw new AppError(403, 'FORBIDDEN', 'auth.forbidden');
+    const items = await prisma.billReceipt.findMany({
+      where: { companyId: req.tenant!.companyId, ...(driverId ? { driverId } : {}), ...(category ? { receiptCategory: category } : {}), ...(status ? { status } : {}) },
+      orderBy: [{ billDate: 'desc' }, { createdAt: 'desc' }], take: 500,
+    });
+    res.json({ items });
+  } catch (error) { next(error); }
+});
+
+operationsRouter.post('/bills', requireAuth, requireTenant, async (req, res, next) => {
+  try {
+    const body = billInput.parse(req.body);
+    let driverId = body.driverId ?? null;
+    if (req.principal!.veloceRole === 'driver') {
+      driverId = req.principal!.driverId;
+      if (!driverId || !body.jobId) throw new AppError(403, 'DRIVER_JOB_REQUIRED', 'bill.driverJobRequired');
+      const job = await prisma.job.findFirst({ where: { id: body.jobId, companyId: req.tenant!.companyId, assignedDriverId: driverId } });
+      if (!job) throw new AppError(403, 'JOB_NOT_ASSIGNED', 'bill.jobNotAssigned');
+      if (!['ACCEPTED', 'EN_ROUTE', 'ARRIVED', 'WORKING', 'COMPLETED'].includes(job.status)) throw new AppError(409, 'JOB_NOT_BILLABLE', 'bill.jobNotBillable');
+      const billDate = new Date(`${body.billDate}T00:00:00.000Z`);
+      if (billDate > new Date()) throw new AppError(409, 'FUTURE_BILL', 'bill.futureDate');
+      const coveringWeek = await prisma.timesheet.findFirst({ where: { driverId, weekStart: { lte: billDate }, weekEnd: { gte: billDate } } });
+      if (coveringWeek && financialPeriodLocked(coveringWeek.status.toLowerCase() as WeeklyTimesheetStatus)) throw new AppError(409, 'FINANCIAL_PERIOD_LOCKED', 'bill.financialPeriodLocked');
+    } else if (!req.principal!.abilities.has('dispatch')) throw new AppError(403, 'FORBIDDEN', 'auth.forbidden');
+    const created = await prisma.$transaction(async (tx) => {
+      const bill = await tx.billReceipt.create({
+        data: { id: ulid(), companyId: req.tenant!.companyId, ...body, driverId, billDate: new Date(`${body.billDate}T00:00:00.000Z`), uploadedById: req.principal!.userId },
+      });
+      await tx.billAuditLog.create({ data: { id: ulid(), billReceiptId: bill.id, userId: req.principal!.userId, action: 'created', newValues: bill as unknown as Prisma.InputJsonValue } });
+      return bill;
+    });
+    res.status(201).json(created);
+  } catch (error) { next(error); }
+});
+
+// ── Secure Bill Receipt & Driver Proof File Upload / Download (§13) ────────
+// Registered BEFORE /bills/:id/:action so POST /bills/:id/upload is not shadowed.
+operationsRouter.post('/bills/:id/upload', requireAuth, requireTenant, uploadFile.single('file'), async (req, res, next) => {
+  try {
+    const billId = id.parse(req.params.id);
+    const companyId = req.tenant!.companyId;
+    const bill = await prisma.billReceipt.findFirst({ where: { id: billId, companyId } });
+    if (!bill) throw new AppError(404, 'BILL_NOT_FOUND', 'bill.notFound');
+    if (req.principal!.veloceRole === 'driver' && bill.driverId !== req.principal!.driverId) {
+      throw new AppError(403, 'FORBIDDEN', 'auth.forbidden');
+    }
+    if (req.principal!.veloceRole !== 'driver' && !req.principal!.abilities.has('upload_documents')) {
+      throw new AppError(403, 'FORBIDDEN', 'auth.forbidden');
+    }
+    const file = (req as unknown as { file?: { originalname: string; mimetype: string; size: number; buffer: Buffer } }).file;
+    if (!file || !ALLOWED_MIME.has(file.mimetype)) {
+      throw new AppError(400, 'INVALID_FILE', 'document.invalidFileType');
+    }
+    const ext = file.mimetype === 'application/pdf' ? '.pdf' : file.mimetype === 'image/png' ? '.png' : file.mimetype === 'image/webp' ? '.webp' : '.jpg';
+    const relKey = path.join('companies', companyId, 'bills', `${bill.id}${ext}`);
+    const fullPath = path.resolve(STORAGE_ROOT, relKey);
+    await fs.mkdir(path.dirname(fullPath), { recursive: true });
+    await fs.writeFile(fullPath, file.buffer);
+    const updated = await prisma.billReceipt.update({
+      where: { id: bill.id },
+      data: { originalName: file.originalname.slice(0, 255), filePath: relKey, mimeType: file.mimetype, fileSize: file.size },
+    });
+    res.json(updated);
+  } catch (error) { next(error); }
+});
+
+operationsRouter.get('/bills/:id/file', requireAuth, requireTenant, async (req, res, next) => {
+  try {
+    const billId = id.parse(req.params.id);
+    const companyId = req.tenant!.companyId;
+    const bill = await prisma.billReceipt.findFirst({ where: { id: billId, companyId } });
+    if (!bill || !bill.filePath) throw new AppError(404, 'FILE_NOT_FOUND', 'document.notFound');
+    if (req.principal!.veloceRole === 'driver' && bill.driverId !== req.principal!.driverId) {
+      throw new AppError(403, 'FORBIDDEN', 'auth.forbidden');
+    }
+    if (req.principal!.veloceRole !== 'driver' && !req.principal!.abilities.has('dispatch') && !req.principal!.abilities.has('view_reports')) {
+      throw new AppError(403, 'FORBIDDEN', 'auth.forbidden');
+    }
+    const fullPath = path.resolve(STORAGE_ROOT, bill.filePath);
+    res.setHeader('Content-Type', bill.mimeType ?? 'application/octet-stream');
+    res.setHeader('Content-Disposition', `inline; filename="${(bill.originalName ?? 'receipt').replaceAll('"', '')}"`);
+    res.sendFile(fullPath);
+  } catch (error) { next(error); }
+});
+
+operationsRouter.post('/bills/:id/:action', requireAuth, requireTenant, requireAbility('dispatch'), async (req, res, next) => {
+  try {
+    const action = z.enum(['approve', 'reject', 'reopen']).parse(req.params.action);
+    const body = z.object({ reason: z.string().max(1000).nullable().optional() }).parse(req.body);
+    const billId = id.parse(req.params.id);
+    const current = await prisma.billReceipt.findFirst({ where: { id: billId, companyId: req.tenant!.companyId } });
+    if (!current) throw new AppError(404, 'BILL_NOT_FOUND', 'bill.notFound');
+    const nextStatus: BillStatus = action === 'approve' ? 'approved' : action === 'reject' ? 'rejected' : 'submitted';
+    const override = req.principal!.abilities.has('override_financial_records');
+    if (!canTransitionBill(current.status as BillStatus, nextStatus, override, body.reason)) throw new AppError(409, 'BILL_FINAL', 'bill.final');
+    if (action === 'reject' && !body.reason?.trim()) throw new AppError(400, 'REASON_REQUIRED', 'validation.reasonRequired');
+    const updated = await prisma.$transaction(async (tx) => {
+      const bill = await tx.billReceipt.update({ where: { id: current.id }, data: { status: nextStatus, reviewedById: req.principal!.userId, rejectionReason: action === 'reject' ? body.reason : null } });
+      await tx.billAuditLog.create({ data: { id: ulid(), billReceiptId: bill.id, userId: req.principal!.userId, action, oldValues: current as unknown as Prisma.InputJsonValue, newValues: bill as unknown as Prisma.InputJsonValue, reason: body.reason } });
+      return bill;
+    });
+    res.json(updated);
+  } catch (error) { next(error); }
+});
+
+const snowInput = z.object({
+  jobId: id.nullable().optional(), propertyName: z.string().min(1).max(160), routeName: z.string().max(160).nullable().optional(),
+  serviceType: z.enum(['plowing', 'salting', 'loader', 'emergency', 'other']), snowDepth: z.string().nullable().optional(),
+  weatherCondition: z.string().max(160).nullable().optional(), saltUsed: z.string().nullable().optional(), visitCount: z.number().int().min(1).default(1),
+  beforeNotes: z.string().max(10000).nullable().optional(), afterNotes: z.string().max(10000).nullable().optional(), status: z.enum(['open', 'completed']).default('open'),
+});
+
+operationsRouter.get('/snow-operations', requireAuth, requireTenant, requireAbility('dispatch'), async (req, res, next) => {
+  try { res.json({ items: await prisma.snowOperation.findMany({ where: { companyId: req.tenant!.companyId }, orderBy: { updatedAt: 'desc' } }) }); } catch (error) { next(error); }
+});
+operationsRouter.post('/snow-operations', requireAuth, requireTenant, requireAbility('dispatch'), async (req, res, next) => {
+  try { const body = snowInput.parse(req.body); res.status(201).json(await prisma.snowOperation.create({ data: { id: ulid(), companyId: req.tenant!.companyId, ...body } })); } catch (error) { next(error); }
+});
+operationsRouter.patch('/snow-operations/:id', requireAuth, requireTenant, requireAbility('dispatch'), async (req, res, next) => {
+  try { const body = snowInput.partial().parse(req.body); const recordId = id.parse(req.params.id); const found = await prisma.snowOperation.findFirst({ where: { id: recordId, companyId: req.tenant!.companyId } }); if (!found) throw new AppError(404, 'SNOW_NOT_FOUND', 'snow.notFound'); res.json(await prisma.snowOperation.update({ where: { id: found.id }, data: body })); } catch (error) { next(error); }
+});
+
+const maintenanceInput = z.object({
+  vehicleId: id, serviceType: z.string().min(1).max(120), provider: z.string().max(160).nullable().optional(), serviceDate: dateOnly,
+  unavailableStart: z.string().datetime().nullable().optional(), unavailableEnd: z.string().datetime().nullable().optional(), nextServiceDate: dateOnly.nullable().optional(),
+  cost: z.string().regex(/^\d{1,10}(?:\.\d{1,2})?$/).nullable().optional(), notes: z.string().max(10000).nullable().optional(), status: z.enum(['open', 'completed']).default('open'),
+});
+operationsRouter.get('/maintenance-records', requireAuth, requireTenant, requireAbility('dispatch'), async (req, res, next) => {
+  try { res.json({ items: await prisma.maintenanceRecord.findMany({ where: { companyId: req.tenant!.companyId }, orderBy: { serviceDate: 'desc' } }) }); } catch (error) { next(error); }
+});
+operationsRouter.post('/maintenance-records', requireAuth, requireTenant, requireAbility('dispatch'), async (req, res, next) => {
+  try { const body = maintenanceInput.parse(req.body); res.status(201).json(await prisma.maintenanceRecord.create({ data: { id: ulid(), companyId: req.tenant!.companyId, ...body, serviceDate: new Date(`${body.serviceDate}T00:00:00.000Z`), nextServiceDate: body.nextServiceDate ? new Date(`${body.nextServiceDate}T00:00:00.000Z`) : null, unavailableStart: body.unavailableStart ? new Date(body.unavailableStart) : null, unavailableEnd: body.unavailableEnd ? new Date(body.unavailableEnd) : null } })); } catch (error) { next(error); }
+});
+operationsRouter.patch('/maintenance-records/:id', requireAuth, requireTenant, requireAbility('dispatch'), async (req, res, next) => {
+  try { const body = maintenanceInput.partial().parse(req.body); const recordId = id.parse(req.params.id); const found = await prisma.maintenanceRecord.findFirst({ where: { id: recordId, companyId: req.tenant!.companyId } }); if (!found) throw new AppError(404, 'MAINTENANCE_NOT_FOUND', 'maintenance.notFound'); const data: Prisma.MaintenanceRecordUpdateInput = { ...body, ...(body.serviceDate ? { serviceDate: new Date(`${body.serviceDate}T00:00:00.000Z`) } : {}), ...(body.nextServiceDate !== undefined ? { nextServiceDate: body.nextServiceDate ? new Date(`${body.nextServiceDate}T00:00:00.000Z`) : null } : {}), ...(body.unavailableStart !== undefined ? { unavailableStart: body.unavailableStart ? new Date(body.unavailableStart) : null } : {}), ...(body.unavailableEnd !== undefined ? { unavailableEnd: body.unavailableEnd ? new Date(body.unavailableEnd) : null } : {}) }; res.json(await prisma.maintenanceRecord.update({ where: { id: found.id }, data })); } catch (error) { next(error); }
+});
+
+operationsRouter.get('/live-map', requireAuth, requireTenant, requireAbility('live_map'), async (req, res, next) => {
+  try {
+    const companyId = req.tenant!.companyId;
+    const [jobs, yard, drivers, trucks] = await Promise.all([
+      prisma.job.findMany({
+        where: { companyId, status: { in: [AssignmentStatus.ASSIGNED, AssignmentStatus.ACCEPTED, AssignmentStatus.EN_ROUTE, AssignmentStatus.ARRIVED, AssignmentStatus.WORKING] } },
+        include: { client: { select: { id: true, name: true } } },
+        orderBy: { status: 'asc' },
+      }),
+      prisma.appSetting.findFirst({ where: { companyId, key: 'company_yard' } }),
+      prisma.driver.findMany({ where: { companyId }, select: { id: true, fullName: true, phoneE164: true } }),
+      prisma.truck.findMany({ where: { companyId, active: true }, select: { id: true, unitNumber: true, plate: true, status: true } }),
+    ]);
+    const driverMap = new Map(drivers.map((d) => [d.id, d]));
+    const truckMap = new Map(trucks.map((t) => [t.id, t]));
+    const activeVehicleIds = new Set(jobs.map((j) => j.assignedVehicleId).filter(Boolean));
+    const items = jobs.map((job) => ({
+      id: job.id,
+      jobNumber: job.jobNumber,
+      title: job.title ?? job.projectName,
+      clientName: job.client?.name ?? job.clientNameSnapshot,
+      status: job.status.toLowerCase(),
+      driverId: job.assignedDriverId,
+      driver: job.assignedDriverId ? (driverMap.get(job.assignedDriverId) ?? null) : null,
+      vehicleId: job.assignedVehicleId,
+      vehicle: job.assignedVehicleId ? (truckMap.get(job.assignedVehicleId) ?? null) : null,
+      location: job.location,
+      coordinates: coordinatesFromGoogleMapsUrl(job.googleMapsUrl),
+      navigationUrl: mapsNavigationUrl(job.location ?? '', job.googleMapsUrl),
+    }));
+    const yardVehicles = trucks.filter((t) => !activeVehicleIds.has(t.id));
+    res.json({ yard: yard?.value ?? null, items, yardVehicles });
+  } catch (error) { next(error); }
+});
+
+// (Bill receipt upload/download routes are registered above /bills/:id/:action)
+
+// ── Reports & Analytics (§14) + Formula-Guarded CSV Exports ────────────────
+async function queryAnalytics(companyId: string, from?: string, to?: string, q?: string) {
+  const dateFilter =
+    from || to
+      ? {
+          ...(from ? { gte: new Date(`${dateOnly.parse(from)}T00:00:00.000Z`) } : {}),
+          ...(to ? { lte: new Date(`${dateOnly.parse(to)}T23:59:59.999Z`) } : {}),
+        }
+      : undefined;
+
+  const [jobs, bills, finalizedWeeks, drivers, trucks] = await Promise.all([
+    prisma.job.findMany({
+      where: {
+        companyId,
+        ...(dateFilter ? { serviceDate: dateFilter } : {}),
+        ...(q ? { OR: [{ jobNumber: { contains: q } }, { title: { contains: q } }, { clientNameSnapshot: { contains: q } }, { location: { contains: q } }] } : {}),
+      },
+      orderBy: { serviceDate: 'desc' },
+      take: 300,
+    }),
+    prisma.billReceipt.findMany({
+      where: {
+        companyId,
+        ...(dateFilter ? { billDate: dateFilter } : {}),
+        ...(q ? { OR: [{ billNumber: { contains: q } }, { vendor: { contains: q } }] } : {}),
+      },
+      orderBy: { billDate: 'desc' },
+      take: 300,
+    }),
+    prisma.timesheet.findMany({
+      where: {
+        companyId,
+        status: { in: ['approved', 'paid', 'closed', 'APPROVED'] },
+        ...(dateFilter ? { weekStart: dateFilter } : {}),
+      },
+      include: { driver: { select: { id: true, fullName: true } } },
+    }),
+    prisma.driver.findMany({ where: { companyId }, select: { id: true, fullName: true } }),
+    prisma.truck.findMany({ where: { companyId }, select: { id: true, unitNumber: true, plate: true } }),
+  ]);
+
+  const driverMap = new Map(drivers.map((d) => [d.id, d.fullName]));
+  const truckMap = new Map(trucks.map((t) => [t.id, `${t.unitNumber} (${t.plate})`]));
+
+  const gasBills = bills.filter((b) => b.receiptCategory === 'gas');
+  const jobBills = bills.filter((b) => b.receiptCategory === 'job');
+  const otherBills = bills.filter((b) => b.receiptCategory === 'other');
+  const approvedGasOtherTotal = bills
+    .filter((b) => b.status === 'approved' && (b.receiptCategory === 'gas' || b.receiptCategory === 'other'))
+    .reduce((s, b) => s + Number(b.amount ?? 0), 0);
+
+  const finalizedDriverWorkHours = finalizedWeeks.reduce((s, w) => s + w.totalNetWorkSec / 3600, 0);
+  const finalizedTravelHours = finalizedWeeks.reduce((s, w) => s + w.totalTravelSec / 3600, 0);
+
+  const jobsByTypeMap = new Map<string, number>();
+  const vehicleUtilMap = new Map<string, { vehicle: string; jobs: number; workHours: number }>();
+  for (const j of jobs) {
+    const tKey = j.jobType || 'Unspecified';
+    jobsByTypeMap.set(tKey, (jobsByTypeMap.get(tKey) ?? 0) + 1);
+    if (j.assignedVehicleId) {
+      const label = truckMap.get(j.assignedVehicleId) ?? j.assignedVehicleId;
+      const cur = vehicleUtilMap.get(j.assignedVehicleId) ?? { vehicle: label, jobs: 0, workHours: 0 };
+      cur.jobs += 1;
+      cur.workHours += Number(j.workHours ?? 0);
+      vehicleUtilMap.set(j.assignedVehicleId, cur);
+    }
+  }
+
+  const driverHoursMap = new Map<string, { driver: string; workHours: number; travelHours: number; weeks: number }>();
+  for (const w of finalizedWeeks) {
+    const label = w.driver.fullName;
+    const cur = driverHoursMap.get(w.driverId) ?? { driver: label, workHours: 0, travelHours: 0, weeks: 0 };
+    cur.workHours += w.totalNetWorkSec / 3600;
+    cur.travelHours += w.totalTravelSec / 3600;
+    cur.weeks += 1;
+    driverHoursMap.set(w.driverId, cur);
+  }
+
+  return {
+    kpis: {
+      totalJobs: jobs.length,
+      completedJobs: jobs.filter((j) => ['COMPLETED', 'APPROVED', 'CLOSED'].includes(j.status)).length,
+      billReceiptsCount: bills.length,
+      approvedGasOtherTotal: Number(approvedGasOtherTotal.toFixed(2)),
+      gasBillsCount: gasBills.length,
+      gasBillsAmount: Number(gasBills.reduce((s, b) => s + Number(b.amount ?? 0), 0).toFixed(2)),
+      gasLitres: Number(gasBills.reduce((s, b) => s + Number(b.litres ?? 0), 0).toFixed(2)),
+      jobBillsCount: jobBills.length,
+      otherBillsCount: otherBills.length,
+      otherBillsAmount: Number(otherBills.reduce((s, b) => s + Number(b.amount ?? 0), 0).toFixed(2)),
+      finalizedDriverWorkHours: Number(finalizedDriverWorkHours.toFixed(2)),
+      finalizedTravelHours: Number(finalizedTravelHours.toFixed(2)),
+    },
+    jobsByType: [...jobsByTypeMap.entries()].map(([jobType, count]) => ({ jobType, count })),
+    finalizedDriverHours: [...driverHoursMap.values()].map((d) => ({
+      ...d,
+      workHours: Number(d.workHours.toFixed(2)),
+      travelHours: Number(d.travelHours.toFixed(2)),
+    })),
+    vehicleUtilization: [...vehicleUtilMap.values()].map((v) => ({ ...v, workHours: Number(v.workHours.toFixed(2)) })),
+    jobDetails: jobs.map((j) => ({
+      id: j.id,
+      jobNumber: j.jobNumber,
+      title: j.title ?? j.projectName ?? '',
+      client: j.clientNameSnapshot ?? '',
+      jobType: j.jobType ?? '',
+      serviceDate: j.serviceDate.toISOString().slice(0, 10),
+      status: toPublicJobStatus(j.status),
+      driver: j.assignedDriverId ? (driverMap.get(j.assignedDriverId) ?? '') : '',
+      vehicle: j.assignedVehicleId ? (truckMap.get(j.assignedVehicleId) ?? '') : '',
+      travelHours: Number(j.travelHours ?? 0),
+      workHours: Number(j.workHours ?? 0),
+      billingMethod: j.billingMethod ?? '',
+    })),
+    billDetails: bills.map((b) => ({
+      id: b.id,
+      billDate: b.billDate.toISOString().slice(0, 10),
+      category: b.receiptCategory,
+      billType: b.billType,
+      billNumber: b.billNumber ?? '',
+      vendor: b.vendor ?? '',
+      amount: b.amount ? Number(b.amount) : 0,
+      litres: b.litres ? Number(b.litres) : 0,
+      quantityValue: b.quantityValue ? Number(b.quantityValue) : 0,
+      quantityUnit: b.quantityUnit ?? '',
+      status: b.status,
+      driver: b.driverId ? (driverMap.get(b.driverId) ?? '') : '',
+      vehicle: b.vehicleId ? (truckMap.get(b.vehicleId) ?? '') : '',
+    })),
+  };
+}
+
+operationsRouter.get('/reports/analytics', requireAuth, requireTenant, requireAbility('view_reports'), async (req, res, next) => {
+  try {
+    const from = typeof req.query.from === 'string' && req.query.from ? req.query.from : undefined;
+    const to = typeof req.query.to === 'string' && req.query.to ? req.query.to : undefined;
+    const q = typeof req.query.q === 'string' && req.query.q ? req.query.q.trim() : undefined;
+    res.json(await queryAnalytics(req.tenant!.companyId, from, to, q));
+  } catch (error) { next(error); }
+});
+
+operationsRouter.get('/reports/export/jobs.csv', requireAuth, requireTenant, requireAbility('view_reports'), async (req, res, next) => {
+  try {
+    const from = typeof req.query.from === 'string' && req.query.from ? req.query.from : undefined;
+    const to = typeof req.query.to === 'string' && req.query.to ? req.query.to : undefined;
+    const q = typeof req.query.q === 'string' && req.query.q ? req.query.q.trim() : undefined;
+    const data = await queryAnalytics(req.tenant!.companyId, from, to, q);
+    const csv = formatCsv(
+      ['Job #', 'Date', 'Client', 'Title', 'Type', 'Status', 'Driver', 'Vehicle', 'Travel (h)', 'Work (h)', 'Billing'],
+      data.jobDetails.map((j) => [j.jobNumber, j.serviceDate, j.client, j.title, j.jobType, j.status, j.driver, j.vehicle, j.travelHours, j.workHours, j.billingMethod]),
+    );
+    res.setHeader('Content-Type', 'text/csv; charset=utf-8');
+    res.setHeader('Content-Disposition', 'attachment; filename="veloce-jobs-report.csv"');
+    res.send(csv);
+  } catch (error) { next(error); }
+});
+
+operationsRouter.get('/reports/export/bills.csv', requireAuth, requireTenant, requireAbility('view_reports'), async (req, res, next) => {
+  try {
+    const from = typeof req.query.from === 'string' && req.query.from ? req.query.from : undefined;
+    const to = typeof req.query.to === 'string' && req.query.to ? req.query.to : undefined;
+    const q = typeof req.query.q === 'string' && req.query.q ? req.query.q.trim() : undefined;
+    const data = await queryAnalytics(req.tenant!.companyId, from, to, q);
+    const csv = formatCsv(
+      ['Date', 'Category', 'Type', 'Bill #', 'Vendor', 'Amount (CAD)', 'Litres', 'Qty', 'Unit', 'Status', 'Driver', 'Vehicle'],
+      data.billDetails.map((b) => [b.billDate, b.category, b.billType, b.billNumber, b.vendor, b.amount, b.litres, b.quantityValue, b.quantityUnit, b.status, b.driver, b.vehicle]),
+    );
+    res.setHeader('Content-Type', 'text/csv; charset=utf-8');
+    res.setHeader('Content-Disposition', 'attachment; filename="veloce-bills-report.csv"');
+    res.send(csv);
+  } catch (error) { next(error); }
+});
+
+operationsRouter.get('/app-settings', requireAuth, requireTenant, requireAbility('settings'), async (req, res, next) => {
+  try { res.json({ items: await prisma.appSetting.findMany({ where: { companyId: req.tenant!.companyId }, orderBy: { key: 'asc' } }) }); } catch (error) { next(error); }
+});
+operationsRouter.put('/app-settings/:key', requireAuth, requireTenant, requireAbility('settings'), async (req, res, next) => {
+  try {
+    const key = z.string().regex(/^[a-z0-9_.-]+$/i).max(96).parse(req.params.key);
+    const { value } = z.object({ value: z.unknown() }).parse(req.body);
+    const setting = await prisma.appSetting.upsert({ where: { companyId_key: { companyId: req.tenant!.companyId, key } }, create: { id: ulid(), companyId: req.tenant!.companyId, key, value: value as Prisma.InputJsonValue }, update: { value: value as Prisma.InputJsonValue } });
+    await writeAudit({ req, action: 'SETTING_UPDATED', entityType: 'AppSetting', entityId: setting.id, newValue: { key, value } });
+    res.json(setting);
+  } catch (error) { next(error); }
+});
