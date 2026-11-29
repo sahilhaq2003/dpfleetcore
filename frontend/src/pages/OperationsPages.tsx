@@ -1149,6 +1149,57 @@ function timeAgoLabel(iso: string, fr: boolean): string {
   return fr ? `il y a ${diffHr} h` : `${diffHr}h ago`;
 }
 
+/** Generates a crisp isometric 3D-shaded fleet truck SVG marker icon for Google Maps */
+function build3dTruckMarkerUrl(label: string, isOnline: boolean): string {
+  const safeLabel = label.replace(/[<>&"']/g, '').slice(0, 7);
+  const accent = isOnline ? '#10B981' : '#2563EB';
+  const cabTop = isOnline ? '#3B82F6' : '#64748B';
+  const cabSide = isOnline ? '#1D4ED8' : '#334155';
+  const cabFront = isOnline ? '#2563EB' : '#475569';
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="72" height="72" viewBox="0 0 72 72">
+    <defs>
+      <filter id="sh" x="-20%" y="-20%" width="140%" height="140%">
+        <feDropShadow dx="0" dy="3" stdDeviation="2.5" flood-color="#0F172A" flood-opacity="0.38"/>
+      </filter>
+    </defs>
+    <!-- Live pulse halo under truck -->
+    <ellipse cx="36" cy="43" rx="22" ry="9" fill="${accent}" fill-opacity="0.22"/>
+    <ellipse cx="36" cy="43" rx="15" ry="6" fill="#0F172A" fill-opacity="0.26"/>
+    <g filter="url(#sh)">
+      <!-- Isometric 3D Cargo Bed (Dump Body) -->
+      <polygon points="14,32 34,22 48,29 28,39" fill="#F8FAFC" stroke="#CBD5E1" stroke-width="1"/>
+      <polygon points="14,32 28,39 28,46 14,39" fill="#CBD5E1"/>
+      <polygon points="28,39 48,29 48,36 28,46" fill="#94A3B8"/>
+      <!-- Yellow safety stripe on cargo bed -->
+      <polygon points="14,36 28,43 28,45 14,38" fill="#F59E0B"/>
+      <!-- Isometric 3D Truck Cab -->
+      <polygon points="39,27 49,22 57,26 47,31" fill="${cabTop}"/>
+      <polygon points="39,27 47,31 47,42 39,38" fill="${cabSide}"/>
+      <polygon points="47,31 57,26 57,37 47,42" fill="${cabFront}"/>
+      <!-- 3D Windshield + reflection -->
+      <polygon points="48,31.5 55.5,27.8 55.5,33 48,36.7" fill="#BAE6FD"/>
+      <polygon points="49,31.8 52,30.3 51,35 48.5,36.2" fill="#FFFFFF" fill-opacity="0.65"/>
+      <!-- Headlights -->
+      <circle cx="55.5" cy="36.2" r="1.4" fill="#FEF08A"/>
+      <circle cx="49.5" cy="39.2" r="1.4" fill="#FEF08A"/>
+      <!-- 3D Wheels -->
+      <ellipse cx="22" cy="43.5" rx="3.4" ry="4.2" fill="#0F172A"/>
+      <ellipse cx="22" cy="43.5" rx="1.4" ry="1.8" fill="#94A3B8"/>
+      <ellipse cx="32" cy="47.5" rx="3.4" ry="4.2" fill="#0F172A"/>
+      <ellipse cx="32" cy="47.5" rx="1.4" ry="1.8" fill="#94A3B8"/>
+      <ellipse cx="45" cy="43" rx="3.4" ry="4.2" fill="#0F172A"/>
+      <ellipse cx="45" cy="43" rx="1.4" ry="1.8" fill="#94A3B8"/>
+    </g>
+    <!-- Live Status Beacon Dot -->
+    <circle cx="56" cy="21" r="5" fill="#FFFFFF"/>
+    <circle cx="56" cy="21" r="3.5" fill="${accent}"/>
+    <!-- Unit Number / Driver Pill Badge -->
+    <rect x="13" y="54" width="46" height="15" rx="7.5" fill="#0F172A" stroke="#FFFFFF" stroke-width="1.5"/>
+    <text x="36" y="64.5" text-anchor="middle" font-family="Inter,Arial,sans-serif" font-size="9.5" font-weight="800" fill="#FFFFFF">${safeLabel}</text>
+  </svg>`;
+  return `data:image/svg+xml;charset=UTF-8,${encodeURIComponent(svg)}`;
+}
+
 export function LiveMapPage() {
   const { accessToken, locale } = useAuthStore();
   const fr = locale === 'fr-CA';
@@ -1222,30 +1273,21 @@ export function LiveMapPage() {
       const bounds = new g.LatLngBounds();
       let pinCount = 0;
 
-      // 1. Live Fleet / Driver GPS Pins (Green = online <2m, Blue = recent)
+      // 1. Live Fleet / Driver 3D Vehicle Pins (Green beacon = LIVE <2m, Blue = Recent)
       for (const d of liveDrivers) {
         const pos = { lat: d.latitude, lng: d.longitude };
         bounds.extend(pos);
         pinCount += 1;
-        const badgeText = d.truckUnit || d.driverName.slice(0, 2).toUpperCase();
+        const badgeText = d.truckUnit || d.driverName.split(' ')[0] || 'TRK';
         const marker = new g.Marker({
           position: pos,
           map: gMap.current,
           zIndex: 1000,
           title: `${d.driverName}${d.truckUnit ? ` · ${d.truckUnit}` : ''} (${d.isOnline ? 'LIVE' : 'Recent'})`,
           icon: {
-            path: g.SymbolPath.CIRCLE,
-            scale: 13,
-            fillColor: d.isOnline ? '#10B981' : '#2563EB',
-            fillOpacity: 1,
-            strokeColor: '#FFFFFF',
-            strokeWeight: 3,
-          },
-          label: {
-            text: badgeText.slice(0, 4),
-            color: '#FFFFFF',
-            fontSize: '9px',
-            fontWeight: '700',
+            url: build3dTruckMarkerUrl(badgeText, d.isOnline),
+            scaledSize: new g.Size(64, 64),
+            anchor: new g.Point(32, 42),
           },
         });
         const info = new g.InfoWindow({

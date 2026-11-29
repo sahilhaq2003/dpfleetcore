@@ -139,8 +139,6 @@ export function DriverPwaPage({ standalone = false }: { standalone?: boolean }) 
   const [editLine, setEditLine] = useState<{ sheetId: string; lineId: string; label: string; startTime: string; endTime: string; breakMinutes: number; travelHours: string; observations: string } | null>(null);
   const [toast, setToast] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [gpsState, setGpsState] = useState<'starting' | 'live' | 'denied' | 'paused' | 'unsupported'>('starting');
-  const [gpsEnabled, setGpsEnabled] = useState(true);
   const lastPingAtRef = useRef(0);
   const lastCoordsRef = useRef<{ lat: number; lng: number; accuracy?: number } | null>(null);
   const jobsRef = useRef<DriverJob[]>([]);
@@ -179,38 +177,26 @@ export function DriverPwaPage({ standalone = false }: { standalone?: boolean }) 
 
   useEffect(() => {
     if (!accessToken) return;
-    if (!gpsEnabled) {
-      setGpsState('paused');
-      return;
-    }
-    if (typeof navigator === 'undefined' || !navigator.geolocation) {
-      setGpsState('unsupported');
-      return;
-    }
+    if (typeof navigator === 'undefined' || !navigator.geolocation) return;
 
-    setGpsState('starting');
     const watchId = navigator.geolocation.watchPosition(
       (pos) => {
         const lat = pos.coords.latitude;
         const lng = pos.coords.longitude;
         const acc = Number.isFinite(pos.coords.accuracy) ? pos.coords.accuracy : undefined;
         lastCoordsRef.current = { lat, lng, accuracy: acc };
-        setGpsState('live');
         const now = Date.now();
         if (now - lastPingAtRef.current >= 15_000) {
           lastPingAtRef.current = now;
           void sendGpsPing(lat, lng, acc, 'BROWSER');
         }
       },
-      (err) => {
-        if (err.code === err.PERMISSION_DENIED) {
-          setGpsState('denied');
-        }
+      () => {
+        /* silently ignore geolocation errors in cab UI */
       },
       { enableHighAccuracy: true, maximumAge: 10_000, timeout: 15_000 },
     );
 
-    // Heartbeat every 20s using latest coordinates so admin map keeps driver online
     const heartbeat = window.setInterval(() => {
       if (document.visibilityState !== 'visible') return;
       const cur = lastCoordsRef.current;
@@ -224,7 +210,7 @@ export function DriverPwaPage({ standalone = false }: { standalone?: boolean }) 
       navigator.geolocation.clearWatch(watchId);
       window.clearInterval(heartbeat);
     };
-  }, [accessToken, gpsEnabled]);
+  }, [accessToken]);
 
   function showToast(msg: string) {
     setToast(msg);
@@ -501,35 +487,9 @@ export function DriverPwaPage({ standalone = false }: { standalone?: boolean }) 
               </div>
               <div className="min-w-0">
                 <div className="font-bold text-sm truncate">{user?.displayName ?? 'Driver'}</div>
-                <div className="text-[11px] text-zinc-300 flex items-center gap-1.5 flex-wrap">
-                  <button
-                    type="button"
-                    onClick={() => {
-                      if (gpsState === 'denied') {
-                        showToast(isFr ? 'Activez la localisation dans les réglages du navigateur.' : 'Please allow Location access in your browser/phone settings.');
-                      } else {
-                        setGpsEnabled((v) => !v);
-                      }
-                    }}
-                    className={`inline-flex items-center gap-1.5 rounded-full px-2 py-0.5 text-[10px] font-semibold cursor-pointer ${
-                      gpsState === 'live'
-                        ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-400/30'
-                        : gpsState === 'denied'
-                          ? 'bg-amber-500/20 text-amber-200 border border-amber-400/30'
-                          : 'bg-white/10 text-zinc-300 border border-white/15'
-                    }`}
-                  >
-                    <span className={`h-1.5 w-1.5 rounded-full ${gpsState === 'live' ? 'bg-emerald-400 animate-pulse' : gpsState === 'denied' ? 'bg-amber-400' : 'bg-zinc-400'}`} />
-                    <span>
-                      {gpsState === 'live'
-                        ? 'GPS Live'
-                        : gpsState === 'denied'
-                          ? (isFr ? 'Activer GPS' : 'Enable GPS')
-                          : gpsState === 'paused'
-                            ? (isFr ? 'GPS en pause' : 'GPS Paused')
-                            : (isFr ? 'GPS…' : 'GPS…')}
-                    </span>
-                  </button>
+                <div className="text-[11px] text-zinc-300 flex items-center gap-1.5">
+                  <span className="h-2 w-2 rounded-full bg-emerald-400" />
+                  <span>{isFr ? 'Portail Chauffeur' : 'Driver Portal'}</span>
                 </div>
               </div>
             </div>
