@@ -24,6 +24,8 @@ import {
   X,
   Plus,
   Download,
+  Menu,
+  MapPin,
 } from 'lucide-react';
 import { apiFetch } from '../services/api/client.ts';
 import { FONT_SCALE_META, FONT_SCALE_ORDER, useAuthStore } from '../stores/authStore.ts';
@@ -55,6 +57,7 @@ export function AppShell({ children }: { children: ReactNode }) {
   const slug = user?.activeCompany?.slug ?? 'veloce-transport';
   const base = `/app/${slug}`;
   const [collapsed, setCollapsed] = useState(false);
+  const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [unread, setUnread] = useState(0);
   const [counts, setCounts] = useState<SidebarCounts | null>(null);
   const [paletteOpen, setPaletteOpen] = useState(false);
@@ -88,12 +91,19 @@ export function AppShell({ children }: { children: ReactNode }) {
   }, [accessToken]);
 
   useEffect(() => {
+    setMobileMenuOpen(false);
+  }, [pathname]);
+
+  useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
         e.preventDefault();
         setPaletteOpen((v) => !v);
       }
-      if (e.key === 'Escape') setPaletteOpen(false);
+      if (e.key === 'Escape') {
+        setPaletteOpen(false);
+        setMobileMenuOpen(false);
+      }
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
@@ -166,11 +176,19 @@ export function AppShell({ children }: { children: ReactNode }) {
     clearSession();
   }
 
+  const activeNavItem = navItems.find((item) => pathname === item.to || pathname.startsWith(`${item.to}/`));
+  const mobileBottomTabs = [
+    { to: `${base}/dashboard`, icon: LayoutDashboard, fr: 'Accueil', en: 'Overview', ability: 'dashboard' as Ability },
+    { to: `${base}/dispatch`, icon: CalendarRange, fr: 'Répart.', en: 'Dispatch', ability: 'dispatch' as Ability, badge: counts?.jobs },
+    { to: `${base}/trucks`, icon: Truck, fr: 'Flotte', en: 'Fleet', ability: 'dispatch' as Ability, badge: counts?.trucks },
+    { to: `${base}/map`, icon: MapPin, fr: 'Carte', en: 'Map', ability: 'live_map' as Ability },
+  ].filter((t) => can(t.ability));
+
   return (
-    <div className="h-screen overflow-hidden flex bg-[var(--bg)] text-[var(--text)]">
-      {/* Fixed Collapsible Sidebar */}
+    <div className="h-[100dvh] lg:h-screen overflow-hidden flex bg-[var(--bg)] text-[var(--text)]">
+      {/* Fixed Collapsible Sidebar (Desktop only — untouched) */}
       <aside
-        className={`${collapsed ? 'w-16' : 'w-64'} h-screen shrink-0 border-r border-[var(--border)] bg-[var(--surface)] flex flex-col transition-all duration-150`}
+        className={`hidden lg:flex ${collapsed ? 'w-16' : 'w-64'} h-screen shrink-0 border-r border-[var(--border)] bg-[var(--surface)] flex-col transition-all duration-150`}
       >
         <div className="h-14 px-3 border-b border-[var(--border)] flex items-center justify-between">
           <div className="flex items-center gap-2.5 overflow-hidden">
@@ -272,117 +290,399 @@ export function AppShell({ children }: { children: ReactNode }) {
       </aside>
 
       {/* Main Column (Fixed Top Bar + Scrollable Content) */}
-      <div className="flex-1 flex flex-col min-w-0 h-screen overflow-hidden">
-        <header className="h-14 shrink-0 z-20 border-b border-[var(--border)] bg-[var(--surface)] px-5 flex items-center justify-between gap-4">
-          <button
-            type="button"
-            onClick={() => setPaletteOpen(true)}
-            className="flex items-center gap-2 px-3 py-1.5 rounded-lg border border-[var(--border)] bg-[var(--bg)] text-xs text-[var(--text-muted)] w-full max-w-sm hover:border-[var(--primary)]/50 cursor-pointer"
-          >
-            <Search className="h-3.5 w-3.5" />
-            <span className="flex-1 text-left truncate">
-              {isFr ? 'Rechercher camions, chauffeurs, travaux…' : 'Search trucks, drivers, jobs…'}
-            </span>
-            <kbd className="px-1.5 py-0.5 text-[10px] rounded border border-[var(--border)] bg-[var(--surface)]">Ctrl K</kbd>
-          </button>
+      <div className="flex-1 flex flex-col min-w-0 h-[100dvh] lg:h-screen overflow-hidden">
+        <header className="shrink-0 z-20 border-b border-[var(--border)] bg-[var(--surface)] pt-[env(safe-area-inset-top)] lg:pt-0">
+          <div className="h-14 px-3.5 lg:px-5 flex items-center justify-between gap-2.5 lg:gap-4">
+            {/* Mobile Left: Menu Button + Active Section / Brand */}
+            <div className="flex lg:hidden items-center gap-2.5 min-w-0 flex-1">
+              <button
+                type="button"
+                onClick={() => setMobileMenuOpen(true)}
+                aria-label={isFr ? 'Ouvrir le menu' : 'Open menu'}
+                className="h-9 w-9 rounded-xl border border-[var(--border)] bg-[var(--bg)]/70 flex items-center justify-center text-[var(--text)] active:scale-95 shrink-0 cursor-pointer"
+              >
+                <Menu className="h-4.5 w-4.5" />
+              </button>
+              <div className="flex items-center gap-2 min-w-0">
+                <div className="h-8 w-8 rounded-lg bg-[#0F172A] text-white flex items-center justify-center shrink-0 ring-1 ring-[#2563EB]/30">
+                  <Truck className="h-4 w-4 text-[#F59E0B]" />
+                </div>
+                <div className="min-w-0 leading-tight">
+                  <div className="font-bold tracking-tight truncate text-sm text-[var(--text)]">
+                    {activeNavItem ? (isFr ? activeNavItem.fr : activeNavItem.en) : (user?.activeCompany?.tradingName || 'DP FleetCore')}
+                  </div>
+                  <div className="text-[10px] text-[var(--text-muted)] truncate">
+                    {user?.activeCompany?.tradingName || user?.activeCompany?.legalName || 'DP FleetCore'}
+                  </div>
+                </div>
+              </div>
+            </div>
 
-          <div className="flex items-center gap-2">
+            {/* Desktop Search Bar (untouched) */}
             <button
               type="button"
-              onClick={() => navigate(`${base}/settings`)}
-              className="relative p-2 rounded-lg border border-[var(--border)] hover:bg-[var(--bg)] cursor-pointer"
-              aria-label="Notifications"
+              onClick={() => setPaletteOpen(true)}
+              className="hidden lg:flex items-center gap-2 px-3 py-1.5 rounded-lg border border-[var(--border)] bg-[var(--bg)] text-xs text-[var(--text-muted)] w-full max-w-sm hover:border-[var(--primary)]/50 cursor-pointer"
             >
-              <Bell className="h-4 w-4" />
-              {unread > 0 && (
-                <span className="absolute -top-1 -right-1 h-4 min-w-4 px-1 rounded-full bg-[var(--danger)] text-white text-[10px] flex items-center justify-center">
-                  {unread}
-                </span>
+              <Search className="h-3.5 w-3.5" />
+              <span className="flex-1 text-left truncate">
+                {isFr ? 'Rechercher camions, chauffeurs, travaux…' : 'Search trucks, drivers, jobs…'}
+              </span>
+              <kbd className="px-1.5 py-0.5 text-[10px] rounded border border-[var(--border)] bg-[var(--surface)]">Ctrl K</kbd>
+            </button>
+
+            <div className="flex items-center gap-1.5 lg:gap-2 shrink-0">
+              {/* Mobile Compact Search Trigger */}
+              <button
+                type="button"
+                onClick={() => setPaletteOpen(true)}
+                aria-label={isFr ? 'Rechercher' : 'Search'}
+                className="lg:hidden h-9 w-9 rounded-xl border border-[var(--border)] bg-[var(--bg)]/60 flex items-center justify-center text-[var(--text)] active:scale-95 cursor-pointer"
+              >
+                <Search className="h-4 w-4" />
+              </button>
+
+              <button
+                type="button"
+                onClick={() => navigate(`${base}/settings`)}
+                className="relative h-9 w-9 lg:h-auto lg:w-auto lg:p-2 rounded-xl lg:rounded-lg border border-[var(--border)] bg-[var(--bg)]/60 lg:bg-transparent flex items-center justify-center hover:bg-[var(--bg)] cursor-pointer"
+                aria-label="Notifications"
+              >
+                <Bell className="h-4 w-4" />
+                {unread > 0 && (
+                  <span className="absolute -top-1 -right-1 h-4 min-w-4 px-1 rounded-full bg-[var(--danger)] text-white text-[10px] flex items-center justify-center font-semibold">
+                    {unread}
+                  </span>
+                )}
+              </button>
+              <div
+                className="hidden lg:inline-flex items-center rounded-lg border border-[var(--border)] bg-[var(--bg)]/60 p-0.5"
+                role="group"
+                aria-label={isFr ? 'Taille de police' : 'Font size'}
+              >
+                {(() => {
+                  const idx = FONT_SCALE_ORDER.indexOf(fontScale);
+                  const canDec = idx > 0;
+                  const canInc = idx < FONT_SCALE_ORDER.length - 1;
+                  return (
+                    <>
+                      <button
+                        type="button"
+                        disabled={!canDec}
+                        title={isFr ? 'Réduire la taille' : 'Decrease font size'}
+                        onClick={() => canDec && setFontScale(FONT_SCALE_ORDER[idx - 1]!)}
+                        className="px-2 py-1 rounded-md text-[11px] font-semibold text-[var(--text-muted)] hover:text-[var(--text)] hover:bg-[var(--surface)] disabled:opacity-35 disabled:cursor-not-allowed cursor-pointer"
+                      >
+                        A-
+                      </button>
+                      <button
+                        type="button"
+                        title={isFr ? 'Réinitialiser à 100%' : 'Reset to 100%'}
+                        onClick={() => setFontScale('md')}
+                        className={`px-2 py-1 rounded-md text-[11px] font-semibold cursor-pointer ${
+                          fontScale === 'md'
+                            ? 'bg-[var(--surface)] text-[var(--text)] shadow-2xs'
+                            : 'bg-blue-50 text-[#2563EB] shadow-2xs'
+                        }`}
+                      >
+                        {FONT_SCALE_META[fontScale].pct}
+                      </button>
+                      <button
+                        type="button"
+                        disabled={!canInc}
+                        title={isFr ? 'Agrandir la taille (jusqu’à 144%)' : 'Increase font size (up to 144%)'}
+                        onClick={() => canInc && setFontScale(FONT_SCALE_ORDER[idx + 1]!)}
+                        className="px-2 py-1 rounded-md text-[11px] font-semibold text-[var(--text-muted)] hover:text-[var(--text)] hover:bg-[var(--surface)] disabled:opacity-35 disabled:cursor-not-allowed cursor-pointer"
+                      >
+                        A+
+                      </button>
+                    </>
+                  );
+                })()}
+              </div>
+              <button
+                type="button"
+                onClick={() => setLocale(isFr ? 'en-CA' : 'fr-CA')}
+                className="hidden lg:flex px-2.5 py-1.5 rounded-lg border border-[var(--border)] text-xs font-medium items-center gap-1 hover:bg-[var(--bg)] cursor-pointer"
+              >
+                <Globe className="h-3.5 w-3.5" />
+                {isFr ? 'EN' : 'FR'}
+              </button>
+              <button
+                type="button"
+                onClick={toggleDark}
+                aria-label="Toggle theme"
+                className="hidden lg:inline-flex p-2 rounded-lg border border-[var(--border)] hover:bg-[var(--bg)] cursor-pointer"
+              >
+                {dark ? <Sun className="h-4 w-4" /> : <Moon className="h-4 w-4" />}
+              </button>
+              <div className="hidden lg:flex items-center gap-2 pl-2 border-l border-[var(--border)]">
+                <div className="h-8 w-8 rounded-full bg-[var(--primary)] text-white text-xs font-semibold flex items-center justify-center">
+                  {(user?.displayName ?? 'VF').slice(0, 2).toUpperCase()}
+                </div>
+                <div className="leading-tight">
+                  <div className="text-xs font-medium">{user?.displayName}</div>
+                  <div className="text-[11px] text-[var(--text-muted)]">{user?.role}</div>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={handleLogout}
+                title={isFr ? 'Déconnexion' : 'Sign out'}
+                className="hidden lg:inline-flex p-2 rounded-lg border border-[var(--border)] hover:text-[var(--danger)] cursor-pointer"
+              >
+                <LogOut className="h-4 w-4" />
+              </button>
+              {/* Mobile Quick + New Job button */}
+              {can('dispatch') && (
+                <button
+                  type="button"
+                  onClick={() => navigate(`${base}/dispatch`)}
+                  aria-label={isFr ? 'Nouveau travail' : 'New Job'}
+                  className="lg:hidden h-9 px-2.5 rounded-xl bg-[#2563EB] text-white text-xs font-semibold flex items-center gap-1 active:scale-95 shadow-2xs cursor-pointer"
+                >
+                  <Plus className="h-3.5 w-3.5" />
+                  <span>{isFr ? 'Travail' : 'Job'}</span>
+                </button>
               )}
-            </button>
-            <div
-              className="hidden sm:inline-flex items-center rounded-lg border border-[var(--border)] bg-[var(--bg)]/60 p-0.5"
-              role="group"
-              aria-label={isFr ? 'Taille de police' : 'Font size'}
-            >
-              {(() => {
-                const idx = FONT_SCALE_ORDER.indexOf(fontScale);
-                const canDec = idx > 0;
-                const canInc = idx < FONT_SCALE_ORDER.length - 1;
-                return (
-                  <>
-                    <button
-                      type="button"
-                      disabled={!canDec}
-                      title={isFr ? 'Réduire la taille' : 'Decrease font size'}
-                      onClick={() => canDec && setFontScale(FONT_SCALE_ORDER[idx - 1]!)}
-                      className="px-2 py-1 rounded-md text-[11px] font-semibold text-[var(--text-muted)] hover:text-[var(--text)] hover:bg-[var(--surface)] disabled:opacity-35 disabled:cursor-not-allowed cursor-pointer"
-                    >
-                      A-
-                    </button>
-                    <button
-                      type="button"
-                      title={isFr ? 'Réinitialiser à 100%' : 'Reset to 100%'}
-                      onClick={() => setFontScale('md')}
-                      className={`px-2 py-1 rounded-md text-[11px] font-semibold cursor-pointer ${
-                        fontScale === 'md'
-                          ? 'bg-[var(--surface)] text-[var(--text)] shadow-2xs'
-                          : 'bg-blue-50 text-[#2563EB] shadow-2xs'
-                      }`}
-                    >
-                      {FONT_SCALE_META[fontScale].pct}
-                    </button>
-                    <button
-                      type="button"
-                      disabled={!canInc}
-                      title={isFr ? 'Agrandir la taille (jusqu’à 144%)' : 'Increase font size (up to 144%)'}
-                      onClick={() => canInc && setFontScale(FONT_SCALE_ORDER[idx + 1]!)}
-                      className="px-2 py-1 rounded-md text-[11px] font-semibold text-[var(--text-muted)] hover:text-[var(--text)] hover:bg-[var(--surface)] disabled:opacity-35 disabled:cursor-not-allowed cursor-pointer"
-                    >
-                      A+
-                    </button>
-                  </>
-                );
-              })()}
             </div>
-            <button
-              type="button"
-              onClick={() => setLocale(isFr ? 'en-CA' : 'fr-CA')}
-              className="px-2.5 py-1.5 rounded-lg border border-[var(--border)] text-xs font-medium flex items-center gap-1 hover:bg-[var(--bg)] cursor-pointer"
-            >
-              <Globe className="h-3.5 w-3.5" />
-              {isFr ? 'EN' : 'FR'}
-            </button>
-            <button
-              type="button"
-              onClick={toggleDark}
-              aria-label="Toggle theme"
-              className="p-2 rounded-lg border border-[var(--border)] hover:bg-[var(--bg)] cursor-pointer"
-            >
-              {dark ? <Sun className="h-4 w-4" /> : <Moon className="h-4 w-4" />}
-            </button>
-            <div className="hidden md:flex items-center gap-2 pl-2 border-l border-[var(--border)]">
-              <div className="h-8 w-8 rounded-full bg-[var(--primary)] text-white text-xs font-semibold flex items-center justify-center">
-                {(user?.displayName ?? 'VF').slice(0, 2).toUpperCase()}
-              </div>
-              <div className="leading-tight">
-                <div className="text-xs font-medium">{user?.displayName}</div>
-                <div className="text-[11px] text-[var(--text-muted)]">{user?.role}</div>
-              </div>
-            </div>
-            <button
-              type="button"
-              onClick={handleLogout}
-              title={isFr ? 'Déconnexion' : 'Sign out'}
-              className="p-2 rounded-lg border border-[var(--border)] hover:text-[var(--danger)] cursor-pointer"
-            >
-              <LogOut className="h-4 w-4" />
-            </button>
           </div>
         </header>
 
-        <main className="flex-1 p-6 overflow-y-auto scroll-smooth-panel">{children}</main>
+        <main className="flex-1 p-3.5 pb-24 lg:p-6 lg:pb-6 overflow-y-auto scroll-smooth-panel">{children}</main>
       </div>
+
+      {/* Mobile Bottom Navigation Bar */}
+      <nav
+        aria-label="Mobile navigation"
+        className="lg:hidden fixed bottom-0 inset-x-0 z-30 border-t border-[var(--border)] bg-[var(--surface)]/95 backdrop-blur-md pb-[env(safe-area-inset-bottom)] shadow-[0_-4px_20px_rgba(15,23,42,0.06)]"
+      >
+        <div className="grid grid-cols-5 h-15 px-1">
+          {mobileBottomTabs.map((tab) => {
+            const isActive = pathname === tab.to || pathname.startsWith(`${tab.to}/`);
+            return (
+              <button
+                key={tab.to}
+                type="button"
+                onClick={() => navigate(tab.to)}
+                className={`relative flex flex-col items-center justify-center gap-0.5 text-[10px] font-medium cursor-pointer transition-colors ${
+                  isActive ? 'text-[#2563EB] font-semibold' : 'text-[var(--text-muted)]'
+                }`}
+              >
+                {isActive && <span className="absolute top-0 inset-x-3 h-0.5 rounded-b-full bg-[#2563EB]" />}
+                <span className="relative">
+                  <tab.icon className="h-5 w-5" />
+                  {tab.badge !== undefined && tab.badge > 0 && (
+                    <span className="absolute -top-1.5 -right-2.5 min-w-4 h-4 px-1 rounded-full bg-[#2563EB] text-white text-[9px] font-bold flex items-center justify-center tabular-nums">
+                      {tab.badge > 99 ? '99+' : tab.badge}
+                    </span>
+                  )}
+                </span>
+                <span className="truncate max-w-full px-0.5">{isFr ? tab.fr : tab.en}</span>
+              </button>
+            );
+          })}
+          <button
+            type="button"
+            onClick={() => setMobileMenuOpen(true)}
+            className={`relative flex flex-col items-center justify-center gap-0.5 text-[10px] font-medium cursor-pointer transition-colors ${
+              mobileMenuOpen ? 'text-[#2563EB] font-semibold' : 'text-[var(--text-muted)]'
+            }`}
+          >
+            <Menu className="h-5 w-5" />
+            <span>{isFr ? 'Menu' : 'More'}</span>
+          </button>
+        </div>
+      </nav>
+
+      {/* Mobile Slide-Over Navigation Drawer */}
+      {mobileMenuOpen && (
+        <div
+          className="lg:hidden fixed inset-0 z-50 flex bg-slate-950/50 backdrop-blur-[2px]"
+          onClick={() => setMobileMenuOpen(false)}
+        >
+          <aside
+            className="w-[84vw] max-w-xs h-full bg-[var(--surface)] border-r border-[var(--border)] flex flex-col shadow-2xl pt-[env(safe-area-inset-top)] pb-[env(safe-area-inset-bottom)]"
+            onClick={(e) => e.stopPropagation()}
+          >
+            {/* Drawer Header */}
+            <div className="px-4 py-3.5 border-b border-[var(--border)] flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2.5 min-w-0">
+                <div className="h-9 w-9 rounded-xl bg-[#0F172A] text-white flex items-center justify-center shrink-0 ring-1 ring-[#2563EB]/30">
+                  <Truck className="h-4.5 w-4.5 text-[#F59E0B]" />
+                </div>
+                <div className="min-w-0 leading-tight">
+                  <div className="font-bold tracking-tight truncate text-sm">
+                    {user?.activeCompany?.tradingName || user?.activeCompany?.legalName || 'DP FleetCore'}
+                  </div>
+                  <div className="text-[11px] text-[var(--text-muted)] truncate">
+                    {user?.displayName} · {user?.role}
+                  </div>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setMobileMenuOpen(false)}
+                aria-label={isFr ? 'Fermer le menu' : 'Close menu'}
+                className="h-8 w-8 rounded-lg border border-[var(--border)] flex items-center justify-center text-[var(--text-muted)] cursor-pointer shrink-0"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            {/* Company Switcher & Quick Actions */}
+            <div className="p-3 border-b border-[var(--border)] space-y-2">
+              {(user?.memberships?.length ?? 0) > 1 && (
+                <select
+                  value={user?.activeCompany?.id ?? ''}
+                  onChange={(e) => {
+                    setMobileMenuOpen(false);
+                    void handleSwitchCompany(e.target.value);
+                  }}
+                  className="w-full px-2.5 py-2 rounded-xl border border-[var(--border)] bg-[var(--bg)] text-xs font-medium"
+                >
+                  {user?.memberships?.map((m) => (
+                    <option key={m.companyId} value={m.companyId}>{m.tradingName || m.legalName}</option>
+                  ))}
+                </select>
+              )}
+              <div className="grid grid-cols-2 gap-2 text-xs">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setMobileMenuOpen(false);
+                    navigate(`${base}/dispatch`);
+                  }}
+                  className="col-span-2 py-2.5 px-3 rounded-xl bg-[#2563EB] text-white font-semibold flex items-center justify-center gap-1.5 shadow-2xs cursor-pointer"
+                >
+                  <Plus className="h-4 w-4" />
+                  <span>{isFr ? 'Nouveau travail' : 'New Job'}</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setMobileMenuOpen(false);
+                    navigate(`${base}/maintenance`);
+                  }}
+                  className="py-2 px-2.5 rounded-xl border border-[var(--border)] bg-[var(--bg)]/60 text-[var(--text)] font-medium flex items-center justify-center gap-1.5 cursor-pointer"
+                >
+                  <Wrench className="h-3.5 w-3.5 text-[var(--text-muted)]" />
+                  <span className="truncate">{isFr ? 'Entretien' : 'Maintenance'}</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setMobileMenuOpen(false);
+                    void quickExportExcel();
+                  }}
+                  className="py-2 px-2.5 rounded-xl border border-[var(--border)] bg-[var(--bg)]/60 text-[var(--text)] font-medium flex items-center justify-center gap-1.5 cursor-pointer"
+                >
+                  <Download className="h-3.5 w-3.5 text-[var(--text-muted)]" />
+                  <span className="truncate">Export CSV</span>
+                </button>
+              </div>
+            </div>
+
+            {/* Full Nav List */}
+            <nav className="flex-1 p-2.5 space-y-1 overflow-y-auto">
+              {navItems.map((item) => {
+                const isActive = pathname === item.to || pathname.startsWith(`${item.to}/`);
+                return (
+                  <button
+                    key={item.to}
+                    type="button"
+                    onClick={() => {
+                      setMobileMenuOpen(false);
+                      navigate(item.to);
+                    }}
+                    className={`w-full flex items-center justify-between gap-2 px-3 py-2.5 rounded-xl text-[13px] font-medium cursor-pointer text-left ${
+                      isActive
+                        ? 'bg-[#2563EB]/10 text-[#0F172A] border border-[#2563EB]/25 font-semibold dark:bg-[#2563EB]/20 dark:text-white'
+                        : 'text-[var(--text-muted)] border border-transparent hover:bg-[var(--bg)]'
+                    }`}
+                  >
+                    <span className="flex items-center gap-3 min-w-0">
+                      <item.icon className="h-4.5 w-4.5 shrink-0" />
+                      <span className="truncate">{isFr ? item.fr : item.en}</span>
+                    </span>
+                    {item.badge !== undefined && (
+                      <span className={`px-2 py-0.5 rounded-full text-[11px] font-semibold tabular-nums ${item.badgeTone ?? 'bg-[var(--bg)] text-[var(--text-muted)]'}`}>
+                        {item.badge}
+                      </span>
+                    )}
+                  </button>
+                );
+              })}
+            </nav>
+
+            {/* Drawer Utility Footer (Font size, Language, Dark mode, Sign out) */}
+            <div className="p-3 border-t border-[var(--border)] bg-[var(--bg)]/40 space-y-2.5">
+              <div className="flex items-center justify-between gap-2">
+                <div className="inline-flex items-center rounded-xl border border-[var(--border)] bg-[var(--surface)] p-0.5">
+                  {(() => {
+                    const idx = FONT_SCALE_ORDER.indexOf(fontScale);
+                    const canDec = idx > 0;
+                    const canInc = idx < FONT_SCALE_ORDER.length - 1;
+                    return (
+                      <>
+                        <button
+                          type="button"
+                          disabled={!canDec}
+                          onClick={() => canDec && setFontScale(FONT_SCALE_ORDER[idx - 1]!)}
+                          className="px-2.5 py-1.5 rounded-lg text-xs font-semibold text-[var(--text-muted)] disabled:opacity-35 cursor-pointer"
+                        >
+                          A-
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setFontScale('md')}
+                          className="px-2 py-1.5 rounded-lg text-xs font-semibold text-[#2563EB] cursor-pointer"
+                        >
+                          {FONT_SCALE_META[fontScale].pct}
+                        </button>
+                        <button
+                          type="button"
+                          disabled={!canInc}
+                          onClick={() => canInc && setFontScale(FONT_SCALE_ORDER[idx + 1]!)}
+                          className="px-2.5 py-1.5 rounded-lg text-xs font-semibold text-[var(--text-muted)] disabled:opacity-35 cursor-pointer"
+                        >
+                          A+
+                        </button>
+                      </>
+                    );
+                  })()}
+                </div>
+                <div className="flex items-center gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => setLocale(isFr ? 'en-CA' : 'fr-CA')}
+                    className="h-9 px-2.5 rounded-xl border border-[var(--border)] bg-[var(--surface)] text-xs font-semibold flex items-center gap-1 cursor-pointer"
+                  >
+                    <Globe className="h-3.5 w-3.5" />
+                    {isFr ? 'EN' : 'FR'}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={toggleDark}
+                    aria-label="Toggle theme"
+                    className="h-9 w-9 rounded-xl border border-[var(--border)] bg-[var(--surface)] flex items-center justify-center cursor-pointer"
+                  >
+                    {dark ? <Sun className="h-4 w-4" /> : <Moon className="h-4 w-4" />}
+                  </button>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={handleLogout}
+                className="w-full py-2.5 px-3 rounded-xl border border-red-200 bg-red-50/70 text-red-700 dark:border-red-900/50 dark:bg-red-950/30 dark:text-red-300 text-xs font-semibold flex items-center justify-center gap-2 cursor-pointer"
+              >
+                <LogOut className="h-4 w-4" />
+                <span>{isFr ? 'Déconnexion' : 'Sign out'}</span>
+              </button>
+            </div>
+          </aside>
+        </div>
+      )}
 
       {/* Command Palette (Ctrl+K) */}
       {paletteOpen && (
@@ -404,10 +704,10 @@ export function AppShell({ children }: { children: ReactNode }) {
             <div className="p-3 max-h-80 overflow-y-auto space-y-3 text-xs">
               <div className="flex flex-wrap gap-1.5">
                 {[
-                  { to: '/dispatch', label: isFr ? '+ Créer un travail' : '+ Create job' },
-                  { to: '/tickets', label: isFr ? 'Vérifier billets' : 'Review tickets' },
-                  { to: '/garage', label: isFr ? 'Ouvrir bon de travail' : 'Open work order' },
-                  { to: '/driver', label: isFr ? 'Mode Chauffeur' : 'Driver PWA' },
+                  { to: `${base}/dispatch`, label: isFr ? '+ Créer un travail' : '+ Create job' },
+                  { to: `${base}/bills/job`, label: isFr ? 'Factures travail' : 'Job Bills' },
+                  { to: `${base}/maintenance`, label: isFr ? 'Entretien' : 'Maintenance' },
+                  { to: `${base}/map`, label: isFr ? 'Carte en direct' : 'Live Map' },
                 ].map((a) => (
                   <button
                     key={a.to}
@@ -428,7 +728,7 @@ export function AppShell({ children }: { children: ReactNode }) {
                     <button
                       key={j.id}
                       type="button"
-                      onClick={() => { setPaletteOpen(false); navigate('/dispatch'); }}
+                      onClick={() => { setPaletteOpen(false); navigate(`${base}/dispatch`); }}
                       className="w-full text-left px-2.5 py-1.5 rounded-md hover:bg-[var(--bg)] flex justify-between cursor-pointer"
                     >
                       <span className="font-medium">{j.jobNumber} · {j.clientNameSnapshot ?? '—'}</span>
@@ -439,7 +739,7 @@ export function AppShell({ children }: { children: ReactNode }) {
                     <button
                       key={t.id}
                       type="button"
-                      onClick={() => { setPaletteOpen(false); navigate('/trucks'); }}
+                      onClick={() => { setPaletteOpen(false); navigate(`${base}/trucks`); }}
                       className="w-full text-left px-2.5 py-1.5 rounded-md hover:bg-[var(--bg)] flex justify-between cursor-pointer"
                     >
                       <span className="font-medium">{t.unitNumber} ({t.plate})</span>
@@ -450,7 +750,7 @@ export function AppShell({ children }: { children: ReactNode }) {
                     <button
                       key={c.id}
                       type="button"
-                      onClick={() => { setPaletteOpen(false); navigate('/clients'); }}
+                      onClick={() => { setPaletteOpen(false); navigate(`${base}/clients`); }}
                       className="w-full text-left px-2.5 py-1.5 rounded-md hover:bg-[var(--bg)] flex justify-between cursor-pointer"
                     >
                       <span className="font-medium">{c.name}</span>

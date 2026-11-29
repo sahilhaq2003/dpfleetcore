@@ -74,7 +74,7 @@ export function CollapsibleFormPanel({
           transition={{ duration: 0.2, ease: [0.22, 1, 0.36, 1] }}
           className="rounded-2xl border border-[var(--border)] bg-[var(--surface)] shadow-md overflow-hidden"
         >
-          <div className="px-5 py-3.5 border-b border-[var(--border)] bg-[var(--bg)]/50 flex items-center justify-between gap-2">
+          <div className="px-4 py-3 sm:px-5 sm:py-3.5 border-b border-[var(--border)] bg-[var(--bg)]/50 flex items-center justify-between gap-2">
             <div>
               <h2 className="text-sm font-bold text-[var(--text)]">{title}</h2>
               {subtitle && <p className="text-[11px] text-[var(--text-muted)]">{subtitle}</p>}
@@ -88,7 +88,7 @@ export function CollapsibleFormPanel({
               <X className="h-4 w-4" />
             </button>
           </div>
-          <div className="p-5">{children}</div>
+          <div className="p-4 sm:p-5">{children}</div>
         </motion.div>
       )}
     </AnimatePresence>

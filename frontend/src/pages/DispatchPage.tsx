@@ -360,8 +360,117 @@ export function DispatchPage() {
         </div>
       )}
 
-      {/* Jobs Table */}
-      <div className="rounded-xl border border-[var(--border)] bg-[var(--surface)] overflow-x-auto">
+      {/* Mobile Job Cards (hidden on md+ desktop) */}
+      <div className="md:hidden space-y-3">
+        {filtered.map((job) => {
+          const actions = staffActionsFor(job);
+          return (
+            <div key={job.id} className="rounded-xl border border-[var(--border)] bg-[var(--surface)] p-3.5 space-y-2.5 text-xs shadow-2xs">
+              <div className="flex items-start justify-between gap-2">
+                <div className="min-w-0">
+                  <div className="font-mono font-bold text-[var(--text)]">{job.jobNumber}</div>
+                  {job.title && <div className="font-semibold text-sm text-[var(--text)] truncate">{job.title}</div>}
+                  <div className="text-[11px] text-[var(--text-muted)]">
+                    {job.jobType} · {job.billingMethod} · {job.truckQuantity}× {job.truckType ?? ''}
+                  </div>
+                </div>
+                <StatusBadge status={(job.status ?? 'requested').toUpperCase()} locale={locale} />
+              </div>
+
+              <div className="rounded-lg bg-[var(--bg)]/60 p-2.5 space-y-1.5 text-[11px]">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="font-semibold text-[var(--text)] truncate">{job.clientNameSnapshot ?? '—'}</span>
+                  <span className="font-mono text-[var(--text-muted)] shrink-0">
+                    {job.serviceDate.slice(0, 10)} · {job.startTime ?? '--:--'}–{job.endTime ?? '--:--'}
+                  </span>
+                </div>
+                <div className="text-[var(--text-muted)] flex items-start gap-1.5">
+                  <MapPin className="h-3.5 w-3.5 shrink-0 mt-0.5 text-[var(--primary)]" />
+                  <span className="line-clamp-2">{job.location ?? '—'}</span>
+                </div>
+                <div className="flex flex-wrap items-center gap-x-3 gap-y-1 pt-0.5 text-[var(--text-muted)]">
+                  <span className="inline-flex items-center gap-1">
+                    <UserCheck className="h-3.5 w-3.5" />
+                    <span className="text-[var(--text)] font-medium">{job.assignedDriver?.fullName ?? (isFr ? 'Non assigné' : 'Unassigned')}</span>
+                  </span>
+                  <span className="inline-flex items-center gap-1">
+                    <Truck className="h-3.5 w-3.5" />
+                    <span>{job.assignedVehicle ? `${job.assignedVehicle.unitNumber} (${job.assignedVehicle.plate})` : '—'}</span>
+                  </span>
+                </div>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-1.5 pt-1 border-t border-[var(--border)]">
+                <button
+                  type="button"
+                  onClick={() => openEdit(job)}
+                  className="px-2.5 py-1.5 rounded-lg border border-[var(--border)] hover:bg-[var(--bg)] font-medium cursor-pointer"
+                >
+                  {isFr ? 'Éditer' : 'Edit'}
+                </button>
+                {actions.map((a) => (
+                  <button
+                    key={a.to}
+                    type="button"
+                    onClick={() => void transitionStatus(job, a.to)}
+                    className={`px-2.5 py-1.5 rounded-lg cursor-pointer font-medium ${
+                      a.tone === 'danger'
+                        ? 'border border-red-300 text-red-600'
+                        : a.tone === 'success'
+                          ? 'bg-emerald-600 text-white'
+                          : 'bg-[var(--primary)] text-white'
+                    }`}
+                  >
+                    {a.label}
+                  </button>
+                ))}
+                <div className="ml-auto flex items-center gap-1">
+                  <button
+                    type="button"
+                    onClick={() => void openTimeline(job)}
+                    title="Timeline"
+                    className="p-1.5 rounded-lg border border-[var(--border)] hover:bg-[var(--bg)] cursor-pointer"
+                  >
+                    <History className="h-3.5 w-3.5" />
+                  </button>
+                  {canOverride && (
+                    <>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setOverrideTarget(job);
+                          setOverrideStatus(job.status);
+                          setOverrideReason('');
+                        }}
+                        title="Super Admin Override"
+                        className="p-1.5 rounded-lg border border-amber-400 text-amber-600 cursor-pointer"
+                      >
+                        <ShieldAlert className="h-3.5 w-3.5" />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => void handleDeleteJob(job)}
+                        title="Delete Job"
+                        className="p-1.5 rounded-lg border border-red-300 text-red-600 cursor-pointer"
+                      >
+                        <Trash2 className="h-3.5 w-3.5" />
+                      </button>
+                    </>
+                  )}
+                </div>
+              </div>
+            </div>
+          );
+        })}
+        {filtered.length === 0 && (
+          <div className="rounded-xl border border-[var(--border)] bg-[var(--surface)] p-8 text-center text-xs text-[var(--text-muted)]">
+            {isFr ? 'Aucun travail trouvé.' : 'No jobs found.'}
+          </div>
+        )}
+      </div>
+
+      {/* Jobs Table (Desktop — untouched) */}
+      <div className="hidden md:block rounded-xl border border-[var(--border)] bg-[var(--surface)] overflow-x-auto">
         <table className="w-full text-xs">
           <thead>
             <tr className="border-b border-[var(--border)] text-left text-[var(--text-muted)]">
@@ -490,10 +599,10 @@ export function DispatchPage() {
 
       {/* Create / Edit Modal */}
       {createOpen && (
-        <div className="fixed inset-0 z-50 bg-black/50 flex items-center justify-center p-4">
+        <div className="fixed inset-0 z-50 bg-black/50 flex items-end sm:items-center justify-center p-0 sm:p-4">
           <form
             onSubmit={handleSaveJob}
-            className="w-full max-w-2xl max-h-[90vh] overflow-y-auto rounded-2xl border border-[var(--border)] bg-[var(--surface)] p-6 space-y-4 text-xs"
+            className="w-full max-w-2xl max-h-[92dvh] sm:max-h-[90vh] overflow-y-auto rounded-t-2xl sm:rounded-2xl border border-[var(--border)] bg-[var(--surface)] p-4 pb-[calc(1rem+env(safe-area-inset-bottom))] sm:p-6 space-y-4 text-xs"
           >
             <div className="flex items-center justify-between">
               <h2 className="text-base font-bold">
