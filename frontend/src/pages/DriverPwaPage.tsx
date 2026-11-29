@@ -228,17 +228,30 @@ export function DriverPwaPage({ standalone = false }: { standalone?: boolean }) 
     }
   }
 
-  async function buildCurrentWeek() {
+  const [autoBuiltWeek, setAutoBuiltWeek] = useState(false);
+
+  async function buildCurrentWeek(silent = false) {
     if (!accessToken) return;
-    setError(null);
+    if (!silent) setError(null);
     try {
       await apiFetch('/api/v1/weekly-timesheets/build', { method: 'POST', token: accessToken, body: JSON.stringify({}) });
-      showToast(isFr ? 'Feuille hebdomadaire actualisée.' : 'Weekly timesheet refreshed.');
+      if (!silent) showToast(isFr ? 'Feuille hebdomadaire synchronisée.' : 'Weekly timesheet synced from jobs.');
       await loadAll();
     } catch (err) {
-      setError(err instanceof ApiClientError ? `${err.code}: ${err.messageKey}` : 'Failed to build week');
+      if (!silent) setError(err instanceof ApiClientError ? `${err.code}: ${err.messageKey}` : 'Failed to build week');
     }
   }
+
+  // Automatically create the current week's timesheet whenever a new week begins (no manual button needed)
+  useEffect(() => {
+    if (tab !== 'timesheet' || !accessToken || loading || autoBuiltWeek) return;
+    const today = new Date().toISOString().slice(0, 10);
+    const hasCurrentWeek = sheets.some((s) => today >= s.weekStart.slice(0, 10) && today <= s.weekEnd.slice(0, 10));
+    if (!hasCurrentWeek) {
+      setAutoBuiltWeek(true);
+      void buildCurrentWeek(true);
+    }
+  }, [tab, accessToken, loading, sheets, autoBuiltWeek]);
 
   async function submitWeek(sheetId: string) {
     if (!accessToken) return;
@@ -715,14 +728,21 @@ export function DriverPwaPage({ standalone = false }: { standalone?: boolean }) 
           {/* TAB 3: WEEKLY TIMESHEET */}
           {tab === 'timesheet' && (
             <div className="space-y-3.5">
-              <button
-                type="button"
-                onClick={() => void buildCurrentWeek()}
-                className="w-full h-13 rounded-2xl bg-[#2563EB] hover:bg-[#1D4ED8] text-white text-sm font-bold flex items-center justify-center gap-2 cursor-pointer shadow-sm"
-              >
-                <Calendar className="h-4 w-4" />
-                {isFr ? 'Générer / Actualiser ma semaine' : 'Build / Refresh Current Week'}
-              </button>
+              <div className="flex items-center justify-between px-1">
+                <div className="flex items-center gap-1.5 text-xs font-bold text-slate-700">
+                  <Calendar className="h-3.5 w-3.5 text-[#2563EB]" />
+                  <span>{isFr ? 'Feuilles hebdomadaires (auto)' : 'Weekly Timesheets (Auto)'}</span>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => void buildCurrentWeek(false)}
+                  title={isFr ? 'Synchroniser les heures des tâches' : 'Sync hours from completed jobs'}
+                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-white border border-slate-200 hover:bg-slate-50 text-[11px] font-semibold text-slate-600 cursor-pointer transition"
+                >
+                  <RefreshCw className="h-3 w-3" />
+                  <span>{isFr ? 'Sync tâches' : 'Sync jobs'}</span>
+                </button>
+              </div>
 
               {sheets.map((s) => (
                 <div key={s.id} className="rounded-3xl border border-zinc-200 bg-white p-4 space-y-3.5 shadow-sm text-xs">
