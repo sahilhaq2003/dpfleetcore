@@ -431,13 +431,6 @@ export function LandingPage() {
               <span>{isFr ? 'Demander l’accès entreprise' : 'Request Company Access'}</span>
               <ArrowRight className="h-4 w-4 transition-transform group-hover:translate-x-0.5" />
             </Link>
-            <a
-              href="#simulation"
-              className="w-full sm:w-auto justify-center px-6 py-3 rounded-xl bg-[#F59E0B]/15 hover:bg-[#F59E0B]/25 border border-[#F59E0B]/40 backdrop-blur text-[#FDE68A] font-semibold text-sm flex items-center gap-2 transition hover:-translate-y-0.5"
-            >
-              <PlayCircle className="h-4 w-4 text-[#F59E0B]" />
-              <span>{isFr ? 'Voir la simulation' : 'Watch Simulation'}</span>
-            </a>
           </motion.div>
 
           {/* Micro Trust Row */}
