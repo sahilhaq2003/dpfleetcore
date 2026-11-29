@@ -50,10 +50,35 @@ export function loadGoogleMaps(): Promise<typeof window.google | null> {
 
 export function parseCoordsFromMapsUrl(url?: string | null): { lat: number; lng: number } | null {
   if (!url) return null;
-  const m = url.match(/(?:@|query=|q=|ll=)(-?\d+(?:\.\d+)?)\s*,\s*(-?\d+(?:\.\d+)?)/);
-  if (!m) return null;
-  const lat = Number(m[1]);
-  const lng = Number(m[2]);
-  if (!Number.isFinite(lat) || !Number.isFinite(lng) || Math.abs(lat) > 90 || Math.abs(lng) > 180) return null;
-  return { lat, lng };
+  let decoded = url;
+  try {
+    decoded = decodeURIComponent(url.replace(/\+/g, ' '));
+  } catch {
+    decoded = url;
+  }
+  const patterns = [
+    /(?:@|query=|q=|ll=|destination=)(-?\d+(?:\.\d+)?)\s*,\s*(-?\d+(?:\.\d+)?)/,
+    /!3d(-?\d+(?:\.\d+)?)!4d(-?\d+(?:\.\d+)?)/,
+  ];
+  for (const p of patterns) {
+    const m = decoded.match(p);
+    if (!m) continue;
+    const lat = Number(m[1]);
+    const lng = Number(m[2]);
+    if (Number.isFinite(lat) && Number.isFinite(lng) && Math.abs(lat) <= 90 && Math.abs(lng) <= 180) {
+      return { lat, lng };
+    }
+  }
+  return null;
+}
+
+export function buildGoogleMapsDirectionsUrl(location?: string | null, googleMapsUrl?: string | null, navigationUrl?: string | null): string | null {
+  const coords = parseCoordsFromMapsUrl(googleMapsUrl) ?? parseCoordsFromMapsUrl(navigationUrl);
+  if (coords) {
+    return `https://www.google.com/maps/dir/?api=1&destination=${coords.lat},${coords.lng}&travelmode=driving`;
+  }
+  if (location?.trim()) {
+    return `https://www.google.com/maps/dir/?api=1&destination=${encodeURIComponent(location.trim())}&travelmode=driving`;
+  }
+  return navigationUrl?.trim() || googleMapsUrl?.trim() || null;
 }

@@ -27,6 +27,8 @@ import {
 import { apiFetch, ApiClientError } from '../services/api/client.ts';
 import { useAuthStore } from '../stores/authStore.ts';
 import { StatusBadge } from '../components/ui/StatusBadge.tsx';
+import { JobMapPreview } from '../components/ui/JobMapPreview.tsx';
+import { buildGoogleMapsDirectionsUrl } from '../utils/googleMaps.ts';
 
 type DriverTab = 'jobs' | 'bills' | 'timesheet' | 'profile';
 
@@ -42,6 +44,7 @@ interface DriverJob {
   status: string;
   nextDriverStatus: string | null;
   location: string | null;
+  googleMapsUrl?: string | null;
   navigationUrl?: string;
   instructions: string | null;
   travelHours: string | null;
@@ -83,7 +86,18 @@ interface BillRow {
 }
 
 const GAS_CARDS = ['SuperPass', 'PETRO', 'AMEX', 'VISA', 'TD VISA', 'MasterCard', 'Cash', 'Other'];
-const WORKFLOW_STEPS = ['accepted', 'en_route', 'arrived', 'working', 'completed'] as const;
+const SIMPLE_DRIVER_STEPS = [
+  { key: 'en_route', en: 'On the Way', fr: 'En route' },
+  { key: 'working', en: 'Working', fr: 'En travail' },
+  { key: 'completed', en: 'Done', fr: 'Terminé' },
+] as const;
+
+function simpleStepIndex(status: string): number {
+  if (['completed', 'approved', 'closed'].includes(status)) return 2;
+  if (status === 'working') return 1;
+  if (['en_route', 'arrived'].includes(status)) return 0;
+  return -1;
+}
 
 const mobileInput =
   'block w-full min-w-0 max-w-full appearance-none rounded-xl border border-slate-200 bg-white px-3 py-2.5 text-sm text-slate-900 placeholder:text-slate-400 focus:bg-white focus:outline-none focus:ring-2 focus:ring-[#2563EB]/20 focus:border-[#2563EB] transition';
@@ -338,13 +352,19 @@ export function DriverPwaPage({ standalone = false }: { standalone?: boolean }) 
   const nextLabel = (next: string) => {
     const map: Record<string, [string, string]> = {
       accepted: ['Accepter le travail', 'Accept Job'],
-      en_route: ['Départ · En route', 'Start En Route'],
+      en_route: ['1 · En route (Départ)', '1 · Start Driving (On the Way)'],
       arrived: ['Arrivé au chantier', 'Mark Arrived'],
-      working: ['Démarrer le travail', 'Start Working'],
-      completed: ['Terminer le travail', 'Complete Job'],
+      working: ['2 · Démarrer le travail', '2 · Arrived — Start Work'],
+      completed: ['3 · Terminer le travail', '3 · Complete Job'],
     };
     const pair = map[next];
     return pair ? (isFr ? pair[0] : pair[1]) : next;
+  };
+
+  const nextButtonTone = (next: string) => {
+    if (next === 'completed') return 'bg-emerald-600 hover:bg-emerald-700';
+    if (next === 'working') return 'bg-amber-600 hover:bg-amber-700';
+    return 'bg-[#2563EB] hover:bg-[#1D4ED8]';
   };
 
   const todayStr = new Date().toISOString().slice(0, 10);
@@ -486,8 +506,9 @@ export function DriverPwaPage({ standalone = false }: { standalone?: boolean }) 
               </div>
 
               {filteredJobs.map((job) => {
-                const stepIdx = WORKFLOW_STEPS.indexOf(job.status as (typeof WORKFLOW_STEPS)[number]);
+                const stepIdx = simpleStepIndex(job.status);
                 const canBill = ['accepted', 'en_route', 'arrived', 'working', 'completed'].includes(job.status);
+                const mapsAppUrl = buildGoogleMapsDirectionsUrl(job.location, job.googleMapsUrl, job.navigationUrl);
                 return (
                   <div
                     key={job.id}
@@ -504,15 +525,15 @@ export function DriverPwaPage({ standalone = false }: { standalone?: boolean }) 
                       <StatusBadge status={(job.status ?? 'assigned').toUpperCase()} locale={locale} />
                     </div>
 
-                    {/* 5-Step Mobile Progress Bar */}
-                    <div className="grid grid-cols-5 gap-1 pt-0.5">
-                      {WORKFLOW_STEPS.map((st, idx) => {
+                    {/* Simple 3-Step Mobile Progress Bar */}
+                    <div className="grid grid-cols-3 gap-2 pt-0.5">
+                      {SIMPLE_DRIVER_STEPS.map((st, idx) => {
                         const done = stepIdx >= idx;
                         return (
-                          <div key={st} className="space-y-1">
-                            <div className={`h-1.5 rounded-full ${done ? 'bg-[#2563EB]' : 'bg-slate-200'}`} />
-                            <div className={`text-[9px] text-center truncate font-semibold ${done ? 'text-zinc-900' : 'text-zinc-400'}`}>
-                              {st.replace('_', ' ')}
+                          <div key={st.key} className="space-y-1">
+                            <div className={`h-1.5 rounded-full transition-colors ${done ? (idx === 2 ? 'bg-emerald-600' : idx === 1 ? 'bg-amber-500' : 'bg-[#2563EB]') : 'bg-slate-200'}`} />
+                            <div className={`text-[10px] text-center truncate font-semibold ${done ? 'text-zinc-900' : 'text-zinc-400'}`}>
+                              {idx + 1}. {isFr ? st.fr : st.en}
                             </div>
                           </div>
                         );
@@ -534,22 +555,31 @@ export function DriverPwaPage({ standalone = false }: { standalone?: boolean }) 
                       </span>
                     </div>
 
-                    {/* Location & Quick Maps / Bill Row */}
-                    {job.location && (
+                    {/* Location Map Preview & Open Google Maps App / Bill Row */}
+                    {(job.location || job.googleMapsUrl || job.navigationUrl) && (
                       <div className="rounded-2xl bg-zinc-50 border border-zinc-200 p-3 space-y-2.5">
-                        <div className="flex items-start gap-2 text-xs text-zinc-700">
-                          <MapPin className="h-4 w-4 text-zinc-500 shrink-0 mt-0.5" />
-                          <span className="leading-snug">{job.location}</span>
-                        </div>
-                        <div className="grid grid-cols-2 gap-2">
-                          {job.navigationUrl && (
+                        <JobMapPreview
+                          location={job.location}
+                          googleMapsUrl={job.googleMapsUrl}
+                          navigationUrl={job.navigationUrl}
+                          isFr={isFr}
+                        />
+                        {job.location && (
+                          <div className="flex items-start gap-2 text-xs text-zinc-700">
+                            <MapPin className="h-4 w-4 text-[#2563EB] shrink-0 mt-0.5" />
+                            <span className="leading-snug font-medium">{job.location}</span>
+                          </div>
+                        )}
+                        <div className={`grid gap-2 ${mapsAppUrl && canBill ? 'grid-cols-2' : 'grid-cols-1'}`}>
+                          {mapsAppUrl && (
                             <a
-                              href={job.navigationUrl}
+                              href={mapsAppUrl}
                               target="_blank"
                               rel="noreferrer"
-                              className="py-2.5 px-3 rounded-xl bg-white border border-zinc-200 text-zinc-900 text-xs font-bold flex items-center justify-center gap-1.5"
+                              className="py-2.5 px-3 rounded-xl bg-[#0F172A] text-white text-xs font-bold flex items-center justify-center gap-1.5 shadow-xs active:scale-[0.98]"
                             >
-                              <Navigation className="h-3.5 w-3.5" /> {isFr ? 'Itinéraire' : 'Navigate'}
+                              <Navigation className="h-3.5 w-3.5 text-[#F59E0B]" />
+                              <span>{isFr ? 'Google Maps' : 'Open Google Maps'}</span>
                             </a>
                           )}
                           {canBill && (
@@ -594,7 +624,7 @@ export function DriverPwaPage({ standalone = false }: { standalone?: boolean }) 
                           type="button"
                           whileTap={{ scale: 0.97 }}
                           onClick={() => void advanceJob(job)}
-                          className="w-full h-14 rounded-2xl bg-[#2563EB] hover:bg-[#1D4ED8] hover:-translate-y-0.5 hover:shadow-lg text-white text-base font-bold flex items-center justify-center gap-2 cursor-pointer shadow-md"
+                          className={`w-full h-14 rounded-2xl ${nextButtonTone(job.nextDriverStatus)} hover:-translate-y-0.5 hover:shadow-lg text-white text-base font-bold flex items-center justify-center gap-2 cursor-pointer shadow-md transition-colors`}
                         >
                           <CheckCircle2 className="h-5 w-5" />
                           {nextLabel(job.nextDriverStatus)}

@@ -234,7 +234,13 @@ operationsRouter.post('/jobs/:id/status', requireAuth, requireTenant, async (req
     const runtime: Prisma.JobUpdateInput = {};
     if (body.status === 'en_route') runtime.enRouteAt = now;
     if (body.status === 'arrived') { runtime.arrivedAt = now; if (current.enRouteAt) runtime.travelHours = ((now.getTime() - current.enRouteAt.getTime()) / 3_600_000).toFixed(2); }
-    if (body.status === 'working') runtime.workStartedAt = now;
+    if (body.status === 'working') {
+      runtime.workStartedAt = now;
+      if (!current.arrivedAt) {
+        runtime.arrivedAt = now;
+        if (current.enRouteAt) runtime.travelHours = ((now.getTime() - current.enRouteAt.getTime()) / 3_600_000).toFixed(2);
+      }
+    }
     if (body.status === 'completed') { runtime.completedAt = now; if (current.workStartedAt) runtime.workHours = ((now.getTime() - current.workStartedAt.getTime()) / 3_600_000).toFixed(2); }
     const updated = await prisma.$transaction(async (tx) => {
       const count = await tx.job.updateMany({ where: { id: jobId, companyId: req.tenant!.companyId, lockVersion: body.lockVersion }, data: { status: JOB_STATUS_DB[body.status], ...runtime, lockVersion: { increment: 1 } } });

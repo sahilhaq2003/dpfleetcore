@@ -25,5 +25,12 @@ export function coordinatesFromGoogleMapsUrl(value: string | null | undefined): 
 }
 
 export function mapsNavigationUrl(location: string, googleMapsUrl?: string | null): string {
-  return googleMapsUrl?.trim() || `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(location)}`;
+  const coords = coordinatesFromGoogleMapsUrl(googleMapsUrl);
+  if (coords) {
+    return `https://www.google.com/maps/dir/?api=1&destination=${coords.latitude},${coords.longitude}&travelmode=driving`;
+  }
+  if (location.trim()) {
+    return `https://www.google.com/maps/dir/?api=1&destination=${encodeURIComponent(location.trim())}&travelmode=driving`;
+  }
+  return googleMapsUrl?.trim() || 'https://www.google.com/maps';
 }
