@@ -410,23 +410,30 @@ export function LandingPage() {
               : 'Stop paying for separate dispatching tools and office accounting/admin software. DP FleetCore connects your drivers, dispatchers, and back-office team on one single platform.'}
           </motion.p>
 
-          {/* Dual High-Contrast CTAs */}
+          {/* High-Contrast Hero CTAs */}
           <motion.div
             initial={{ opacity: 0, y: 14 }}
             animate={{ opacity: 1, y: 0 }}
             transition={{ duration: 0.45, delay: 0.18, ease: [0.22, 1, 0.36, 1] }}
-            className="flex flex-wrap items-center justify-center gap-3 pt-2"
+            className="flex flex-col sm:flex-row flex-wrap items-center justify-center gap-3 pt-2 max-w-md sm:max-w-none mx-auto"
           >
             <Link
+              to="/login"
+              className="w-full sm:w-auto justify-center px-6 py-3 rounded-xl bg-white hover:bg-slate-100 text-[#0F172A] font-bold text-sm flex items-center gap-2 shadow-lg transition hover:-translate-y-0.5"
+            >
+              <span>{isFr ? 'Connexion' : 'Sign In'}</span>
+              <ArrowRight className="h-4 w-4" />
+            </Link>
+            <Link
               to="/request-access"
-              className="group px-6 py-3 rounded-xl bg-[#F59E0B] hover:bg-[#D97706] text-[#0F172A] font-bold text-sm flex items-center gap-2 shadow-lg transition hover:-translate-y-0.5"
+              className="w-full sm:w-auto justify-center group px-6 py-3 rounded-xl bg-[#F59E0B] hover:bg-[#D97706] text-[#0F172A] font-bold text-sm flex items-center gap-2 shadow-lg transition hover:-translate-y-0.5"
             >
               <span>{isFr ? 'Demander l’accès entreprise' : 'Request Company Access'}</span>
               <ArrowRight className="h-4 w-4 transition-transform group-hover:translate-x-0.5" />
             </Link>
             <a
               href="#simulation"
-              className="px-6 py-3 rounded-xl bg-[#F59E0B]/15 hover:bg-[#F59E0B]/25 border border-[#F59E0B]/40 backdrop-blur text-[#FDE68A] font-semibold text-sm flex items-center gap-2 transition hover:-translate-y-0.5"
+              className="w-full sm:w-auto justify-center px-6 py-3 rounded-xl bg-[#F59E0B]/15 hover:bg-[#F59E0B]/25 border border-[#F59E0B]/40 backdrop-blur text-[#FDE68A] font-semibold text-sm flex items-center gap-2 transition hover:-translate-y-0.5"
             >
               <PlayCircle className="h-4 w-4 text-[#F59E0B]" />
               <span>{isFr ? 'Voir la simulation' : 'Watch Simulation'}</span>
