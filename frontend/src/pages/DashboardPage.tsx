@@ -3,6 +3,7 @@ import { useNavigate } from 'react-router';
 import { Truck, CheckCircle2, Wrench, AlertTriangle, FileCheck2, Download, Plus, MapPin, RefreshCw, Activity, CalendarRange } from 'lucide-react';
 import { ResponsiveContainer, BarChart, Bar, XAxis, YAxis, Tooltip } from 'recharts';
 import { apiFetch } from '../services/api/client.ts';
+import { useLiveRefresh } from '../hooks/useLiveRefresh.ts';
 import { useAuthStore } from '../stores/authStore.ts';
 import { StatusBadge } from '../components/ui/StatusBadge.tsx';
 
@@ -61,9 +62,9 @@ export function DashboardPage() {
 
   const isFr = locale === 'fr-CA';
 
-  async function load() {
+  async function load(silent = false) {
     if (!accessToken) return;
-    setLoading(true);
+    if (!silent) setLoading(true);
     try {
       const canAudit = Boolean(user?.abilities?.includes('settings'));
       const [ov, tr, mp, aud] = await Promise.all([
@@ -79,13 +80,15 @@ export function DashboardPage() {
       setActiveJobs(mp.items);
       setActivity(aud.items);
     } finally {
-      setLoading(false);
+      if (!silent) setLoading(false);
     }
   }
 
   useEffect(() => {
     void load();
   }, [accessToken]);
+
+  useLiveRefresh(() => load(true), 12_000, Boolean(accessToken));
 
   async function exportCsv() {
     if (!accessToken) return;

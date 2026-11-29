@@ -16,6 +16,7 @@ import {
   X,
 } from 'lucide-react';
 import { apiFetch, ApiClientError } from '../services/api/client.ts';
+import { useLiveRefresh } from '../hooks/useLiveRefresh.ts';
 import { useAuthStore } from '../stores/authStore.ts';
 import { StatusBadge } from '../components/ui/StatusBadge.tsx';
 
@@ -132,6 +133,8 @@ export function DispatchPage() {
   useEffect(() => {
     void load();
   }, [accessToken, statusFilter]);
+
+  useLiveRefresh(load, 10_000, Boolean(accessToken));
 
   function openCreate() {
     setEditJob(null);

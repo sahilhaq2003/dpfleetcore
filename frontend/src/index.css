@@ -111,6 +111,21 @@ input[type='datetime-local'] {
   cursor: pointer !important;
 }
 
+/* Lock iPhone/iOS Safari against auto-zooming when focusing form inputs or double-tapping */
+html,
+body {
+  touch-action: manipulation;
+  -webkit-text-size-adjust: 100%;
+}
+
+@media (max-width: 1023px) {
+  input:not([type='checkbox']):not([type='radio']):not([type='range']),
+  select,
+  textarea {
+    font-size: 16px !important;
+  }
+}
+
 @media (prefers-reduced-motion: reduce) {
   html,
   .scroll-smooth-panel {

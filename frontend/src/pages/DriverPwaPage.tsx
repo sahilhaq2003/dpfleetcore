@@ -25,6 +25,7 @@ import {
   Share,
 } from 'lucide-react';
 import { apiFetch, ApiClientError } from '../services/api/client.ts';
+import { useLiveRefresh } from '../hooks/useLiveRefresh.ts';
 import { useAuthStore } from '../stores/authStore.ts';
 import { StatusBadge } from '../components/ui/StatusBadge.tsx';
 import { JobMapPreview } from '../components/ui/JobMapPreview.tsx';
@@ -144,9 +145,9 @@ export function DriverPwaPage({ standalone = false }: { standalone?: boolean }) 
     setTimeout(() => setToast((cur) => (cur === msg ? null : cur)), 3500);
   }
 
-  async function loadAll() {
+  async function loadAll(silent = false) {
     if (!accessToken) return;
-    setLoading(true);
+    if (!silent) setLoading(true);
     try {
       const [jRes, bRes, sRes] = await Promise.all([
         apiFetch<{ items: DriverJob[] }>('/api/v1/jobs', { token: accessToken }).catch(() => ({ items: [] })),
@@ -159,13 +160,15 @@ export function DriverPwaPage({ standalone = false }: { standalone?: boolean }) 
       const billable = jRes.items.find((j) => ['accepted', 'en_route', 'arrived', 'working', 'completed'].includes(j.status));
       if (!billJobId && billable) setBillJobId(billable.id);
     } finally {
-      setLoading(false);
+      if (!silent) setLoading(false);
     }
   }
 
   useEffect(() => {
     void loadAll();
   }, [accessToken]);
+
+  useLiveRefresh(() => loadAll(true), 10_000, Boolean(accessToken));
 
   async function advanceJob(job: DriverJob) {
     if (!accessToken || !job.nextDriverStatus) return;

@@ -28,6 +28,7 @@ import {
   MapPin,
 } from 'lucide-react';
 import { apiFetch } from '../services/api/client.ts';
+import { useLiveRefresh } from '../hooks/useLiveRefresh.ts';
 import { FONT_SCALE_META, FONT_SCALE_ORDER, useAuthStore } from '../stores/authStore.ts';
 import type { Ability } from '../shared/rbac/abilities.ts';
 
@@ -66,7 +67,7 @@ export function AppShell({ children }: { children: ReactNode }) {
 
   const isFr = locale === 'fr-CA';
 
-  useEffect(() => {
+  function refreshShellCounts() {
     if (!accessToken) return;
     void apiFetch<{ unreadCount: number }>('/api/v1/notifications', { token: accessToken })
       .then((r) => setUnread(r.unreadCount))
@@ -88,7 +89,13 @@ export function AppShell({ children }: { children: ReactNode }) {
         });
       })
       .catch(() => undefined);
+  }
+
+  useEffect(() => {
+    refreshShellCounts();
   }, [accessToken]);
+
+  useLiveRefresh(refreshShellCounts, 15_000, Boolean(accessToken));
 
   useEffect(() => {
     setMobileMenuOpen(false);

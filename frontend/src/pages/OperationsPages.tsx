@@ -3,6 +3,7 @@ import maplibregl from 'maplibre-gl';
 import 'maplibre-gl/dist/maplibre-gl.css';
 import { Download, Printer, ExternalLink, Upload, CheckCircle2, FileText, ShieldCheck, Users, LogOut, Globe, Truck } from 'lucide-react';
 import { apiFetch, ApiClientError } from '../services/api/client.ts';
+import { useLiveRefresh } from '../hooks/useLiveRefresh.ts';
 import { useAuthStore } from '../stores/authStore.ts';
 import { StatusBadge } from '../components/ui/StatusBadge.tsx';
 import { LocationSearchInput } from '../components/ui/LocationSearchInput.tsx';
@@ -1134,13 +1135,18 @@ export function LiveMapPage() {
   const [items, setItems] = useState<MapItem[]>([]);
   const [yardVehicles, setYardVehicles] = useState<Array<{ id: string; unitNumber: string; plate: string; status: string }>>([]);
 
-  useEffect(() => {
+  async function loadMap() {
     if (!accessToken) return;
-    void apiFetch<{ items: MapItem[]; yardVehicles?: typeof yardVehicles }>('/api/v1/live-map', { token: accessToken }).then((r) => {
-      setItems(r.items);
-      setYardVehicles(r.yardVehicles ?? []);
-    });
+    const r = await apiFetch<{ items: MapItem[]; yardVehicles?: typeof yardVehicles }>('/api/v1/live-map', { token: accessToken });
+    setItems(r.items);
+    setYardVehicles(r.yardVehicles ?? []);
+  }
+
+  useEffect(() => {
+    void loadMap();
   }, [accessToken]);
+
+  useLiveRefresh(loadMap, 12_000, Boolean(accessToken));
 
   useEffect(() => {
     let cancelled = false;
