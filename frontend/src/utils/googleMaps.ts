@@ -1,4 +1,4 @@
-// Dynamic Google Maps JavaScript + Places API loader (singleton)
+// Dynamic Google Maps JavaScript + Places (New) API loader (singleton)
 
 declare global {
   interface Window {
@@ -17,7 +17,7 @@ export function hasGoogleMapsKey(): boolean {
 
 export function loadGoogleMaps(): Promise<typeof window.google | null> {
   if (!API_KEY || typeof window === 'undefined') return Promise.resolve(null);
-  if (window.google?.maps?.places) return Promise.resolve(window.google);
+  if (window.google?.maps?.importLibrary) return Promise.resolve(window.google);
   if (loaderPromise) return loaderPromise;
 
   loaderPromise = new Promise((resolve) => {
@@ -29,7 +29,7 @@ export function loadGoogleMaps(): Promise<typeof window.google | null> {
     }
 
     const script = document.createElement('script');
-    script.src = `https://maps.googleapis.com/maps/api/js?key=${encodeURIComponent(API_KEY)}&libraries=places&v=weekly`;
+    script.src = `https://maps.googleapis.com/maps/api/js?key=${encodeURIComponent(API_KEY)}&libraries=places&v=weekly&loading=async`;
     script.async = true;
     script.defer = true;
     script.dataset.dpGmaps = '1';
