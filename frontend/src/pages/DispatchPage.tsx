@@ -99,7 +99,6 @@ export function DispatchPage() {
   const [jobDate, setJobDate] = useState(() => new Date().toISOString().slice(0, 10));
   const [startTime, setStartTime] = useState('07:00');
   const [endTime, setEndTime] = useState('16:00');
-  const [priority, setPriority] = useState<'low' | 'medium' | 'high' | 'urgent'>('medium');
   const [location, setLocation] = useState('');
   const [googleMapsUrl, setGoogleMapsUrl] = useState('');
   const [truckType, setTruckType] = useState(TRUCK_TYPES[3]!);
@@ -141,7 +140,6 @@ export function DispatchPage() {
     setJobDate(new Date().toISOString().slice(0, 10));
     setStartTime('07:00');
     setEndTime('16:00');
-    setPriority('medium');
     setLocation('');
     setGoogleMapsUrl('');
     setTruckType(TRUCK_TYPES[3]!);
@@ -163,7 +161,6 @@ export function DispatchPage() {
     setJobDate(job.serviceDate.slice(0, 10));
     setStartTime(job.startTime ?? '07:00');
     setEndTime(job.endTime ?? '16:00');
-    setPriority((job.priority as 'low' | 'medium' | 'high' | 'urgent') || 'medium');
     setLocation(job.location ?? '');
     setGoogleMapsUrl(job.googleMapsUrl ?? '');
     setTruckType(job.truckType ?? TRUCK_TYPES[3]!);
@@ -182,13 +179,12 @@ export function DispatchPage() {
     if (!accessToken) return;
     setError(null);
     const payload = {
-      title,
+      title: title.trim() || null,
       clientId,
       jobType,
       jobDate,
       startTime,
       endTime,
-      priority,
       location,
       googleMapsUrl: googleMapsUrl.trim() || null,
       truckType,
@@ -419,7 +415,7 @@ export function DispatchPage() {
                   </td>
                   <td className="p-3">
                     <StatusBadge status={(job.status ?? 'requested').toUpperCase()} locale={locale} />
-                    <div className="text-[10px] text-[var(--text-muted)] mt-0.5">v{job.lockVersion ?? 0} · {job.priority ?? 'medium'}</div>
+                    <div className="text-[10px] text-[var(--text-muted)] mt-0.5">v{job.lockVersion ?? 0}</div>
                   </td>
                   <td className="p-3 text-right space-x-1 whitespace-nowrap">
                     <button
@@ -510,8 +506,8 @@ export function DispatchPage() {
 
             <div className="grid sm:grid-cols-2 gap-3">
               <div>
-                <label className="block mb-1 font-medium">{isFr ? 'Titre du travail *' : 'Job title *'}</label>
-                <input required value={title} onChange={(e) => setTitle(e.target.value)} className="w-full px-2.5 py-1.5 rounded border border-[var(--border)] bg-transparent" />
+                <label className="block mb-1 font-medium">{isFr ? 'Titre du travail (optionnel)' : 'Job title (optional)'}</label>
+                <input value={title} onChange={(e) => setTitle(e.target.value)} placeholder={isFr ? 'Optionnel' : 'Optional'} className="w-full px-2.5 py-1.5 rounded border border-[var(--border)] bg-transparent" />
               </div>
               <div>
                 <label className="block mb-1 font-medium">{isFr ? 'Client *' : 'Client *'}</label>
@@ -553,16 +549,7 @@ export function DispatchPage() {
                   <input type="time" required value={endTime} onChange={(e) => setEndTime(e.target.value)} className="w-full px-2.5 py-1.5 rounded border border-[var(--border)] bg-transparent" />
                 </div>
               </div>
-              <div>
-                <label className="block mb-1 font-medium">{isFr ? 'Priorité' : 'Priority'}</label>
-                <select value={priority} onChange={(e) => setPriority(e.target.value as 'low' | 'medium' | 'high' | 'urgent')} className="w-full px-2.5 py-1.5 rounded border border-[var(--border)] bg-[var(--surface)]">
-                  <option value="low">Low</option>
-                  <option value="medium">Medium</option>
-                  <option value="high">High</option>
-                  <option value="urgent">Urgent</option>
-                </select>
-              </div>
-              <div className="grid grid-cols-3 gap-2">
+              <div className="sm:col-span-2 grid grid-cols-3 gap-3">
                 <div className="col-span-2">
                   <label className="block mb-1 font-medium">{isFr ? 'Catégorie camion' : 'Truck type'}</label>
                   <select value={truckType} onChange={(e) => setTruckType(e.target.value)} className="w-full px-2.5 py-1.5 rounded border border-[var(--border)] bg-[var(--surface)]">

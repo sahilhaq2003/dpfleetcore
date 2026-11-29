@@ -79,7 +79,7 @@ function workSeconds(start: string, end: string, breakMinutes: number): number {
 }
 
 const jobInput = z.object({
-  title: z.string().min(1).max(160), clientId: id, jobType: z.string().min(1).max(64), jobDate: dateOnly,
+  title: z.string().max(160).nullable().optional(), clientId: id, jobType: z.string().min(1).max(64), jobDate: dateOnly,
   startTime: timeOnly, endTime: timeOnly, priority: z.enum(['low', 'medium', 'high', 'urgent']).default('medium'),
   location: z.string().min(1).max(500), googleMapsUrl: z.string().url().max(1000).nullable().optional(),
   truckType: z.string().max(64).nullable().optional(), truckQuantity: z.number().int().min(1).max(99).default(1),
@@ -163,8 +163,9 @@ operationsRouter.post('/jobs', requireAuth, requireTenant, requireAbility('dispa
       const stamp = body.jobDate.replaceAll('-', '');
       const jobNumber = `VF-${stamp}-${Math.floor(Math.random() * 1_000_000).toString().padStart(6, '0')}`;
       const initialStatus = body.assignedDriverId && body.assignedVehicleId ? AssignmentStatus.ASSIGNED : AssignmentStatus.SCHEDULED;
+      const resolvedTitle = body.title?.trim() || `${body.jobType} — ${client.name}`;
       const job = await tx.job.create({ data: {
-        id: ulid(), companyId, jobNumber, title: body.title, projectName: body.title, clientId: body.clientId,
+        id: ulid(), companyId, jobNumber, title: resolvedTitle, projectName: resolvedTitle, clientId: body.clientId,
         clientNameSnapshot: client.name, jobType: body.jobType, serviceDate: new Date(`${body.jobDate}T00:00:00.000Z`),
         startTime: body.startTime, endTime: body.endTime, priority: body.priority, location: body.location,
         googleMapsUrl: body.googleMapsUrl, truckType: body.truckType, truckQuantity: body.truckQuantity,
@@ -199,10 +200,16 @@ operationsRouter.patch('/jobs/:id', requireAuth, requireTenant, requireAbility('
     const endTime = body.endTime ?? current.endTime;
     if (!startTime || !endTime) throw new AppError(400, 'JOB_TIME_REQUIRED', 'job.timeRequired');
     await assertResourcesAvailable(companyId, { jobId, jobDate, startTime, endTime, assignedDriverId: body.assignedDriverId === undefined ? current.assignedDriverId : body.assignedDriverId, assignedVehicleId: body.assignedVehicleId === undefined ? current.assignedVehicleId : body.assignedVehicleId });
-    const { lockVersion: _lockVersion, overrideReason, jobDate: _jobDate, ...patch } = body;
+    const { lockVersion: _lockVersion, overrideReason, jobDate: _jobDate, title: rawTitle, ...patch } = body;
+    const titlePatch = rawTitle !== undefined
+      ? (() => {
+          const resolved = rawTitle?.trim() || `${body.jobType ?? current.jobType ?? 'Job'} — ${current.clientNameSnapshot ?? 'Client'}`;
+          return { title: resolved, projectName: resolved };
+        })()
+      : {};
     const updated = await prisma.job.updateMany({
       where: { id: jobId, companyId, lockVersion: body.lockVersion },
-      data: { ...patch, ...(body.jobDate ? { serviceDate: new Date(`${body.jobDate}T00:00:00.000Z`) } : {}), lockVersion: { increment: 1 } },
+      data: { ...patch, ...titlePatch, ...(body.jobDate ? { serviceDate: new Date(`${body.jobDate}T00:00:00.000Z`) } : {}), lockVersion: { increment: 1 } },
     });
     if (updated.count !== 1) throw new AppError(409, 'STALE_JOB', 'job.staleVersion');
     const result = await prisma.job.findUniqueOrThrow({ where: { id: jobId } });
