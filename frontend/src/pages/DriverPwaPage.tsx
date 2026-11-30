@@ -30,6 +30,7 @@ import {
 import { apiFetch, ApiClientError } from '../services/api/client.ts';
 import { useLiveRefresh } from '../hooks/useLiveRefresh.ts';
 import { useAuthStore } from '../stores/authStore.ts';
+import { currencySymbol, formatMoney } from '../utils/currency.ts';
 import { StatusBadge } from '../components/ui/StatusBadge.tsx';
 import { JobMapPreview } from '../components/ui/JobMapPreview.tsx';
 import { buildGoogleMapsDirectionsUrl } from '../utils/googleMaps.ts';
@@ -110,7 +111,7 @@ const mobileSelect =
   'block w-full min-w-0 max-w-full rounded-xl border border-slate-200 bg-white px-3 py-2.5 text-sm text-slate-900 focus:outline-none focus:ring-2 focus:ring-[#2563EB]/20 focus:border-[#2563EB] transition';
 
 export function DriverPwaPage({ standalone = false }: { standalone?: boolean }) {
-  const { user, accessToken, clearSession, locale, setLocale } = useAuthStore();
+  const { user, accessToken, clearSession, locale, setLocale, currency, setCurrency } = useAuthStore();
   const navigate = useNavigate();
   const isFr = locale === 'fr-CA';
 
@@ -322,11 +323,13 @@ export function DriverPwaPage({ standalone = false }: { standalone?: boolean }) 
     if (!accessToken) return;
     if (!silent) setLoading(true);
     try {
-      const [jRes, bRes, sRes] = await Promise.all([
+      const [jRes, bRes, sRes, prefRes] = await Promise.all([
         apiFetch<{ items: DriverJob[] }>('/api/v1/jobs', { token: accessToken }).catch(() => ({ items: [] })),
         apiFetch<{ items: BillRow[] }>('/api/v1/bills', { token: accessToken }).catch(() => ({ items: [] })),
         apiFetch<{ items: WeeklySheet[] }>('/api/v1/weekly-timesheets', { token: accessToken }).catch(() => ({ items: [] })),
+        apiFetch<{ currency?: string }>('/api/v1/company/preferences', { token: accessToken }).catch(() => ({ currency: undefined })),
       ]);
+      if (prefRes.currency) setCurrency(prefRes.currency);
       setJobs(jRes.items);
       setBills(bRes.items);
       setSheets(sRes.items);
@@ -989,7 +992,7 @@ export function DriverPwaPage({ standalone = false }: { standalone?: boolean }) 
                           </select>
                         </div>
                         <div>
-                          <label className="block mb-1 text-xs font-semibold text-zinc-600">{isFr ? 'Montant ($)' : 'Amount ($)'}</label>
+                          <label className="block mb-1 text-xs font-semibold text-zinc-600">{isFr ? `Montant (${currency})` : `Amount (${currencySymbol(currency).trim()})`}</label>
                           <input value={amount} onChange={(e) => setAmount(e.target.value)} placeholder="35.00" className={mobileInput} />
                         </div>
                         <label className="col-span-2 flex items-center gap-2 text-xs font-medium text-zinc-700 py-1">
@@ -1058,7 +1061,7 @@ export function DriverPwaPage({ standalone = false }: { standalone?: boolean }) 
                   <div key={b.id} className="rounded-2xl border border-zinc-200 bg-white p-3.5 text-xs flex justify-between items-center shadow-2xs">
                     <div>
                       <div className="font-bold uppercase text-zinc-900">{b.receiptCategory} · {b.billType}</div>
-                      <div className="text-zinc-500 mt-0.5">{b.billDate.slice(0, 10)} · {b.vendor ?? '—'} {b.amount ? `· $${b.amount}` : b.litres ? `· ${b.litres} L` : ''}</div>
+                      <div className="text-zinc-500 mt-0.5">{b.billDate.slice(0, 10)} · {b.vendor ?? '—'} {b.amount ? `· ${formatMoney(b.amount, currency)}` : b.litres ? `· ${b.litres} L` : ''}</div>
                     </div>
                     <StatusBadge status={(b.status ?? 'submitted').toUpperCase()} locale={locale} />
                   </div>

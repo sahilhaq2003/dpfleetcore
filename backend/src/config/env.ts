@@ -22,6 +22,11 @@ const envSchema = z.object({
   OCR_SERVICE_URL: z.string().default('http://ocr:8081'),
   SMS_PROVIDER: z.string().optional().default(''),
   SMTP_HOST: z.string().optional().default(''),
+  SMTP_PORT: z.coerce.number().int().positive().default(25),
+  SMTP_SECURE: z.string().optional().default('false'),
+  SMTP_USER: z.string().optional().default(''),
+  SMTP_PASS: z.string().optional().default(''),
+  SMTP_FROM: z.string().optional().default('DP FleetCore <info@dpfleetcore.com>'),
   DEFAULT_LANGUAGE: z.enum(['fr-CA', 'en-CA']).default('fr-CA'),
   DEFAULT_TIMEZONE: z.string().default('America/Toronto'),
 });

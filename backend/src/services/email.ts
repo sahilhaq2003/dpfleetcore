@@ -1,0 +1,286 @@
+import nodemailer from 'nodemailer';
+import { env } from '../config/env.ts';
+
+let transporter: nodemailer.Transporter | null = null;
+
+function getTransporter(): nodemailer.Transporter | null {
+  if (!env.SMTP_HOST) return null;
+  if (transporter) return transporter;
+  transporter = nodemailer.createTransport({
+    host: env.SMTP_HOST,
+    port: env.SMTP_PORT,
+    secure: env.SMTP_SECURE === 'true',
+    ...(env.SMTP_USER && env.SMTP_PASS ? { auth: { user: env.SMTP_USER, pass: env.SMTP_PASS } } : {}),
+    tls: { rejectUnauthorized: false },
+  });
+  return transporter;
+}
+
+function escapeHtml(s: string): string {
+  return s
+    .replaceAll('&', '&amp;')
+    .replaceAll('<', '&lt;')
+    .replaceAll('>', '&gt;')
+    .replaceAll('"', '&quot;')
+    .replaceAll("'", '&#39;');
+}
+
+function wrapBrandedLayout(opts: {
+  preheader: string;
+  badge: string;
+  heading: string;
+  bodyHtml: string;
+  ctaLabel?: string;
+  ctaUrl?: string;
+  footerNote?: string;
+}): string {
+  const ctaBlock =
+    opts.ctaLabel && opts.ctaUrl
+      ? `<div style="margin:28px 0 8px">
+          <a href="${escapeHtml(opts.ctaUrl)}" style="display:inline-block;background:#2563EB;color:#FFFFFF;text-decoration:none;font-weight:700;font-size:14px;padding:13px 26px;border-radius:10px">${escapeHtml(opts.ctaLabel)}</a>
+        </div>`
+      : '';
+
+  return `<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"></head>
+<body style="margin:0;padding:0;background:#F1F5F9;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Inter,Helvetica,Arial,sans-serif;color:#0F172A">
+  <span style="display:none;max-height:0;overflow:hidden;opacity:0">${escapeHtml(opts.preheader)}</span>
+  <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="background:#F1F5F9;padding:32px 16px">
+    <tr>
+      <td align="center">
+        <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="max-width:600px;background:#FFFFFF;border-radius:16px;overflow:hidden;border:1px solid #E2E8F0;box-shadow:0 6px 24px rgba(15,23,42,0.06)">
+          <!-- Header -->
+          <tr>
+            <td style="background:#0F172A;padding:24px 28px;border-bottom:3px solid #F59E0B">
+              <table role="presentation" width="100%" cellspacing="0" cellpadding="0">
+                <tr>
+                  <td>
+                    <div style="font-size:18px;font-weight:800;color:#FFFFFF;letter-spacing:-0.02em">DP FleetCore</div>
+                    <div style="font-size:11px;color:#94A3B8;margin-top:2px">Dulan Progiciel (Pvt) Ltd · Fleet &amp; Dispatch Operating System</div>
+                  </td>
+                  <td align="right">
+                    <span style="display:inline-block;background:rgba(245,158,11,0.16);color:#F59E0B;border:1px solid rgba(245,158,11,0.4);font-size:10px;font-weight:700;text-transform:uppercase;letter-spacing:0.08em;padding:4px 10px;border-radius:999px">${escapeHtml(opts.badge)}</span>
+                  </td>
+                </tr>
+              </table>
+            </td>
+          </tr>
+          <!-- Body -->
+          <tr>
+            <td style="padding:28px 28px 24px">
+              <h1 style="margin:0 0 14px;font-size:20px;line-height:1.3;color:#0F172A;font-weight:800">${escapeHtml(opts.heading)}</h1>
+              <div style="font-size:14px;line-height:1.65;color:#334155">
+                ${opts.bodyHtml}
+              </div>
+              ${ctaBlock}
+            </td>
+          </tr>
+          <!-- Footer -->
+          <tr>
+            <td style="background:#F8FAFC;padding:18px 28px;border-top:1px solid #E2E8F0;font-size:12px;color:#64748B;line-height:1.5">
+              ${opts.footerNote ? `<div style="margin-bottom:8px">${escapeHtml(opts.footerNote)}</div>` : ''}
+              <div>Sent by <strong>DP FleetCore</strong> · <a href="mailto:info@dpfleetcore.com" style="color:#2563EB;text-decoration:none">info@dpfleetcore.com</a> · <a href="${escapeHtml(env.APP_URL)}" style="color:#2563EB;text-decoration:none">${escapeHtml(env.APP_URL)}</a></div>
+            </td>
+          </tr>
+        </table>
+      </td>
+    </tr>
+  </table>
+</body>
+</html>`;
+}
+
+export async function sendEmail(opts: {
+  to: string;
+  subject: string;
+  html: string;
+  text: string;
+  replyTo?: string;
+}): Promise<boolean> {
+  const tx = getTransporter();
+  if (!tx) return false;
+  try {
+    await tx.sendMail({
+      from: env.SMTP_FROM,
+      to: opts.to,
+      replyTo: opts.replyTo ?? 'info@dpfleetcore.com',
+      subject: opts.subject,
+      html: opts.html,
+      text: opts.text,
+    });
+    return true;
+  } catch (err) {
+    console.error('[email] send failed:', err);
+    return false;
+  }
+}
+
+export async function sendApplicationSubmittedEmail(opts: {
+  to: string;
+  ownerName: string;
+  companyName: string;
+  applicationReference: string;
+}): Promise<boolean> {
+  const statusUrl = `${env.APP_URL.replace(/\/$/, '')}/application-status`;
+  const html = wrapBrandedLayout({
+    preheader: `Application ${opts.applicationReference} received by DP FleetCore`,
+    badge: 'Application Received',
+    heading: 'We received your workspace application',
+    bodyHtml: `
+      <p style="margin:0 0 12px">Hello <strong>${escapeHtml(opts.ownerName)}</strong>,</p>
+      <p style="margin:0 0 16px">Thank you for registering <strong>${escapeHtml(opts.companyName)}</strong> on DP FleetCore. Our platform review team is reviewing your request.</p>
+      <div style="background:#F8FAFC;border:1px solid #E2E8F0;border-radius:12px;padding:14px 16px;margin:16px 0">
+        <div style="font-size:11px;text-transform:uppercase;letter-spacing:0.06em;color:#64748B;font-weight:700">Application Reference</div>
+        <div style="font-family:monospace;font-size:16px;font-weight:800;color:#0F172A;margin-top:4px">${escapeHtml(opts.applicationReference)}</div>
+      </div>
+      <p style="margin:0">You can track your approval status at any time using your reference number and email address.</p>
+    `,
+    ctaLabel: 'Check Application Status',
+    ctaUrl: statusUrl,
+    footerNote: 'Once approved, you will receive your single-use workspace activation key.',
+  });
+  return sendEmail({
+    to: opts.to,
+    subject: `[DP FleetCore] Application Received — ${opts.applicationReference}`,
+    html,
+    text: `Hello ${opts.ownerName},\n\nWe received your DP FleetCore application for ${opts.companyName}.\nApplication Reference: ${opts.applicationReference}\nCheck status: ${statusUrl}\n\n— DP FleetCore (info@dpfleetcore.com)`,
+  });
+}
+
+export async function sendApplicationApprovedEmail(opts: {
+  to: string;
+  ownerName: string;
+  companyName: string;
+  activationToken: string;
+  activationLink: string;
+  reissued?: boolean;
+}): Promise<boolean> {
+  const fullLink = opts.activationLink.startsWith('http')
+    ? opts.activationLink
+    : `${env.APP_URL.replace(/\/$/, '')}${opts.activationLink}`;
+  const html = wrapBrandedLayout({
+    preheader: opts.reissued
+      ? `New DP FleetCore activation key for ${opts.companyName}`
+      : `Your DP FleetCore workspace for ${opts.companyName} is approved!`,
+    badge: opts.reissued ? 'New Activation Key' : 'Workspace Approved',
+    heading: opts.reissued ? 'Your new workspace activation key' : 'Welcome to DP FleetCore!',
+    bodyHtml: `
+      <p style="margin:0 0 12px">Hello <strong>${escapeHtml(opts.ownerName)}</strong>,</p>
+      <p style="margin:0 0 16px">${
+        opts.reissued
+          ? `A Platform Administrator has issued a new single-use activation key for <strong>${escapeHtml(opts.companyName)}</strong>. Any previous key is now invalidated.`
+          : `Congratulations! Your company workspace for <strong>${escapeHtml(opts.companyName)}</strong> has been approved and provisioned.`
+      }</p>
+      <div style="background:#0F172A;color:#FFFFFF;border-radius:12px;padding:16px;margin:16px 0">
+        <div style="font-size:11px;text-transform:uppercase;letter-spacing:0.06em;color:#F59E0B;font-weight:700">Single-Use Activation Key</div>
+        <div style="font-family:monospace;font-size:14px;word-break:break-all;margin-top:6px;color:#F8FAFC">${escapeHtml(opts.activationToken)}</div>
+      </div>
+      <p style="margin:0">Click the button below to set your administrator password and launch your fleet dashboard.</p>
+    `,
+    ctaLabel: 'Activate Your Workspace',
+    ctaUrl: fullLink,
+    footerNote: 'For security, this activation key is single-use and expires in 7 days.',
+  });
+  return sendEmail({
+    to: opts.to,
+    subject: opts.reissued
+      ? `[DP FleetCore] New Activation Key — ${opts.companyName}`
+      : `[DP FleetCore] Workspace Approved — Activate ${opts.companyName}`,
+    html,
+    text: `Hello ${opts.ownerName},\n\nYour DP FleetCore workspace for ${opts.companyName} is ready.\nActivation Key: ${opts.activationToken}\nActivate here: ${fullLink}\n\n— DP FleetCore (info@dpfleetcore.com)`,
+  });
+}
+
+export async function sendApplicationStatusUpdateEmail(opts: {
+  to: string;
+  ownerName: string;
+  companyName: string;
+  applicationReference: string;
+  kind: 'rejected' | 'info_required';
+  message: string;
+}): Promise<boolean> {
+  const statusUrl = `${env.APP_URL.replace(/\/$/, '')}/application-status`;
+  const isRejected = opts.kind === 'rejected';
+  const html = wrapBrandedLayout({
+    preheader: `Update on DP FleetCore application ${opts.applicationReference}`,
+    badge: isRejected ? 'Application Update' : 'Action Needed',
+    heading: isRejected ? 'Application Review Update' : 'Additional Information Requested',
+    bodyHtml: `
+      <p style="margin:0 0 12px">Hello <strong>${escapeHtml(opts.ownerName)}</strong>,</p>
+      <p style="margin:0 0 14px">There is an update regarding your DP FleetCore application for <strong>${escapeHtml(opts.companyName)}</strong> (<span style="font-family:monospace">${escapeHtml(opts.applicationReference)}</span>):</p>
+      <div style="background:#FFFBEB;border:1px solid #FDE68A;border-radius:12px;padding:14px 16px;margin:14px 0;color:#78350F">
+        ${escapeHtml(opts.message)}
+      </div>
+      <p style="margin:0">If you have any questions, simply reply to this email (<a href="mailto:info@dpfleetcore.com" style="color:#2563EB">info@dpfleetcore.com</a>).</p>
+    `,
+    ctaLabel: 'View Application Status',
+    ctaUrl: statusUrl,
+  });
+  return sendEmail({
+    to: opts.to,
+    subject: `[DP FleetCore] ${isRejected ? 'Application Update' : 'Information Required'} — ${opts.applicationReference}`,
+    html,
+    text: `Hello ${opts.ownerName},\n\nUpdate for ${opts.companyName} (${opts.applicationReference}):\n${opts.message}\n\nStatus page: ${statusUrl}\n— DP FleetCore (info@dpfleetcore.com)`,
+  });
+}
+
+export async function sendDriverWelcomeEmail(opts: {
+  to: string;
+  driverName: string;
+  companyName: string;
+  password: string;
+  isReset?: boolean;
+}): Promise<boolean> {
+  const loginUrl = `${env.APP_URL.replace(/\/$/, '')}/login`;
+  const html = wrapBrandedLayout({
+    preheader: opts.isReset
+      ? `Your DP FleetCore driver password was updated`
+      : `Your DP FleetCore Driver Mobile App login for ${opts.companyName}`,
+    badge: opts.isReset ? 'Login Updated' : 'Driver Portal',
+    heading: opts.isReset ? 'Your Driver Portal login was updated' : `Welcome to ${opts.companyName}`,
+    bodyHtml: `
+      <p style="margin:0 0 12px">Hello <strong>${escapeHtml(opts.driverName)}</strong>,</p>
+      <p style="margin:0 0 16px">${
+        opts.isReset
+          ? `Your fleet administrator has updated your DP FleetCore Driver Mobile App login credentials.`
+          : `Your fleet administrator at <strong>${escapeHtml(opts.companyName)}</strong> has created your DP FleetCore Driver Mobile App account.`
+      }</p>
+      <div style="background:#F8FAFC;border:1px solid #E2E8F0;border-radius:12px;padding:14px 16px;margin:16px 0;font-size:13px">
+        <div style="margin-bottom:6px"><strong>Login Email:</strong> <span style="font-family:monospace">${escapeHtml(opts.to)}</span></div>
+        <div><strong>Password:</strong> <span style="font-family:monospace">${escapeHtml(opts.password)}</span></div>
+      </div>
+      <p style="margin:0">Open the link below on your phone to sign in and install the Driver App to your home screen.</p>
+    `,
+    ctaLabel: 'Open Driver Mobile App',
+    ctaUrl: loginUrl,
+  });
+  return sendEmail({
+    to: opts.to,
+    subject: opts.isReset
+      ? `[DP FleetCore] Driver Portal Login Updated — ${opts.companyName}`
+      : `[DP FleetCore] Your Driver Mobile App Login — ${opts.companyName}`,
+    html,
+    text: `Hello ${opts.driverName},\n\nYour DP FleetCore Driver App login for ${opts.companyName}:\nEmail: ${opts.to}\nPassword: ${opts.password}\nLogin: ${loginUrl}\n\n— DP FleetCore (info@dpfleetcore.com)`,
+  });
+}
+
+export async function sendTestEmail(to: string, companyName: string): Promise<boolean> {
+  const html = wrapBrandedLayout({
+    preheader: 'DP FleetCore live email delivery test succeeded',
+    badge: 'SMTP Verified',
+    heading: 'DP FleetCore Email System is Live',
+    bodyHtml: `
+      <p style="margin:0 0 12px">This is a live test email sent from <strong>info@dpfleetcore.com</strong> for <strong>${escapeHtml(companyName)}</strong>.</p>
+      <p style="margin:0">Your automated system emails (company registration, workspace approval, activation keys, and driver portal credentials) are active and delivering properly.</p>
+    `,
+    ctaLabel: 'Open DP FleetCore',
+    ctaUrl: env.APP_URL,
+  });
+  return sendEmail({
+    to,
+    subject: `[DP FleetCore] Test Email Verification — info@dpfleetcore.com`,
+    html,
+    text: `DP FleetCore email system test succeeded for ${companyName}.\nSent from info@dpfleetcore.com.`,
+  });
+}

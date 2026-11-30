@@ -7,6 +7,7 @@ import { prisma } from '../config/prisma.ts';
 import { AppError } from '../middleware/errorHandler.ts';
 import { generateSecureToken, sha256Hex } from '../utils/jwt.ts';
 import { writePlatformAudit } from '../services/audit.ts';
+import { sendApplicationSubmittedEmail } from '../services/email.ts';
 
 export const publicRouter = Router();
 
@@ -120,6 +121,14 @@ publicRouter.post('/public/company-applications', async (req, res, next) => {
     });
 
     const smtpConfigured = Boolean(env.SMTP_HOST);
+    if (smtpConfigured) {
+      void sendApplicationSubmittedEmail({
+        to: created.proposedOwnerEmail,
+        ownerName: `${created.proposedOwnerFirstName} ${created.proposedOwnerLastName}`.trim(),
+        companyName: created.legalName,
+        applicationReference: created.applicationReference,
+      });
+    }
     res.status(201).json({
       applicationReference: created.applicationReference,
       status: created.status,

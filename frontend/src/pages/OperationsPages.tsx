@@ -5,6 +5,7 @@ import { Download, Printer, ExternalLink, Upload, CheckCircle2, FileText, Shield
 import { apiFetch, ApiClientError } from '../services/api/client.ts';
 import { useLiveRefresh } from '../hooks/useLiveRefresh.ts';
 import { useAuthStore } from '../stores/authStore.ts';
+import { CURRENCIES, formatMoney } from '../utils/currency.ts';
 import { StatusBadge } from '../components/ui/StatusBadge.tsx';
 import { LocationSearchInput } from '../components/ui/LocationSearchInput.tsx';
 import { loadGoogleMaps } from '../utils/googleMaps.ts';
@@ -358,7 +359,7 @@ interface BillItem {
 }
 
 export function BillsPage({ category }: { category: 'job' | 'gas' | 'other' }) {
-  const { accessToken, locale } = useAuthStore();
+  const { accessToken, locale, currency } = useAuthStore();
   const fr = locale === 'fr-CA';
   const [items, setItems] = useState<BillItem[]>([]);
   const [initialLoading, setInitialLoading] = useState(true);
@@ -538,7 +539,7 @@ export function BillsPage({ category }: { category: 'job' | 'gas' | 'other' }) {
           category === 'gas'
             ? { label: fr ? 'Total litres' : 'Total Litres', value: `${totalLitres.toFixed(1)} L` }
             : { label: fr ? 'Dernière date' : 'Latest Record', value: items[0]?.billDate?.slice(0, 10) ?? '—' },
-          { label: fr ? 'Montant total' : 'Total Amount', value: `$${totalAmount.toFixed(2)}` },
+          { label: fr ? 'Montant total' : 'Total Amount', value: formatMoney(totalAmount, currency) },
         ]}
       />
 
@@ -582,7 +583,7 @@ export function BillsPage({ category }: { category: 'job' | 'gas' | 'other' }) {
             <input className={fieldInput} value={form.vendor} onChange={(e) => setForm({ ...form, vendor: e.target.value })} />
           </div>
           <div>
-            <label className={fieldLabel}>{fr ? 'Montant (CAD)' : 'Amount (CAD)'}</label>
+            <label className={fieldLabel}>{fr ? `Montant (${currency})` : `Amount (${currency})`}</label>
             <input className={fieldInput} value={form.amount} onChange={(e) => setForm({ ...form, amount: e.target.value })} placeholder="0.00" />
           </div>
           {category === 'job' && (
@@ -694,7 +695,7 @@ export function BillsPage({ category }: { category: 'job' | 'gas' | 'other' }) {
                   <td className="p-3">{item.vendor ?? '—'}</td>
                   <td className="p-3 font-mono">{item.billNumber ?? '—'}</td>
                   <td className="p-3 font-mono whitespace-nowrap">
-                    {item.amount ? `$${item.amount}` : '—'}
+                    {item.amount ? formatMoney(item.amount, currency) : '—'}
                     {item.litres ? ` · ${item.litres} L` : ''}
                     {item.quantityValue ? ` · ${item.quantityValue} ${item.quantityUnit ?? ''}` : ''}
                   </td>
@@ -745,7 +746,7 @@ export function BillsPage({ category }: { category: 'job' | 'gas' | 'other' }) {
                     {docPreview.bill.billNumber ? `#${docPreview.bill.billNumber}` : (fr ? 'Reçu' : 'Bill Receipt')}
                     {' · '}
                     {docPreview.bill.billDate.slice(0, 10)}
-                    {docPreview.bill.amount ? ` · $${docPreview.bill.amount}` : ''}
+                    {docPreview.bill.amount ? ` · ${formatMoney(docPreview.bill.amount, currency)}` : ''}
                   </span>
                 </div>
                 {docPreview.bill.vendor && (
@@ -1174,7 +1175,7 @@ interface MaintenanceItem {
 }
 
 export function MaintenancePage() {
-  const { accessToken, locale } = useAuthStore();
+  const { accessToken, locale, currency } = useAuthStore();
   const fr = locale === 'fr-CA';
   const [items, setItems] = useState<MaintenanceItem[]>([]);
   const [initialLoading, setInitialLoading] = useState(true);
@@ -1284,7 +1285,7 @@ export function MaintenancePage() {
             <input type="datetime-local" className={fieldInput} value={form.unavailableEnd} onChange={(e) => setForm({ ...form, unavailableEnd: e.target.value })} />
           </div>
           <div>
-            <label className={fieldLabel}>{fr ? 'Coût (CAD)' : 'Cost (CAD)'}</label>
+            <label className={fieldLabel}>{fr ? `Coût (${currency})` : `Cost (${currency})`}</label>
             <input className={fieldInput} value={form.cost} onChange={(e) => setForm({ ...form, cost: e.target.value })} placeholder="450.00" />
           </div>
           <div className="flex items-end">
@@ -1318,7 +1319,7 @@ export function MaintenancePage() {
           <div key={x.id} className="rounded-2xl border border-[var(--border)] bg-[var(--surface)] p-4 text-xs flex flex-wrap items-center justify-between gap-2 shadow-2xs">
             <div>
               <strong className="text-sm">{truckLabel(x.vehicleId)}</strong> · {x.serviceType} ({x.serviceDate.slice(0, 10)})
-              <div className="text-[var(--text-muted)] mt-0.5">{x.provider ?? '—'} {x.cost ? `· $${x.cost} CAD` : ''}</div>
+              <div className="text-[var(--text-muted)] mt-0.5">{x.provider ?? '—'} {x.cost ? `· ${formatMoney(x.cost, currency)} ${currency}` : ''}</div>
             </div>
             <div className="flex items-center gap-2">
               <StatusBadge status={(x.status ?? 'open').toUpperCase()} locale={locale} />
@@ -1995,19 +1996,22 @@ export function ReportsAnalyticsPage() {
 
 // ── 9. Settings, Branding & User Hierarchy (§16 + §2) ──────────────────────
 export function AppSettingsBrandingPage() {
-  const { accessToken, user, locale } = useAuthStore();
+  const { accessToken, user, locale, setCurrency } = useAuthStore();
   const fr = locale === 'fr-CA';
   const [settings, setSettings] = useState<Record<string, string>>({
     app_name: 'DP FleetCore',
     tagline: 'One Core. Total Control. Fleet Dispatching & Back-Office Unified.',
+    currency: 'CAD',
     weekly_start_day: '1',
     timezone: 'America/Toronto',
-    support_email: 'dispatch@veloce.local',
+    support_email: 'info@dpfleetcore.com',
     company_yard: '100 Rue Principale, Montréal, QC',
   });
   const [users, setUsers] = useState<Array<{ id: string; email: string | null; displayName: string; role: string; active: boolean }>>([]);
   const [userFormOpen, setUserFormOpen] = useState(false);
   const [newUser, setNewUser] = useState({ displayName: '', email: '', password: '', role: 'dispatcher' });
+  const [testEmailTo, setTestEmailTo] = useState(user?.email ?? '');
+  const [sendingTest, setSendingTest] = useState(false);
   const [msg, setMsg] = useState('');
 
   const load = () => {
@@ -2017,6 +2021,7 @@ export function AppSettingsBrandingPage() {
         const next = { ...settings };
         for (const item of r.items) next[item.key] = String(item.value ?? '');
         setSettings(next);
+        if (next.currency) setCurrency(next.currency);
       })
       .catch(() => undefined);
     void apiFetch<{ items: typeof users }>('/api/v1/users', { token: accessToken })
@@ -2029,7 +2034,29 @@ export function AppSettingsBrandingPage() {
     if (!accessToken) return;
     const val = key === 'weekly_start_day' ? Number(settings[key]) : settings[key];
     await apiFetch(`/api/v1/app-settings/${key}`, { method: 'PUT', token: accessToken, body: JSON.stringify({ value: val }) });
-    setMsg(`Saved ${key}`);
+    if (key === 'currency' && settings.currency) {
+      setCurrency(settings.currency);
+    }
+    setMsg(fr ? `Enregistré : ${key}` : `Saved ${key}`);
+  }
+
+  async function handleSendTestEmail(e: FormEvent) {
+    e.preventDefault();
+    if (!accessToken || !testEmailTo.trim()) return;
+    setSendingTest(true);
+    setMsg('');
+    try {
+      await apiFetch('/api/v1/app-settings/test-email', {
+        method: 'POST',
+        token: accessToken,
+        body: JSON.stringify({ to: testEmailTo.trim() }),
+      });
+      setMsg(fr ? `Courriel test envoyé depuis info@dpfleetcore.com vers ${testEmailTo.trim()}.` : `Test email sent from info@dpfleetcore.com to ${testEmailTo.trim()}.`);
+    } catch (x) {
+      setMsg(x instanceof ApiClientError ? `${x.code}: ${x.messageKey}` : 'Failed to send test email');
+    } finally {
+      setSendingTest(false);
+    }
   }
 
   async function createUser(e: FormEvent) {
@@ -2092,7 +2119,13 @@ export function AppSettingsBrandingPage() {
             <div key={k} className="flex gap-2 items-end">
               <div className="flex-1">
                 <label className={fieldLabel}>{k}</label>
-                {k === 'weekly_start_day' ? (
+                {k === 'currency' ? (
+                  <select className={fieldSelect} value={v} onChange={(e) => setSettings({ ...settings, [k]: e.target.value })}>
+                    {CURRENCIES.map((c) => (
+                      <option key={c.code} value={c.code}>{c.label}</option>
+                    ))}
+                  </select>
+                ) : k === 'weekly_start_day' ? (
                   <select className={fieldSelect} value={v} onChange={(e) => setSettings({ ...settings, [k]: e.target.value })}>
                     <option value="0">Sunday (0)</option>
                     <option value="1">Monday (1)</option>
@@ -2115,6 +2148,29 @@ export function AppSettingsBrandingPage() {
               <button type="button" onClick={() => void saveSetting(k)} className={primaryBtn}>{fr ? 'Sauver' : 'Save'}</button>
             </div>
           ))}
+        </div>
+        <div className="pt-4 border-t border-[var(--border)] flex flex-wrap items-end justify-between gap-3">
+          <div>
+            <div className="font-bold text-xs">{fr ? 'Courriel système : info@dpfleetcore.com' : 'System Email: info@dpfleetcore.com'}</div>
+            <div className="text-[11px] text-[var(--text-muted)]">
+              {fr
+                ? 'Envoyez un courriel test pour vérifier la livraison SMTP (inscriptions, approbations, accès chauffeurs).'
+                : 'Send a live test email to verify delivery for registrations, approvals, and driver credentials.'}
+            </div>
+          </div>
+          <form onSubmit={handleSendTestEmail} className="flex items-center gap-2 w-full sm:w-auto">
+            <input
+              type="email"
+              required
+              value={testEmailTo}
+              onChange={(e) => setTestEmailTo(e.target.value)}
+              placeholder="recipient@example.com"
+              className={`${fieldInput} sm:w-64`}
+            />
+            <button type="submit" disabled={sendingTest} className={primaryBtn}>
+              {sendingTest ? (fr ? 'Envoi…' : 'Sending…') : fr ? 'Tester' : 'Send Test'}
+            </button>
+          </form>
         </div>
       </div>
 

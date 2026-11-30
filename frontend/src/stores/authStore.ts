@@ -117,12 +117,14 @@ interface AuthState {
   refreshToken: string | null;
   user: AuthUser | null;
   locale: 'fr-CA' | 'en-CA';
+  currency: string;
   dark: boolean;
   fontScale: FontScale;
   setSession: (accessToken: string, user: AuthUser, refreshToken?: string | null) => void;
   updateActiveCompany: (accessToken: string, activeCompany: ActiveCompany) => void;
   clearSession: () => void;
   setLocale: (locale: 'fr-CA' | 'en-CA') => void;
+  setCurrency: (currency: string) => void;
   setFontScale: (scale: FontScale) => void;
   toggleDark: () => void;
 }
@@ -140,6 +142,7 @@ export const useAuthStore = create<AuthState>((set, get) => ({
   refreshToken: initial.refreshToken,
   user: initial.user,
   locale: initialLocale,
+  currency: 'CAD',
   dark: false,
   fontScale: initialFontScale,
   setSession: (accessToken, user, refreshToken) => {
@@ -229,6 +232,7 @@ export const useAuthStore = create<AuthState>((set, get) => ({
       set({ locale });
     }
   },
+  setCurrency: (currency) => set({ currency: (currency || 'CAD').toUpperCase() }),
   setFontScale: (fontScale) => {
     applyFontScale(fontScale);
     set({ fontScale });

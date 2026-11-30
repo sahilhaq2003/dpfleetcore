@@ -52,7 +52,7 @@ interface SidebarCounts {
 }
 
 export function AppShell({ children }: { children: ReactNode }) {
-  const { user, accessToken, clearSession, updateActiveCompany, locale, setLocale, dark, toggleDark, fontScale, setFontScale } = useAuthStore();
+  const { user, accessToken, clearSession, updateActiveCompany, locale, setLocale, setCurrency, dark, toggleDark, fontScale, setFontScale } = useAuthStore();
   const navigate = useNavigate();
   const { pathname } = useLocation();
   const slug = user?.activeCompany?.slug ?? 'veloce-transport';
@@ -69,6 +69,9 @@ export function AppShell({ children }: { children: ReactNode }) {
 
   function refreshShellCounts() {
     if (!accessToken) return;
+    void apiFetch<{ currency: string }>('/api/v1/company/preferences', { token: accessToken })
+      .then((p) => { if (p.currency) setCurrency(p.currency); })
+      .catch(() => undefined);
     void apiFetch<{ unreadCount: number }>('/api/v1/notifications', { token: accessToken })
       .then((r) => setUnread(r.unreadCount))
       .catch(() => undefined);

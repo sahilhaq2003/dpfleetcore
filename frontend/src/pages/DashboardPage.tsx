@@ -5,6 +5,7 @@ import { ResponsiveContainer, BarChart, Bar, XAxis, YAxis, Tooltip } from 'recha
 import { apiFetch } from '../services/api/client.ts';
 import { useLiveRefresh } from '../hooks/useLiveRefresh.ts';
 import { useAuthStore } from '../stores/authStore.ts';
+import { formatMoney } from '../utils/currency.ts';
 import { StatusBadge } from '../components/ui/StatusBadge.tsx';
 
 interface ReportOverview {
@@ -48,7 +49,7 @@ interface AuditEntry {
 }
 
 export function DashboardPage() {
-  const { accessToken, user, locale } = useAuthStore();
+  const { accessToken, user, locale, currency } = useAuthStore();
   const navigate = useNavigate();
   const slug = user?.activeCompany?.slug ?? 'veloce-transport';
   const base = `/app/${slug}`;
@@ -238,7 +239,7 @@ export function DashboardPage() {
           </div>
           <div className="text-2xl font-bold tabular-nums mt-1">{overview?.maintenance.openWorkOrders ?? 0}</div>
           <div className="mt-2 text-[11px] text-[var(--text-muted)] tabular-nums">
-            {overview?.maintenance.totalWorkOrders ?? 0} {isFr ? 'bons' : 'WOs'} · ${overview?.maintenance.totalCostCad ?? 0} CAD
+            {overview?.maintenance.totalWorkOrders ?? 0} {isFr ? 'bons' : 'WOs'} · {formatMoney(overview?.maintenance.totalCostCad ?? 0, currency, 0)} {currency}
           </div>
         </div>
       </div>

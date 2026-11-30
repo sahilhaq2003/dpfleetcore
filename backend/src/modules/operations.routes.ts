@@ -11,6 +11,7 @@ import { AppError } from '../middleware/errorHandler.ts';
 import { canTransitionBill, canTransitionRequest, type BillStatus, type ClientRequestStatus } from '../domain/status/business.ts';
 import { coordinatesFromGoogleMapsUrl, mapsNavigationUrl } from '../domain/map/coordinates.ts';
 import { createNotification, writeAudit } from '../services/audit.ts';
+import { sendTestEmail } from '../services/email.ts';
 import { assignmentsLocked, driverNextStatus, driverPrevStatus, transitionJob, type JobActor, type JobStatus } from '../domain/status/job.ts';
 import { canTransitionWeek, financialPeriodLocked, type WeeklyTimesheetStatus } from '../domain/status/business.ts';
 import { weekStartFor } from '../domain/timesheet/weekly.ts';
@@ -1099,6 +1100,32 @@ operationsRouter.get('/reports/export/bills.csv', requireAuth, requireTenant, re
     res.setHeader('Content-Type', 'text/csv; charset=utf-8');
     res.setHeader('Content-Disposition', 'attachment; filename="veloce-bills-report.csv"');
     res.send(csv);
+  } catch (error) { next(error); }
+});
+
+operationsRouter.get('/company/preferences', requireAuth, requireTenant, async (req, res, next) => {
+  try {
+    const companyId = req.tenant!.companyId;
+    const rows = await prisma.appSetting.findMany({
+      where: { companyId, key: { in: ['currency', 'app_name', 'timezone', 'support_email'] } },
+    });
+    const map = Object.fromEntries(rows.map((r) => [r.key, String(r.value ?? '')]));
+    res.json({
+      currency: map.currency || 'CAD',
+      appName: map.app_name || 'DP FleetCore',
+      timezone: map.timezone || 'America/Toronto',
+      supportEmail: map.support_email || 'info@dpfleetcore.com',
+    });
+  } catch (error) { next(error); }
+});
+
+operationsRouter.post('/app-settings/test-email', requireAuth, requireTenant, requireAbility('settings'), async (req, res, next) => {
+  try {
+    const { to } = z.object({ to: z.string().email().max(254) }).parse(req.body);
+    const company = await prisma.company.findUnique({ where: { id: req.tenant!.companyId }, select: { tradingName: true, legalName: true } });
+    const sent = await sendTestEmail(to, company?.tradingName || company?.legalName || 'DP FleetCore');
+    if (!sent) throw new AppError(502, 'EMAIL_SEND_FAILED', 'email.sendFailed');
+    res.json({ ok: true, from: 'info@dpfleetcore.com', to });
   } catch (error) { next(error); }
 });
 

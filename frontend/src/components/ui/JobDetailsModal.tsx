@@ -16,6 +16,8 @@ import {
 import { apiFetch } from '../../services/api/client.ts';
 import { useLiveRefresh } from '../../hooks/useLiveRefresh.ts';
 import { hasGoogleMapsKey, loadGoogleMaps } from '../../utils/googleMaps.ts';
+import { formatMoney } from '../../utils/currency.ts';
+import { useAuthStore } from '../../stores/authStore.ts';
 import { StatusBadge } from './StatusBadge.tsx';
 
 interface JobDetailsPayload {
@@ -128,6 +130,7 @@ export function JobDetailsModal({
   onEdit?: () => void;
 }) {
   const isFr = locale === 'fr-CA';
+  const currency = useAuthStore((s) => s.currency);
   const [data, setData] = useState<JobDetailsPayload | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -475,7 +478,7 @@ export function JobDetailsModal({
                           {b.billNumber && <span className="font-mono text-[var(--text-muted)]"> (#{b.billNumber})</span>}
                         </div>
                         <div className="font-mono font-semibold shrink-0">
-                          {b.billDate.slice(0, 10)} {b.amount ? `· $${b.amount}` : ''}{b.litres ? ` · ${b.litres} L` : ''}
+                          {b.billDate.slice(0, 10)} {b.amount ? `· ${formatMoney(b.amount, currency)}` : ''}{b.litres ? ` · ${b.litres} L` : ''}
                         </div>
                       </div>
                     ))}

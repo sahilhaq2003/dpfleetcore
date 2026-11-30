@@ -8,6 +8,7 @@ import { requireAuth, requirePlatformAdmin } from '../middleware/auth.ts';
 import { AppError } from '../middleware/errorHandler.ts';
 import { writePlatformAudit } from '../services/audit.ts';
 import { generateSecureToken, sha256Hex } from '../utils/jwt.ts';
+import { sendApplicationApprovedEmail } from '../services/email.ts';
 
 export const platformRouter = Router();
 
@@ -362,13 +363,20 @@ platformRouter.post('/platform/applications/:id/approve', async (req, res, next)
         tx,
       );
 
-      return { company, membership };
+      return { company, membership, ownerEmail, ownerName: `${app.proposedOwnerFirstName} ${app.proposedOwnerLastName}`.trim() };
     });
 
     const activationLink = `${env.APP_URL}/activate-account?token=${activationToken}`;
+    const emailSent = await sendApplicationApprovedEmail({
+      to: result.ownerEmail,
+      ownerName: result.ownerName,
+      companyName: result.company.legalName,
+      activationToken,
+      activationLink,
+    });
     res.status(201).json({
       company: result.company,
-      activationDeliveryStatus: env.SMTP_HOST ? 'QUEUED' : 'ONE_TIME_PORTAL_CLAIM',
+      activationDeliveryStatus: emailSent ? 'SENT' : 'ONE_TIME_PORTAL_CLAIM',
       activationToken,
       activationLink,
     });
@@ -449,12 +457,21 @@ platformRouter.post('/platform/applications/:id/reissue-activation', async (req,
         tx,
       );
 
-      return { company };
+      return { company, ownerEmail, ownerName: `${app.proposedOwnerFirstName} ${app.proposedOwnerLastName}`.trim() };
     });
 
     const activationLink = `${env.APP_URL}/activate-account?token=${activationToken}`;
+    const emailSent = await sendApplicationApprovedEmail({
+      to: result.ownerEmail,
+      ownerName: result.ownerName,
+      companyName: result.company.legalName,
+      activationToken,
+      activationLink,
+      reissued: true,
+    });
     res.json({
       company: result.company,
+      activationDeliveryStatus: emailSent ? 'SENT' : 'ONE_TIME_PORTAL_CLAIM',
       activationToken,
       activationLink,
     });
