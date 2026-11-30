@@ -1,11 +1,15 @@
+import { createRequire } from 'node:module';
 import type { Prisma } from '@prisma/client';
 import type { Server as SocketIOServer } from 'socket.io';
-import webpush from 'web-push';
+import type WebPushLib from 'web-push';
 import { ulid } from 'ulid';
 import { prisma } from '../config/prisma.ts';
 import { env } from '../config/env.ts';
 import { verifyAccessToken } from '../utils/jwt.ts';
 import { sendEmail } from './email.ts';
+
+const require = createRequire(import.meta.url);
+const webpush = require('web-push') as typeof WebPushLib;
 
 export interface StoredPushSubscription {
   endpoint: string;

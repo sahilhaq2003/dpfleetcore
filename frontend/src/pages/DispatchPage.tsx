@@ -350,7 +350,7 @@ export function DispatchPage() {
   });
 
   const activeScheduleJobs = jobs.filter(
-    (j) => !['cancelled', 'closed'].includes(j.status) && j.id !== editJob?.id,
+    (j) => !['completed', 'approved', 'cancelled', 'closed'].includes(j.status) && j.id !== editJob?.id,
   );
   const timesOverlap = (aStart: string, aEnd: string, bStart: string, bEnd: string) =>
     Boolean(aStart && aEnd && bStart && bEnd) && aStart < bEnd && bStart < aEnd;
@@ -395,8 +395,6 @@ export function DispatchPage() {
     if (['requested', 'scheduled', 'assigned'].includes(job.status)) {
       out.push({ label: isFr ? 'Annuler' : 'Cancel', to: 'cancelled', tone: 'danger' });
     }
-    if (job.status === 'completed') out.push({ label: isFr ? 'Approuver' : 'Approve', to: 'approved', tone: 'success' });
-    if (job.status === 'approved') out.push({ label: isFr ? 'Fermer' : 'Close', to: 'closed', tone: 'success' });
     return out;
   }
 

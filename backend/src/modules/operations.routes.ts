@@ -279,6 +279,9 @@ operationsRouter.post('/jobs/:id/status', requireAuth, requireTenant, async (req
     if (!current) throw new AppError(404, 'JOB_NOT_FOUND', 'job.notFound');
     if (current.lockVersion !== body.lockVersion) throw new AppError(409, 'STALE_JOB', 'job.staleVersion');
     const from = toPublicJobStatus(current.status);
+    if (from === 'completed' && body.status === 'approved') {
+      throw new AppError(409, 'ALREADY_COMPLETED', 'job.alreadyCompleted');
+    }
     const actor = actorFor(req.principal!.veloceRole, from);
     if (actor === 'driver' && current.assignedDriverId !== req.principal!.driverId) throw new AppError(403, 'JOB_NOT_ASSIGNED', 'job.notAssigned');
     const result = transitionJob(from, body.status, actor, body.overrideReason);
@@ -322,7 +325,7 @@ operationsRouter.post('/jobs/:id/status', requireAuth, requireTenant, async (req
       const count = await tx.job.updateMany({ where: { id: jobId, companyId: req.tenant!.companyId, lockVersion: body.lockVersion }, data: { status: JOB_STATUS_DB[body.status], ...runtime, lockVersion: { increment: 1 } } });
       if (count.count !== 1) throw new AppError(409, 'STALE_JOB', 'job.staleVersion');
       await tx.jobStatusLog.create({ data: { id: ulid(), jobId, userId: req.principal!.userId, oldStatus: from, newStatus: body.status, notes: result.override ? `${body.overrideReason}: ${body.note ?? ''}` : body.note } });
-      if (['closed', 'cancelled'].includes(body.status)) {
+      if (['completed', 'closed', 'cancelled'].includes(body.status)) {
         if (current.assignedDriverId) await tx.driver.update({ where: { id: current.assignedDriverId }, data: { status: 'available' } });
         if (current.assignedVehicleId) await tx.truck.update({ where: { id: current.assignedVehicleId }, data: { status: 'AVAILABLE' } });
       }
