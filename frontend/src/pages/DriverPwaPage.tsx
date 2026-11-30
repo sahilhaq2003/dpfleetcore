@@ -1518,10 +1518,10 @@ export function DriverPwaPage({ standalone = false }: { standalone?: boolean }) 
         {/* Fixed Floating Bottom Pill Navigation Bar (hidden while iOS/Android keyboard is open so it never floats above the keyboard) */}
         {!keyboardOpen && (
         <div
-          className="fixed bottom-0 inset-x-0 z-30 flex justify-center px-4 pt-1 pointer-events-none"
-          style={{ paddingBottom: 'calc(env(safe-area-inset-bottom, 0px) + 5px)' }}
+          className="fixed bottom-0 inset-x-0 z-30 flex justify-center px-3 pt-0 pointer-events-none"
+          style={{ paddingBottom: 'max(6px, calc(env(safe-area-inset-bottom, 0px) * 0.4))' }}
         >
-          <nav className="pointer-events-auto w-full max-w-md rounded-full bg-[#0F172A]/95 backdrop-blur-md border border-white/15 shadow-[0_12px_36px_rgba(15,23,42,0.35)] p-1.5 grid grid-cols-4 gap-1">
+          <nav className="pointer-events-auto w-full max-w-md rounded-full bg-[#0F172A]/95 backdrop-blur-md border border-white/15 shadow-[0_12px_36px_rgba(15,23,42,0.35)] p-1 grid grid-cols-4 gap-1">
             {[
               { id: 'jobs' as const, icon: Truck, label: isFr ? 'Travaux' : 'Jobs' },
               { id: 'bills' as const, icon: Receipt, label: isFr ? 'Factures' : 'Bills' },
@@ -1534,7 +1534,7 @@ export function DriverPwaPage({ standalone = false }: { standalone?: boolean }) 
                   key={t.id}
                   type="button"
                   onClick={() => setTab(t.id)}
-                  className={`relative py-2.5 rounded-full flex flex-col items-center justify-center gap-0.5 text-[11px] font-semibold cursor-pointer transition-colors ${
+                  className={`relative py-2 rounded-full flex flex-col items-center justify-center gap-0.5 text-[11px] font-semibold cursor-pointer transition-colors ${
                     active ? 'text-zinc-900' : 'text-zinc-300'
                   }`}
                 >
