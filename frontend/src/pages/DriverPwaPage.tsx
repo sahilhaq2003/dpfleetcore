@@ -668,12 +668,12 @@ export function DriverPwaPage({ standalone = false }: { standalone?: boolean }) 
   const currentWeekHours = sheets[0] ? (sheets[0].totalNetWorkSec / 3600).toFixed(1) : '0.0';
 
   return (
-    <div className="min-h-screen bg-[#E9ECEF] flex justify-center">
-      {/* Native Mobile App Container */}
-      <div className="w-full max-w-md min-h-screen bg-[#F8FAFC] text-[#0F172A] flex flex-col relative shadow-2xl">
-        {/* Fixed Mobile App Top Bar (Deep Royal Navy with iOS Safe-Area Top Inset) */}
+    <div className="fixed inset-0 overflow-hidden bg-[#E9ECEF] flex justify-center">
+      {/* Native Mobile App Container (Top header locked, only middle content scrolls) */}
+      <div className="w-full max-w-md h-full overflow-hidden bg-[#F8FAFC] text-[#0F172A] flex flex-col relative shadow-2xl">
+        {/* Locked Mobile App Top Bar (Deep Royal Navy with iOS Safe-Area Top Inset) */}
         <header
-          className="sticky top-0 z-30 bg-[#0F172A] text-white px-4 pb-4 rounded-b-3xl shadow-md"
+          className="shrink-0 z-30 bg-[#0F172A] text-white px-4 pb-4 rounded-b-3xl shadow-md"
           style={{ paddingTop: 'calc(env(safe-area-inset-top, 0px) + 14px)' }}
         >
           <div className="flex items-center justify-between gap-2">
@@ -747,8 +747,8 @@ export function DriverPwaPage({ standalone = false }: { standalone?: boolean }) 
           </div>
         </header>
 
-        {/* Scrollable Content */}
-        <main className="flex-1 px-4 pt-4 pb-36 space-y-4 overflow-y-auto no-scrollbar">
+        {/* Scrollable Middle Content */}
+        <main className="flex-1 min-h-0 px-4 pt-4 pb-36 space-y-4 overflow-y-auto overscroll-y-contain no-scrollbar">
           <AnimatePresence>
             {toast && (
               <motion.div
