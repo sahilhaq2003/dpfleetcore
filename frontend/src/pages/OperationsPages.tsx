@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import maplibregl from 'maplibre-gl';
 import 'maplibre-gl/dist/maplibre-gl.css';
-import { Download, Printer, ExternalLink, Upload, CheckCircle2, FileText, ShieldCheck, Users, LogOut, Globe, Truck } from 'lucide-react';
+import { Download, Printer, ExternalLink, Upload, CheckCircle2, FileText, ShieldCheck, Users, LogOut, Globe, Truck, Eye, X, Loader2 } from 'lucide-react';
 import { apiFetch, ApiClientError } from '../services/api/client.ts';
 import { useLiveRefresh } from '../hooks/useLiveRefresh.ts';
 import { useAuthStore } from '../stores/authStore.ts';
@@ -341,17 +341,23 @@ interface BillItem {
 }
 
 export function BillsPage({ category }: { category: 'job' | 'gas' | 'other' }) {
-  const { accessToken, user, locale } = useAuthStore();
+  const { accessToken, locale } = useAuthStore();
   const fr = locale === 'fr-CA';
-  const canOverride = Boolean(user?.abilities?.includes('override_financial_records'));
   const [items, setItems] = useState<BillItem[]>([]);
   const [jobs, setJobs] = useState<Array<{ id: string; jobNumber: string; title: string | null }>>([]);
   const [drivers, setDrivers] = useState<Array<{ id: string; fullName: string }>>([]);
   const [trucks, setTrucks] = useState<Array<{ id: string; unitNumber: string; plate: string }>>([]);
   const [formOpen, setFormOpen] = useState(false);
-  const [statusFilter, setStatusFilter] = useState('');
+  const [searchQ, setSearchQ] = useState('');
   const [file, setFile] = useState<File | null>(null);
   const [error, setError] = useState('');
+  const [docPreview, setDocPreview] = useState<{
+    bill: BillItem;
+    url: string | null;
+    mime: string;
+    loading: boolean;
+    error?: string;
+  } | null>(null);
   const [form, setForm] = useState({
     jobId: '',
     driverId: '',
@@ -444,38 +450,59 @@ export function BillsPage({ category }: { category: 'job' | 'gas' | 'other' }) {
     }
   }
 
-  async function review(id: string, action: 'approve' | 'reject' | 'reopen') {
+  function closePreview() {
+    setDocPreview((cur) => {
+      if (cur?.url) URL.revokeObjectURL(cur.url);
+      return null;
+    });
+  }
+
+  useEffect(() => {
+    if (!docPreview) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') closePreview();
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [Boolean(docPreview)]);
+
+  async function viewReceipt(bill: BillItem) {
     if (!accessToken) return;
-    const reason = action === 'approve' ? null : window.prompt(fr ? 'Raison obligatoire :' : 'Reason (required):');
-    if (action !== 'approve' && !reason) return;
+    setDocPreview((cur) => {
+      if (cur?.url) URL.revokeObjectURL(cur.url);
+      return { bill, url: null, mime: '', loading: true };
+    });
     try {
-      await apiFetch(`/api/v1/bills/${id}/${action}`, { method: 'POST', token: accessToken, body: JSON.stringify({ reason }) });
-      load();
-    } catch (x) {
-      setError(x instanceof ApiClientError ? `${x.code}: ${x.messageKey}` : 'Action failed');
+      const res = await fetch(`${apiBase}/api/v1/bills/${bill.id}/file`, {
+        credentials: 'include',
+        headers: { Authorization: `Bearer ${accessToken}` },
+      });
+      if (!res.ok) {
+        setDocPreview({ bill, url: null, mime: '', loading: false, error: fr ? 'Impossible de charger le document.' : 'Could not load document.' });
+        return;
+      }
+      const blob = await res.blob();
+      const url = URL.createObjectURL(blob);
+      setDocPreview({ bill, url, mime: blob.type || res.headers.get('content-type') || '', loading: false });
+    } catch {
+      setDocPreview({ bill, url: null, mime: '', loading: false, error: fr ? 'Erreur réseau lors du chargement.' : 'Network error loading document.' });
     }
   }
 
-  async function viewReceipt(billId: string) {
-    if (!accessToken) return;
-    const res = await fetch(`${apiBase}/api/v1/bills/${billId}/file`, {
-      credentials: 'include',
-      headers: { Authorization: `Bearer ${accessToken}` },
-    });
-    if (!res.ok) return;
-    const blob = await res.blob();
-    const url = URL.createObjectURL(blob);
-    window.open(url, '_blank', 'noopener,noreferrer');
-  }
-
   const totalAmount = items.reduce((s, b) => s + Number(b.amount ?? 0), 0);
-  const filtered = items.filter((b) => !statusFilter || b.status === statusFilter);
+  const totalLitres = items.reduce((s, b) => s + Number(b.litres ?? 0), 0);
+  const withReceiptCount = items.filter((b) => Boolean(b.filePath)).length;
+  const filtered = items.filter((b) => {
+    const q = searchQ.trim().toLowerCase();
+    if (!q) return true;
+    return `${b.billDate} ${b.billType} ${b.vendor ?? ''} ${b.billNumber ?? ''} ${b.amount ?? ''}`.toLowerCase().includes(q);
+  });
 
   return (
     <div className="space-y-5 max-w-7xl mx-auto">
       <PageHeader
         title={category === 'job' ? (fr ? 'Factures de travail' : 'Job Bills') : category === 'gas' ? (fr ? 'Factures de carburant' : 'Gas Bills') : fr ? 'Autres factures' : 'Other Bills'}
-        subtitle={fr ? 'Vérification, approbation/rejet avec journal d’audit et pièces jointes sécurisées.' : 'Audit-logged bill review with secure receipt attachments and financial lock protection.'}
+        subtitle={fr ? 'Registre des factures et pièces jointes (reçus consultables en aperçu).' : 'Recorded bills with instant in-app receipt document viewer.'}
         actionLabel={fr ? 'Nouvelle facture' : 'Record Bill'}
         formOpen={formOpen}
         onToggleForm={() => setFormOpen((v) => !v)}
@@ -483,9 +510,11 @@ export function BillsPage({ category }: { category: 'job' | 'gas' | 'other' }) {
 
       <KpiStrip
         items={[
-          { label: fr ? 'Total factures' : 'Total Bills', value: items.length },
-          { label: fr ? 'En attente' : 'Submitted', value: items.filter((b) => b.status === 'submitted').length },
-          { label: fr ? 'Approuvées' : 'Approved', value: items.filter((b) => b.status === 'approved').length },
+          { label: fr ? 'Total dossiers' : 'Total Records', value: items.length },
+          { label: fr ? 'Avec reçu' : 'With Document', value: withReceiptCount },
+          category === 'gas'
+            ? { label: fr ? 'Total litres' : 'Total Litres', value: `${totalLitres.toFixed(1)} L` }
+            : { label: fr ? 'Dernière date' : 'Latest Record', value: items[0]?.billDate?.slice(0, 10) ?? '—' },
           { label: fr ? 'Montant total' : 'Total Amount', value: `$${totalAmount.toFixed(2)}` },
         ]}
       />
@@ -604,14 +633,14 @@ export function BillsPage({ category }: { category: 'job' | 'gas' | 'other' }) {
       {error && <p className="text-xs text-red-600">{error}</p>}
 
       <div className="rounded-2xl border border-[var(--border)] bg-[var(--surface)] overflow-hidden shadow-2xs">
-        <div className="p-3.5 border-b border-[var(--border)] flex items-center justify-between">
-          <select value={statusFilter} onChange={(e) => setStatusFilter(e.target.value)} className={`${fieldSelect} w-auto min-w-[160px]`}>
-            <option value="">{fr ? 'Tous les statuts' : 'All statuses'}</option>
-            <option value="submitted">submitted</option>
-            <option value="approved">approved</option>
-            <option value="rejected">rejected</option>
-          </select>
-          <span className="text-xs text-[var(--text-muted)]">{filtered.length} {fr ? 'factures' : 'bills'}</span>
+        <div className="p-3.5 border-b border-[var(--border)] flex flex-wrap items-center justify-between gap-2">
+          <input
+            value={searchQ}
+            onChange={(e) => setSearchQ(e.target.value)}
+            placeholder={fr ? 'Rechercher par fournisseur, #, date…' : 'Search vendor, bill #, date…'}
+            className={`${fieldInput} w-full sm:w-64`}
+          />
+          <span className="text-xs text-[var(--text-muted)]">{filtered.length} {fr ? 'dossiers' : 'records'}</span>
         </div>
         <div className="overflow-x-auto">
           <table className="w-full text-xs">
@@ -622,48 +651,137 @@ export function BillsPage({ category }: { category: 'job' | 'gas' | 'other' }) {
                 <th className="p-3 font-semibold">{fr ? 'Fournisseur' : 'Vendor'}</th>
                 <th className="p-3 font-semibold">#</th>
                 <th className="p-3 font-semibold">{fr ? 'Montant / Qté' : 'Amount / Qty'}</th>
-                <th className="p-3 font-semibold">Status</th>
-                <th className="p-3 text-right font-semibold">Actions</th>
+                <th className="p-3 text-right font-semibold">{fr ? 'Document' : 'Document'}</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-[var(--border)]">
               {filtered.map((item) => (
                 <tr key={item.id} className="hover:bg-[var(--bg)]/40">
-                  <td className="p-3 font-mono">{item.billDate.slice(0, 10)}</td>
+                  <td className="p-3 font-mono whitespace-nowrap">{item.billDate.slice(0, 10)}</td>
                   <td className="p-3">{item.billType}</td>
                   <td className="p-3">{item.vendor ?? '—'}</td>
                   <td className="p-3 font-mono">{item.billNumber ?? '—'}</td>
-                  <td className="p-3 font-mono">
+                  <td className="p-3 font-mono whitespace-nowrap">
                     {item.amount ? `$${item.amount}` : '—'}
                     {item.litres ? ` · ${item.litres} L` : ''}
                     {item.quantityValue ? ` · ${item.quantityValue} ${item.quantityUnit ?? ''}` : ''}
                   </td>
-                  <td className="p-3">
-                    <StatusBadge status={(item.status ?? 'submitted').toUpperCase()} locale={locale} />
-                    {item.rejectionReason && <div className="text-[10px] text-red-600 mt-0.5">{item.rejectionReason}</div>}
-                  </td>
-                  <td className="p-3 text-right space-x-1.5 whitespace-nowrap">
-                    {item.filePath && (
-                      <button type="button" onClick={() => void viewReceipt(item.id)} className="px-2.5 py-1 rounded-lg border border-[var(--border)] cursor-pointer">
-                        <FileText className="h-3 w-3 inline mr-1" />{fr ? 'Reçu' : 'File'}
+                  <td className="p-3 text-right whitespace-nowrap">
+                    {item.filePath ? (
+                      <button
+                        type="button"
+                        onClick={() => void viewReceipt(item)}
+                        className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#2563EB] hover:bg-[#1D4ED8] text-white font-semibold cursor-pointer shadow-2xs"
+                      >
+                        <Eye className="h-3.5 w-3.5" />
+                        <span>{fr ? 'Voir document' : 'View Document'}</span>
                       </button>
-                    )}
-                    {item.status === 'submitted' && (
-                      <>
-                        <button type="button" onClick={() => void review(item.id, 'approve')} className="px-2.5 py-1 rounded-lg bg-emerald-600 text-white cursor-pointer">{fr ? 'Approuver' : 'Approve'}</button>
-                        <button type="button" onClick={() => void review(item.id, 'reject')} className="px-2.5 py-1 rounded-lg border border-red-300 text-red-600 cursor-pointer">{fr ? 'Rejeter' : 'Reject'}</button>
-                      </>
-                    )}
-                    {item.status !== 'submitted' && canOverride && (
-                      <button type="button" onClick={() => void review(item.id, 'reopen')} className="px-2.5 py-1 rounded-lg border border-amber-400 text-amber-600 cursor-pointer">Override Reopen</button>
+                    ) : (
+                      <span className="text-[var(--text-muted)]">—</span>
                     )}
                   </td>
                 </tr>
               ))}
+              {filtered.length === 0 && (
+                <tr>
+                  <td colSpan={6} className="p-8 text-center text-[var(--text-muted)]">
+                    {fr ? 'Aucun dossier trouvé.' : 'No bill records found.'}
+                  </td>
+                </tr>
+              )}
             </tbody>
           </table>
         </div>
       </div>
+
+      {/* Document Viewer Popup Modal */}
+      {docPreview && (
+        <div
+          className="fixed inset-0 z-50 bg-slate-950/70 backdrop-blur-[2px] flex items-center justify-center p-3 sm:p-6"
+          onClick={closePreview}
+        >
+          <div
+            className="w-full max-w-3xl max-h-[90dvh] rounded-2xl border border-[var(--border)] bg-[var(--surface)] shadow-2xl flex flex-col overflow-hidden"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="px-4 py-3 border-b border-[var(--border)] flex items-center justify-between gap-3 bg-[var(--bg)]/60">
+              <div className="min-w-0">
+                <div className="text-sm font-bold truncate flex items-center gap-2">
+                  <FileText className="h-4 w-4 text-[#2563EB] shrink-0" />
+                  <span>
+                    {docPreview.bill.billNumber ? `#${docPreview.bill.billNumber}` : (fr ? 'Reçu' : 'Bill Receipt')}
+                    {' · '}
+                    {docPreview.bill.billDate.slice(0, 10)}
+                    {docPreview.bill.amount ? ` · $${docPreview.bill.amount}` : ''}
+                  </span>
+                </div>
+                {docPreview.bill.vendor && (
+                  <div className="text-[11px] text-[var(--text-muted)] truncate">{docPreview.bill.vendor}</div>
+                )}
+              </div>
+              <div className="flex items-center gap-2 shrink-0">
+                {docPreview.url && (
+                  <a
+                    href={docPreview.url}
+                    download={`bill-${docPreview.bill.billNumber || docPreview.bill.id}`}
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-[var(--border)] bg-[var(--surface)] text-xs font-semibold hover:bg-[var(--bg)]"
+                  >
+                    <Download className="h-3.5 w-3.5" />
+                    <span className="hidden sm:inline">{fr ? 'Télécharger' : 'Download'}</span>
+                  </a>
+                )}
+                <button
+                  type="button"
+                  onClick={closePreview}
+                  className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-[#0F172A] text-white text-xs font-semibold hover:bg-slate-800 cursor-pointer"
+                >
+                  <X className="h-3.5 w-3.5" />
+                  <span>{fr ? 'Fermer' : 'Close'}</span>
+                </button>
+              </div>
+            </div>
+
+            <div className="flex-1 overflow-auto p-3 sm:p-4 bg-slate-100/70 dark:bg-slate-950/40 flex items-center justify-center min-h-[260px]">
+              {docPreview.loading ? (
+                <div className="flex flex-col items-center gap-2 text-xs text-[var(--text-muted)] py-12">
+                  <Loader2 className="h-6 w-6 animate-spin text-[#2563EB]" />
+                  <span>{fr ? 'Chargement du document…' : 'Loading document…'}</span>
+                </div>
+              ) : docPreview.error ? (
+                <div className="text-xs text-red-600 font-medium py-10">{docPreview.error}</div>
+              ) : docPreview.url && docPreview.mime.startsWith('image/') ? (
+                <img
+                  src={docPreview.url}
+                  alt={docPreview.bill.billNumber || 'Receipt'}
+                  className="max-h-[72dvh] max-w-full rounded-xl object-contain shadow-sm bg-white"
+                />
+              ) : docPreview.url && docPreview.mime.includes('pdf') ? (
+                <iframe
+                  src={docPreview.url}
+                  title="Bill Document PDF"
+                  className="w-full h-[72dvh] rounded-xl border border-[var(--border)] bg-white"
+                />
+              ) : docPreview.url ? (
+                <div className="text-center space-y-3 py-10">
+                  <FileText className="h-10 w-10 mx-auto text-[var(--text-muted)]" />
+                  <p className="text-xs text-[var(--text-muted)]">
+                    {fr ? 'Aperçu direct non pris en charge pour ce format.' : 'Inline preview is not supported for this file format.'}
+                  </p>
+                  <a
+                    href={docPreview.url}
+                    target="_blank"
+                    rel="noreferrer"
+                    className={primaryBtn}
+                  >
+                    <ExternalLink className="h-3.5 w-3.5" />
+                    <span>{fr ? 'Ouvrir le fichier' : 'Open File'}</span>
+                  </a>
+                </div>
+              ) : null}
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

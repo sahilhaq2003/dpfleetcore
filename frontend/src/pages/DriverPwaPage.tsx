@@ -23,6 +23,8 @@ import {
   Download,
   Smartphone,
   Share,
+  Image as ImageIcon,
+  X,
 } from 'lucide-react';
 import { apiFetch, ApiClientError } from '../services/api/client.ts';
 import { useLiveRefresh } from '../hooks/useLiveRefresh.ts';
@@ -851,11 +853,47 @@ export function DriverPwaPage({ standalone = false }: { standalone?: boolean }) 
                       <input value={vendor} onChange={(e) => setVendor(e.target.value)} className={mobileInput} />
                     </div>
 
-                    <label className="flex items-center justify-center gap-2 rounded-2xl border-2 border-dashed border-zinc-300 bg-zinc-50 py-3.5 px-4 text-xs font-semibold text-zinc-700 cursor-pointer">
-                      <Camera className="h-4 w-4" />
-                      <span className="truncate">{billFile ? billFile.name : isFr ? 'Prendre photo / Joindre PDF' : 'Take Photo / Attach PDF'}</span>
-                      <input type="file" accept="image/*,application/pdf" capture="environment" className="hidden" onChange={(e) => setBillFile(e.target.files?.[0] ?? null)} />
-                    </label>
+                    <div className="space-y-2">
+                      <label className="block text-xs font-semibold text-zinc-600">
+                        {isFr ? 'Reçu (Caméra ou Galerie / PDF)' : 'Receipt (Camera or Gallery / PDF)'}
+                      </label>
+                      <div className="grid grid-cols-2 gap-2">
+                        <label className="flex items-center justify-center gap-1.5 rounded-2xl border-2 border-dashed border-zinc-300 bg-zinc-50 hover:bg-zinc-100 py-3 px-3 text-xs font-semibold text-zinc-800 cursor-pointer">
+                          <Camera className="h-4 w-4 text-[#2563EB] shrink-0" />
+                          <span>{isFr ? 'Caméra' : 'Take Photo'}</span>
+                          <input
+                            type="file"
+                            accept="image/*"
+                            capture="environment"
+                            className="hidden"
+                            onChange={(e) => setBillFile(e.target.files?.[0] ?? null)}
+                          />
+                        </label>
+                        <label className="flex items-center justify-center gap-1.5 rounded-2xl border-2 border-dashed border-zinc-300 bg-zinc-50 hover:bg-zinc-100 py-3 px-3 text-xs font-semibold text-zinc-800 cursor-pointer">
+                          <ImageIcon className="h-4 w-4 text-[#2563EB] shrink-0" />
+                          <span>{isFr ? 'Galerie / PDF' : 'Gallery / PDF'}</span>
+                          <input
+                            type="file"
+                            accept="image/*,application/pdf"
+                            className="hidden"
+                            onChange={(e) => setBillFile(e.target.files?.[0] ?? null)}
+                          />
+                        </label>
+                      </div>
+                      {billFile && (
+                        <div className="flex items-center justify-between gap-2 rounded-xl border border-emerald-200 bg-emerald-50 px-3 py-2 text-xs text-emerald-800">
+                          <span className="truncate font-medium">{billFile.name}</span>
+                          <button
+                            type="button"
+                            onClick={() => setBillFile(null)}
+                            aria-label="Remove file"
+                            className="p-1 rounded-lg hover:bg-emerald-100 text-emerald-700 cursor-pointer shrink-0"
+                          >
+                            <X className="h-3.5 w-3.5" />
+                          </button>
+                        </div>
+                      )}
+                    </div>
 
                     <button type="submit" className="w-full h-13 rounded-2xl bg-[#2563EB] hover:bg-[#1D4ED8] text-white text-sm font-bold cursor-pointer shadow">
                       {isFr ? 'Envoyer la facture' : 'Submit Bill'}
