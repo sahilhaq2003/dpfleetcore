@@ -1,3 +1,4 @@
+import { createHmac, randomInt, timingSafeEqual } from 'node:crypto';
 import { Router } from 'express';
 import { CompanyStatus, Locale } from '@prisma/client';
 import argon2 from 'argon2';
@@ -10,6 +11,7 @@ import { mapCompanyRoleToDomainRoles, mapCompanyRoleToVeloceRole, requireAuth } 
 import { ROLE_ABILITIES } from '../domain/rbac/abilities.ts';
 import { AppError } from '../middleware/errorHandler.ts';
 import { writeAudit, writePlatformAudit } from '../services/audit.ts';
+import { sendPasswordResetOtpEmail } from '../services/email.ts';
 import { generateRefreshToken, sha256Hex, signAccessToken } from '../utils/jwt.ts';
 
 export const authRouter = Router();
@@ -548,6 +550,231 @@ authRouter.patch('/users/me/preferences', requireAuth, async (req, res, next) =>
       timeZone: pref.timeZone,
       theme: pref.theme,
     });
+  } catch (err) {
+    next(err);
+  }
+});
+
+// ── Forgot Password (6-digit Email OTP from info@dpfleetcore.com) ─────────
+const OTP_EXPIRY_MINUTES = 10;
+const OTP_COOLDOWN_MS = 30_000;
+const OTP_MAX_ATTEMPTS = 5;
+
+interface ResetTokenPayload {
+  sub: string;
+  cid: string;
+  purpose: 'PASSWORD_RESET';
+  exp: number;
+}
+
+function signPasswordResetToken(userId: string, challengeId: string): string {
+  const payload: ResetTokenPayload = {
+    sub: userId,
+    cid: challengeId,
+    purpose: 'PASSWORD_RESET',
+    exp: Math.floor(Date.now() / 1000) + OTP_EXPIRY_MINUTES * 60,
+  };
+  const body = Buffer.from(JSON.stringify(payload)).toString('base64url');
+  const sig = createHmac('sha256', env.AUTH_SECRET).update(`pwdreset.${body}`).digest('base64url');
+  return `${body}.${sig}`;
+}
+
+function verifyPasswordResetToken(token: string): ResetTokenPayload | null {
+  const parts = token.split('.');
+  if (parts.length !== 2) return null;
+  const [body, sig] = parts as [string, string];
+  const expected = createHmac('sha256', env.AUTH_SECRET).update(`pwdreset.${body}`).digest('base64url');
+  const a = Buffer.from(sig);
+  const b = Buffer.from(expected);
+  if (a.length !== b.length || !timingSafeEqual(a, b)) return null;
+  try {
+    const parsed = JSON.parse(Buffer.from(body, 'base64url').toString('utf8')) as ResetTokenPayload;
+    if (parsed.purpose !== 'PASSWORD_RESET' || typeof parsed.exp !== 'number') return null;
+    if (parsed.exp < Math.floor(Date.now() / 1000)) return null;
+    return parsed;
+  } catch {
+    return null;
+  }
+}
+
+const forgotRequestSchema = z.object({
+  email: z.string().trim().email().max(254),
+});
+
+const forgotVerifySchema = z.object({
+  email: z.string().trim().email().max(254),
+  otp: z.string().trim().regex(/^\d{6}$/, 'OTP must be a 6-digit code'),
+});
+
+const forgotResetSchema = z
+  .object({
+    resetToken: z.string().min(10),
+    newPassword: z.string().min(8, 'Password must be at least 8 characters').max(128),
+    confirmPassword: z.string().min(8).max(128),
+  })
+  .refine((d) => d.newPassword === d.confirmPassword, {
+    message: 'Passwords do not match',
+    path: ['confirmPassword'],
+  });
+
+authRouter.post('/auth/forgot-password/request', async (req, res, next) => {
+  try {
+    const { email } = forgotRequestSchema.parse(req.body);
+    const normalized = email.toLowerCase();
+    const user = await prisma.user.findUnique({
+      where: { email: normalized },
+      select: { id: true, email: true, displayName: true, active: true },
+    });
+
+    // Always respond 200 for unknown emails to prevent account enumeration
+    if (!user || !user.active || !user.email) {
+      res.json({ ok: true, expiresInMinutes: OTP_EXPIRY_MINUTES });
+      return;
+    }
+
+    // Rate-limit resend within 30 seconds
+    const recent = await prisma.otpChallenge.findFirst({
+      where: {
+        userId: user.id,
+        purpose: 'PASSWORD_RESET',
+        consumedAt: null,
+        createdAt: { gt: new Date(Date.now() - OTP_COOLDOWN_MS) },
+      },
+      orderBy: { createdAt: 'desc' },
+    });
+    if (recent) {
+      throw new AppError(429, 'OTP_COOLDOWN', 'auth.otpCooldown');
+    }
+
+    // Expire any previous unconsumed password reset challenges
+    await prisma.otpChallenge.updateMany({
+      where: { userId: user.id, purpose: 'PASSWORD_RESET', consumedAt: null },
+      data: { consumedAt: new Date() },
+    });
+
+    const otp = String(randomInt(100000, 1000000));
+    const codeHash = sha256Hex(`${user.id}:${otp}`);
+    const expiresAt = new Date(Date.now() + OTP_EXPIRY_MINUTES * 60_000);
+
+    const challenge = await prisma.otpChallenge.create({
+      data: {
+        id: ulid(),
+        userId: user.id,
+        purpose: 'PASSWORD_RESET',
+        codeHash,
+        attempts: 0,
+        expiresAt,
+      },
+    });
+
+    const sent = await sendPasswordResetOtpEmail({
+      to: user.email,
+      displayName: user.displayName,
+      otp,
+      expiresMinutes: OTP_EXPIRY_MINUTES,
+    });
+    if (!sent) {
+      await prisma.otpChallenge.update({ where: { id: challenge.id }, data: { consumedAt: new Date() } }).catch(() => undefined);
+      throw new AppError(503, 'EMAIL_DELIVERY_FAILED', 'auth.emailDeliveryFailed');
+    }
+
+    res.json({ ok: true, expiresInMinutes: OTP_EXPIRY_MINUTES });
+  } catch (err) {
+    next(err);
+  }
+});
+
+authRouter.post('/auth/forgot-password/verify', async (req, res, next) => {
+  try {
+    const { email, otp } = forgotVerifySchema.parse(req.body);
+    const user = await prisma.user.findUnique({
+      where: { email: email.toLowerCase() },
+      select: { id: true, active: true },
+    });
+    if (!user || !user.active) {
+      throw new AppError(400, 'INVALID_OTP', 'auth.invalidOtp');
+    }
+
+    const challenge = await prisma.otpChallenge.findFirst({
+      where: {
+        userId: user.id,
+        purpose: 'PASSWORD_RESET',
+        consumedAt: null,
+        expiresAt: { gt: new Date() },
+      },
+      orderBy: { createdAt: 'desc' },
+    });
+    if (!challenge) {
+      throw new AppError(400, 'OTP_EXPIRED', 'auth.otpExpired');
+    }
+    if (challenge.attempts >= OTP_MAX_ATTEMPTS) {
+      await prisma.otpChallenge.update({ where: { id: challenge.id }, data: { consumedAt: new Date() } });
+      throw new AppError(429, 'OTP_TOO_MANY_ATTEMPTS', 'auth.otpTooManyAttempts');
+    }
+
+    const expectedHash = sha256Hex(`${user.id}:${otp}`);
+    const a = Buffer.from(challenge.codeHash);
+    const b = Buffer.from(expectedHash);
+    const matched = a.length === b.length && timingSafeEqual(a, b);
+    if (!matched) {
+      const nextAttempts = challenge.attempts + 1;
+      await prisma.otpChallenge.update({
+        where: { id: challenge.id },
+        data: {
+          attempts: nextAttempts,
+          ...(nextAttempts >= OTP_MAX_ATTEMPTS ? { consumedAt: new Date() } : {}),
+        },
+      });
+      throw new AppError(400, 'INVALID_OTP', 'auth.invalidOtp', {
+        remainingAttempts: Math.max(0, OTP_MAX_ATTEMPTS - nextAttempts),
+      });
+    }
+
+    const resetToken = signPasswordResetToken(user.id, challenge.id);
+    res.json({ ok: true, resetToken });
+  } catch (err) {
+    next(err);
+  }
+});
+
+authRouter.post('/auth/forgot-password/reset', async (req, res, next) => {
+  try {
+    const { resetToken, newPassword } = forgotResetSchema.parse(req.body);
+    const decoded = verifyPasswordResetToken(resetToken);
+    if (!decoded) {
+      throw new AppError(400, 'RESET_TOKEN_INVALID', 'auth.resetTokenInvalid');
+    }
+
+    const challenge = await prisma.otpChallenge.findFirst({
+      where: {
+        id: decoded.cid,
+        userId: decoded.sub,
+        purpose: 'PASSWORD_RESET',
+        consumedAt: null,
+        expiresAt: { gt: new Date() },
+      },
+    });
+    if (!challenge) {
+      throw new AppError(400, 'RESET_TOKEN_EXPIRED', 'auth.resetTokenExpired');
+    }
+
+    const passwordHash = await argon2.hash(newPassword);
+    await prisma.$transaction([
+      prisma.user.update({
+        where: { id: decoded.sub },
+        data: { passwordHash, failedLoginCount: 0, lockedUntil: null },
+      }),
+      prisma.otpChallenge.update({
+        where: { id: challenge.id },
+        data: { consumedAt: new Date() },
+      }),
+      prisma.authSession.updateMany({
+        where: { userId: decoded.sub, revokedAt: null },
+        data: { revokedAt: new Date(), revokedReason: 'PASSWORD_RESET' },
+      }),
+    ]);
+
+    res.json({ ok: true });
   } catch (err) {
     next(err);
   }

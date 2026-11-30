@@ -265,6 +265,38 @@ export async function sendDriverWelcomeEmail(opts: {
   });
 }
 
+export async function sendPasswordResetOtpEmail(opts: {
+  to: string;
+  displayName?: string | null;
+  otp: string;
+  expiresMinutes?: number;
+}): Promise<boolean> {
+  const mins = opts.expiresMinutes ?? 10;
+  const greeting = opts.displayName ? `Hello <strong>${escapeHtml(opts.displayName)}</strong>,` : 'Hello,';
+  const html = wrapBrandedLayout({
+    preheader: `Your DP FleetCore password reset code is ${opts.otp} (valid for ${mins} minutes)`,
+    badge: 'Password Reset',
+    heading: 'Your Password Reset Verification Code',
+    bodyHtml: `
+      <p style="margin:0 0 12px">${greeting}</p>
+      <p style="margin:0 0 16px">We received a request to reset your DP FleetCore password. Enter the 6-digit verification code below to create a new password:</p>
+      <div style="background:#F8FAFC;border:1px solid #CBD5E1;border-radius:14px;padding:20px;margin:20px 0;text-align:center">
+        <div style="font-size:11px;font-weight:700;text-transform:uppercase;letter-spacing:0.12em;color:#64748B;margin-bottom:8px">One-Time Verification Code</div>
+        <div style="font-family:'SFMono-Regular',Consolas,'Liberation Mono',Menlo,monospace;font-size:34px;font-weight:800;letter-spacing:0.28em;color:#0F172A;padding-left:0.28em">${escapeHtml(opts.otp)}</div>
+        <div style="font-size:12px;color:#64748B;margin-top:10px">This code expires in <strong>${mins} minutes</strong> and can only be used once.</div>
+      </div>
+      <p style="margin:0;font-size:13px;color:#64748B">If you did not request a password reset, you can safely ignore this email — your account remains secure.</p>
+    `,
+    footerNote: 'For your security, never share this verification code with anyone.',
+  });
+  return sendEmail({
+    to: opts.to,
+    subject: `[DP FleetCore] Password Reset Code: ${opts.otp}`,
+    html,
+    text: `Your DP FleetCore password reset code is: ${opts.otp}\n\nThis code expires in ${mins} minutes. If you did not request a password reset, please ignore this email.\n\n— DP FleetCore (info@dpfleetcore.com)`,
+  });
+}
+
 export async function sendTestEmail(to: string, companyName: string): Promise<boolean> {
   const html = wrapBrandedLayout({
     preheader: 'DP FleetCore live email delivery test succeeded',
