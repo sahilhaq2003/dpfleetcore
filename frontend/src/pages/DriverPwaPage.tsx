@@ -1176,7 +1176,10 @@ export function DriverPwaPage({ standalone = false }: { standalone?: boolean }) 
                       <div className="font-bold uppercase text-zinc-900">{b.receiptCategory} · {b.billType}</div>
                       <div className="text-zinc-500 mt-0.5">{b.billDate.slice(0, 10)} · {b.vendor ?? '—'} {b.amount ? `· ${formatMoney(b.amount, currency)}` : b.litres ? `· ${b.litres} L` : ''}</div>
                     </div>
-                    <StatusBadge status={(b.status ?? 'submitted').toUpperCase()} locale={locale} />
+                    <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-emerald-50 border border-emerald-200 text-emerald-700 text-[10px] font-bold shrink-0">
+                      <CheckCircle2 className="h-3 w-3" />
+                      <span>{isFr ? 'Enregistré' : 'Recorded'}</span>
+                    </span>
                   </div>
                 ))}
                 {bills.length === 0 && (

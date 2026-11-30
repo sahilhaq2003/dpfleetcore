@@ -746,7 +746,15 @@ operationsRouter.post('/bills', requireAuth, requireTenant, async (req, res, nex
     } else if (!req.principal!.abilities.has('dispatch')) throw new AppError(403, 'FORBIDDEN', 'auth.forbidden');
     const created = await prisma.$transaction(async (tx) => {
       const bill = await tx.billReceipt.create({
-        data: { id: ulid(), companyId: req.tenant!.companyId, ...body, driverId, billDate: new Date(`${body.billDate}T00:00:00.000Z`), uploadedById: req.principal!.userId },
+        data: {
+          id: ulid(),
+          companyId: req.tenant!.companyId,
+          ...body,
+          driverId,
+          status: 'approved',
+          billDate: new Date(`${body.billDate}T00:00:00.000Z`),
+          uploadedById: req.principal!.userId,
+        },
       });
       await tx.billAuditLog.create({ data: { id: ulid(), billReceiptId: bill.id, userId: req.principal!.userId, action: 'created', newValues: bill as unknown as Prisma.InputJsonValue } });
       return bill;

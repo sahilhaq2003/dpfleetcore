@@ -1964,7 +1964,7 @@ export function ReportsAnalyticsPage() {
               [fr ? 'Total travaux' : 'Total Jobs', data.kpis.totalJobs],
               [fr ? 'Complétés' : 'Completed', data.kpis.completedJobs],
               [fr ? 'Reçus' : 'Bill Receipts', data.kpis.billReceiptsCount],
-              [fr ? 'Approuvé Gaz+Autre' : 'Approved Gas+Other', `$${data.kpis.approvedGasOtherTotal.toFixed(2)}`],
+              [fr ? 'Factures Gaz+Autre' : 'Gas + Other Bills', `$${data.kpis.approvedGasOtherTotal.toFixed(2)}`],
               [fr ? 'Litres carburant' : 'Gas Litres', `${data.kpis.gasLitres} L`],
               [fr ? 'Heures finalisées' : 'Finalized Work Hrs', `${data.kpis.finalizedDriverWorkHours} h`],
             ].map(([label, val]) => (
