@@ -245,7 +245,7 @@ export function DashboardPage() {
 
       {/* Main Grid */}
       <div className="grid lg:grid-cols-3 gap-4 sm:gap-6">
-        <section className="lg:col-span-2 rounded-xl border border-[var(--border)] bg-[var(--surface)] p-3.5 sm:p-5 space-y-4">
+        <section className="lg:col-span-2 min-w-0 rounded-xl border border-[var(--border)] bg-[var(--surface)] p-3.5 sm:p-5 space-y-4 overflow-hidden">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <h2 className="font-semibold text-sm">{isFr ? 'Flotte de véhicules' : 'Vehicle Fleet'}</h2>
             <button
@@ -362,8 +362,8 @@ export function DashboardPage() {
         </section>
 
         {/* Right Operations Column: Active Jobs Map + Live Activity Feed */}
-        <div className="space-y-4 sm:space-y-6">
-          <section className="rounded-xl border border-[var(--border)] bg-[var(--surface)] p-3.5 sm:p-5 space-y-3">
+        <div className="min-w-0 space-y-4 sm:space-y-6">
+          <section className="rounded-xl border border-[var(--border)] bg-[var(--surface)] p-3.5 sm:p-5 space-y-3 overflow-hidden">
             <div className="flex items-center justify-between">
               <h2 className="font-semibold text-sm flex items-center gap-1.5">
                 <MapPin className="h-4 w-4 text-[var(--accent)]" />
@@ -382,10 +382,10 @@ export function DashboardPage() {
             ) : (
               <div className="space-y-2 text-xs">
                 {activeJobs.map((g) => (
-                  <div key={g.id} className="p-2.5 rounded-lg border border-[var(--border)] flex items-center justify-between">
-                    <div>
-                      <div className="font-medium">{g.driver?.fullName ?? '—'} · {g.vehicle?.unitNumber ?? '—'}</div>
-                      <div className="text-[11px] text-[var(--text-muted)]">{g.jobNumber} · {g.clientName ?? g.title ?? '—'}</div>
+                  <div key={g.id} className="p-2.5 rounded-lg border border-[var(--border)] flex items-center justify-between gap-2">
+                    <div className="min-w-0">
+                      <div className="font-medium truncate">{g.driver?.fullName ?? '—'} · {g.vehicle?.unitNumber ?? '—'}</div>
+                      <div className="text-[11px] text-[var(--text-muted)] truncate">{g.jobNumber} · {g.clientName ?? g.title ?? '—'}</div>
                     </div>
                     <StatusBadge status={(g.status ?? 'assigned').toUpperCase()} locale={locale} />
                   </div>

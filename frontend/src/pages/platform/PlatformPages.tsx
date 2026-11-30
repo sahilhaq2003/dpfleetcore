@@ -14,6 +14,8 @@ import {
   PauseCircle,
   PlayCircle,
   Globe,
+  Menu,
+  X,
 } from 'lucide-react';
 import { ResponsiveContainer, BarChart, Bar, XAxis, YAxis, Tooltip } from 'recharts';
 import { apiFetch, ApiClientError } from '../../services/api/client.ts';
@@ -23,15 +25,21 @@ export function PlatformShell({ children }: { children: ReactNode }) {
   const { user, accessToken, clearSession, locale, setLocale } = useAuthStore();
   const navigate = useNavigate();
   const { pathname } = useLocation();
+  const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const isFr = locale === 'fr-CA';
 
+  useEffect(() => {
+    setMobileMenuOpen(false);
+  }, [pathname]);
+
   const nav = [
-    { to: '/platform/dashboard', icon: LayoutDashboard, fr: 'Vue Plateforme', en: 'Platform Overview' },
-    { to: '/platform/applications', icon: ClipboardCheck, fr: 'Demandes entreprises', en: 'Company Applications' },
-    { to: '/platform/companies', icon: Building2, fr: 'Registre entreprises', en: 'Companies' },
-    { to: '/platform/audit', icon: ScrollText, fr: 'Audit plateforme', en: 'Platform Audit' },
-    { to: '/platform/system-health', icon: Activity, fr: 'Santé système', en: 'System Health' },
+    { to: '/platform/dashboard', icon: LayoutDashboard, fr: 'Vue Plateforme', en: 'Platform Overview', shortFr: 'Accueil', shortEn: 'Overview' },
+    { to: '/platform/applications', icon: ClipboardCheck, fr: 'Demandes entreprises', en: 'Company Applications', shortFr: 'Demandes', shortEn: 'Apps' },
+    { to: '/platform/companies', icon: Building2, fr: 'Registre entreprises', en: 'Companies', shortFr: 'Tenants', shortEn: 'Companies' },
+    { to: '/platform/audit', icon: ScrollText, fr: 'Audit plateforme', en: 'Platform Audit', shortFr: 'Audit', shortEn: 'Audit' },
+    { to: '/platform/system-health', icon: Activity, fr: 'Santé système', en: 'System Health', shortFr: 'Santé', shortEn: 'Health' },
   ];
+  const activeNav = nav.find((n) => pathname === n.to);
 
   async function logout() {
     await apiFetch('/api/v1/auth/logout', { method: 'POST', token: accessToken }).catch(() => undefined);
@@ -40,8 +48,9 @@ export function PlatformShell({ children }: { children: ReactNode }) {
   }
 
   return (
-    <div className="h-screen overflow-hidden flex bg-[var(--bg)] text-[var(--text)]">
-      <aside className="w-64 h-screen shrink-0 bg-[#0F172A] text-slate-100 flex flex-col border-r border-slate-800">
+    <div className="h-[100dvh] lg:h-screen overflow-hidden flex bg-[var(--bg)] text-[var(--text)]">
+      {/* Desktop Sidebar (untouched) */}
+      <aside className="hidden lg:flex w-64 h-screen shrink-0 bg-[#0F172A] text-slate-100 flex-col border-r border-slate-800">
         <div className="h-14 px-4 border-b border-slate-800 flex items-center gap-2.5">
           <div className="h-8 w-8 rounded-lg bg-[#2563EB] flex items-center justify-center">
             <ShieldCheck className="h-4 w-4 text-white" />
@@ -81,7 +90,145 @@ export function PlatformShell({ children }: { children: ReactNode }) {
           </div>
         </div>
       </aside>
-      <main className="flex-1 p-6 overflow-y-auto scroll-smooth-panel">{children}</main>
+
+      {/* Main Column */}
+      <div className="flex-1 flex flex-col min-w-0 h-[100dvh] lg:h-screen overflow-hidden">
+        {/* Mobile Super Admin Top Bar */}
+        <header className="lg:hidden shrink-0 z-20 bg-[#0F172A] text-white border-b border-slate-800 pt-[env(safe-area-inset-top)]">
+          <div className="h-14 px-3.5 flex items-center justify-between gap-2.5">
+            <div className="flex items-center gap-2.5 min-w-0 flex-1">
+              <button
+                type="button"
+                onClick={() => setMobileMenuOpen(true)}
+                aria-label={isFr ? 'Ouvrir le menu' : 'Open menu'}
+                className="h-9 w-9 rounded-xl bg-white/10 flex items-center justify-center text-white active:scale-95 shrink-0 cursor-pointer"
+              >
+                <Menu className="h-4.5 w-4.5" />
+              </button>
+              <div className="h-8 w-8 rounded-lg bg-[#2563EB] flex items-center justify-center shrink-0">
+                <ShieldCheck className="h-4 w-4 text-white" />
+              </div>
+              <div className="min-w-0 leading-tight">
+                <div className="font-bold text-sm truncate">
+                  {activeNav ? (isFr ? activeNav.fr : activeNav.en) : 'DP FleetCore'}
+                </div>
+                <div className="text-[10px] text-[#F59E0B] font-semibold truncate">SUPER ADMIN</div>
+              </div>
+            </div>
+            <div className="flex items-center gap-1.5 shrink-0">
+              <button
+                type="button"
+                onClick={() => setLocale(isFr ? 'en-CA' : 'fr-CA')}
+                className="h-9 px-2.5 rounded-xl bg-white/10 text-xs font-semibold flex items-center gap-1 cursor-pointer"
+              >
+                <Globe className="h-3.5 w-3.5" /> {isFr ? 'EN' : 'FR'}
+              </button>
+              <button
+                type="button"
+                onClick={() => void logout()}
+                aria-label={isFr ? 'Déconnexion' : 'Logout'}
+                className="h-9 w-9 rounded-xl bg-red-500/20 text-red-300 flex items-center justify-center cursor-pointer"
+              >
+                <LogOut className="h-4 w-4" />
+              </button>
+            </div>
+          </div>
+        </header>
+
+        <main className="flex-1 p-3.5 pb-24 lg:p-6 lg:pb-6 overflow-y-auto overflow-x-hidden scroll-smooth-panel">{children}</main>
+      </div>
+
+      {/* Mobile Bottom Tab Bar */}
+      <nav
+        aria-label="Super Admin mobile navigation"
+        className="lg:hidden fixed bottom-0 inset-x-0 z-30 border-t border-slate-800 bg-[#0F172A]/95 backdrop-blur-md pb-[env(safe-area-inset-bottom)] shadow-[0_-4px_20px_rgba(15,23,42,0.2)]"
+      >
+        <div className="grid grid-cols-5 h-15 px-1">
+          {nav.map((item) => {
+            const isActive = pathname === item.to;
+            return (
+              <button
+                key={item.to}
+                type="button"
+                onClick={() => navigate(item.to)}
+                className={`relative flex flex-col items-center justify-center gap-0.5 text-[10px] font-medium cursor-pointer transition-colors ${
+                  isActive ? 'text-[#F59E0B] font-semibold' : 'text-slate-400'
+                }`}
+              >
+                {isActive && <span className="absolute top-0 inset-x-3 h-0.5 rounded-b-full bg-[#F59E0B]" />}
+                <item.icon className="h-5 w-5" />
+                <span className="truncate max-w-full px-0.5">{isFr ? item.shortFr : item.shortEn}</span>
+              </button>
+            );
+          })}
+        </div>
+      </nav>
+
+      {/* Mobile Slide-Over Navy Drawer */}
+      {mobileMenuOpen && (
+        <div
+          className="lg:hidden fixed inset-0 z-50 flex bg-slate-950/60 backdrop-blur-[2px]"
+          onClick={() => setMobileMenuOpen(false)}
+        >
+          <aside
+            className="w-[82vw] max-w-xs h-full bg-[#0F172A] text-slate-100 border-r border-slate-800 flex flex-col shadow-2xl pt-[env(safe-area-inset-top)] pb-[env(safe-area-inset-bottom)]"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="px-4 py-3.5 border-b border-slate-800 flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2.5 min-w-0">
+                <div className="h-9 w-9 rounded-xl bg-[#2563EB] flex items-center justify-center shrink-0">
+                  <ShieldCheck className="h-4.5 w-4.5 text-white" />
+                </div>
+                <div className="min-w-0 leading-tight">
+                  <div className="font-bold text-sm truncate">DP FleetCore</div>
+                  <div className="text-[10px] text-[#F59E0B] font-semibold truncate">SUPER ADMIN PORTAL</div>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setMobileMenuOpen(false)}
+                className="h-8 w-8 rounded-lg bg-white/10 flex items-center justify-center text-slate-300 cursor-pointer shrink-0"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            <nav className="flex-1 p-3 space-y-1.5 overflow-y-auto">
+              {nav.map((item) => {
+                const isActive = pathname === item.to;
+                return (
+                  <button
+                    key={item.to}
+                    type="button"
+                    onClick={() => {
+                      setMobileMenuOpen(false);
+                      navigate(item.to);
+                    }}
+                    className={`w-full flex items-center gap-3 px-3.5 py-2.5 rounded-xl text-xs font-medium cursor-pointer text-left ${
+                      isActive ? 'bg-white text-zinc-900 font-semibold shadow-xs' : 'text-zinc-300 hover:bg-white/[0.06]'
+                    }`}
+                  >
+                    <item.icon className="h-4.5 w-4.5 shrink-0" />
+                    <span>{isFr ? item.fr : item.en}</span>
+                  </button>
+                );
+              })}
+            </nav>
+
+            <div className="p-3.5 border-t border-slate-800 space-y-2.5 text-xs">
+              <div className="text-slate-400 truncate">{user?.email}</div>
+              <div className="flex gap-2">
+                <button type="button" onClick={() => setLocale(isFr ? 'en-CA' : 'fr-CA')} className="flex-1 py-2 rounded-xl bg-slate-800 text-slate-200 flex items-center justify-center gap-1.5 font-semibold cursor-pointer">
+                  <Globe className="h-3.5 w-3.5" /> {isFr ? 'EN' : 'FR'}
+                </button>
+                <button type="button" onClick={() => void logout()} className="flex-1 py-2 rounded-xl bg-red-500/20 text-red-300 flex items-center justify-center gap-1.5 font-semibold cursor-pointer">
+                  <LogOut className="h-3.5 w-3.5" /> {isFr ? 'Sortir' : 'Logout'}
+                </button>
+              </div>
+            </div>
+          </aside>
+        </div>
+      )}
     </div>
   );
 }
@@ -106,13 +253,13 @@ export function PlatformDashboardPage() {
   const chartData = Object.entries(data?.appsByStatus ?? {}).map(([status, count]) => ({ status, count }));
 
   return (
-    <div className="space-y-6 max-w-7xl mx-auto">
-      <div className="flex items-center justify-between">
-        <div>
-          <h1 className="text-xl font-bold">{isFr ? 'Tableau de bord Super Administrateur' : 'Platform Super Admin Dashboard'}</h1>
+    <div className="space-y-4 sm:space-y-6 max-w-7xl mx-auto">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div className="min-w-0">
+          <h1 className="text-lg sm:text-xl font-bold">{isFr ? 'Tableau de bord Super Administrateur' : 'Platform Super Admin Dashboard'}</h1>
           <p className="text-xs text-[var(--text-muted)]">{isFr ? 'Statistiques agrégées multi-entreprises en temps réel' : 'Real-time aggregate multi-tenant platform metrics'}</p>
         </div>
-        <button type="button" onClick={() => navigate('/platform/applications')} className="px-3.5 py-1.5 rounded-lg bg-[var(--primary)] text-white text-xs font-semibold cursor-pointer">
+        <button type="button" onClick={() => navigate('/platform/applications')} className="w-full sm:w-auto px-3.5 py-2 sm:py-1.5 rounded-xl sm:rounded-lg bg-[var(--primary)] text-white text-xs font-semibold cursor-pointer">
           {isFr ? 'Réviser les demandes' : 'Review Applications'}
         </button>
       </div>
@@ -126,17 +273,35 @@ export function PlatformDashboardPage() {
           { label: isFr ? 'Total camions' : 'Total Trucks', val: data?.kpis.totalTrucks ?? 0 },
           { label: isFr ? 'Total chauffeurs' : 'Total Drivers', val: data?.kpis.totalDrivers ?? 0 },
         ].map((k) => (
-          <div key={k.label} className="rounded-xl border border-[var(--border)] bg-[var(--surface)] p-4">
+          <div key={k.label} className="rounded-xl border border-[var(--border)] bg-[var(--surface)] p-3.5 sm:p-4">
             <div className="text-[11px] text-[var(--text-muted)]">{k.label}</div>
             <div className="text-2xl font-bold tabular-nums mt-1">{k.val}</div>
           </div>
         ))}
       </div>
 
-      <div className="grid lg:grid-cols-3 gap-6">
-        <section className="lg:col-span-2 rounded-xl border border-[var(--border)] bg-[var(--surface)] p-5 space-y-4">
+      <div className="grid lg:grid-cols-3 gap-4 sm:gap-6">
+        <section className="lg:col-span-2 min-w-0 rounded-xl border border-[var(--border)] bg-[var(--surface)] p-3.5 sm:p-5 space-y-4 overflow-hidden">
           <h2 className="text-sm font-semibold">{isFr ? 'Demandes récentes' : 'Recent Company Applications'}</h2>
-          <div className="overflow-x-auto">
+          {/* Mobile Application Cards */}
+          <div className="sm:hidden space-y-2.5">
+            {(data?.recentApplications ?? []).map((a) => (
+              <div
+                key={a.id}
+                onClick={() => navigate('/platform/applications')}
+                className="rounded-xl border border-[var(--border)] bg-[var(--bg)]/40 p-3 text-xs space-y-1 cursor-pointer"
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <span className="font-mono font-bold truncate">{a.applicationReference}</span>
+                  <span className="px-2 py-0.5 rounded-full bg-[var(--primary)]/15 text-[var(--primary)] text-[10px] font-semibold shrink-0">{a.status}</span>
+                </div>
+                <div className="font-semibold truncate">{a.legalName}</div>
+                <div className="text-[11px] text-[var(--text-muted)]">{a.country}</div>
+              </div>
+            ))}
+          </div>
+          {/* Desktop Table (untouched) */}
+          <div className="hidden sm:block overflow-x-auto">
             <table className="w-full text-xs">
               <thead><tr className="border-b border-[var(--border)] text-left text-[var(--text-muted)]"><th className="py-2">Ref</th><th className="py-2">Company</th><th className="py-2">Country</th><th className="py-2">Status</th></tr></thead>
               <tbody className="divide-y divide-[var(--border)]">
@@ -165,7 +330,7 @@ export function PlatformDashboardPage() {
           )}
         </section>
 
-        <section className="rounded-xl border border-[var(--border)] bg-[var(--surface)] p-5 space-y-3">
+        <section className="min-w-0 rounded-xl border border-[var(--border)] bg-[var(--surface)] p-3.5 sm:p-5 space-y-3 overflow-hidden">
           <h2 className="text-sm font-semibold">{isFr ? 'Activité plateforme' : 'Recent Platform Activity'}</h2>
           <div className="space-y-2 text-xs">
             {(data?.recentAudit ?? []).map((l) => (
@@ -308,8 +473,8 @@ export function PlatformApplicationsPage() {
           )}
         </div>
       )}
-      <div className="grid lg:grid-cols-12 gap-5">
-        <div className="lg:col-span-5 rounded-xl border border-[var(--border)] bg-[var(--surface)] p-3 space-y-2 max-h-[620px] overflow-y-auto">
+      <div className="grid lg:grid-cols-12 gap-4 sm:gap-5">
+        <div className="lg:col-span-5 min-w-0 rounded-xl border border-[var(--border)] bg-[var(--surface)] p-3 space-y-2 max-h-[320px] lg:max-h-[620px] overflow-y-auto">
           {items.map((a) => (
             <button
               key={a.id}
@@ -317,17 +482,17 @@ export function PlatformApplicationsPage() {
               onClick={() => { setSelected(a); setActivationInfo(null); }}
               className={`w-full text-left p-3 rounded-lg border text-xs cursor-pointer ${selected?.id === a.id ? 'border-[var(--primary)] bg-[var(--primary)]/8' : 'border-[var(--border)]'}`}
             >
-              <div className="flex justify-between items-center">
-                <span className="font-mono font-bold">{a.applicationReference}</span>
-                <span className="px-2 py-0.5 rounded-full bg-[var(--bg)] text-[10px] font-semibold">{a.status}</span>
+              <div className="flex justify-between items-center gap-2">
+                <span className="font-mono font-bold truncate">{a.applicationReference}</span>
+                <span className="px-2 py-0.5 rounded-full bg-[var(--bg)] text-[10px] font-semibold shrink-0">{a.status}</span>
               </div>
-              <div className="font-semibold mt-1">{a.legalName}</div>
-              <div className="text-[11px] text-[var(--text-muted)]">{a.proposedOwnerEmail} · {a.country}</div>
+              <div className="font-semibold mt-1 truncate">{a.legalName}</div>
+              <div className="text-[11px] text-[var(--text-muted)] truncate">{a.proposedOwnerEmail} · {a.country}</div>
             </button>
           ))}
         </div>
 
-        <div className="lg:col-span-7 rounded-xl border border-[var(--border)] bg-[var(--surface)] p-5 space-y-4 text-xs">
+        <div className="lg:col-span-7 min-w-0 rounded-xl border border-[var(--border)] bg-[var(--surface)] p-3.5 sm:p-5 space-y-4 text-xs overflow-hidden">
           {selected ? (
             <>
               <div className="flex justify-between items-start">
@@ -426,9 +591,57 @@ export function PlatformCompaniesPage() {
   }
 
   return (
-    <div className="space-y-5 max-w-7xl mx-auto">
-      <h1 className="text-xl font-bold">{isFr ? 'Registre des entreprises (Tenants)' : 'Company Register (Tenants)'}</h1>
-      <div className="rounded-xl border border-[var(--border)] bg-[var(--surface)] overflow-x-auto">
+    <div className="space-y-4 sm:space-y-5 max-w-7xl mx-auto">
+      <h1 className="text-lg sm:text-xl font-bold">{isFr ? 'Registre des entreprises (Tenants)' : 'Company Register (Tenants)'}</h1>
+
+      {/* Mobile Tenant Cards (hidden on md+ desktop) */}
+      <div className="md:hidden space-y-3">
+        {items.map((c) => (
+          <div key={c.id} className="rounded-xl border border-[var(--border)] bg-[var(--surface)] p-3.5 text-xs space-y-2.5 shadow-2xs">
+            <div className="flex items-start justify-between gap-2">
+              <div className="min-w-0">
+                <div className="font-bold text-sm truncate">{c.legalName}</div>
+                <div className="font-mono text-[11px] text-[var(--text-muted)] truncate">/{c.slug}</div>
+              </div>
+              <span className="px-2 py-0.5 rounded-full bg-[var(--bg)] font-semibold text-[10px] shrink-0">{c.status}</span>
+            </div>
+            <div className="text-[11px] text-[var(--text-muted)] truncate">{c.owner?.email ?? '—'}</div>
+            <div className="grid grid-cols-4 gap-1.5 text-center font-mono text-[11px]">
+              <div className="rounded-lg bg-[var(--bg)] py-1.5">
+                <div className="font-bold">{c.usage.users}</div>
+                <div className="text-[9px] text-[var(--text-muted)]">Users</div>
+              </div>
+              <div className="rounded-lg bg-[var(--bg)] py-1.5">
+                <div className="font-bold">{c.usage.trucks}</div>
+                <div className="text-[9px] text-[var(--text-muted)]">Trucks</div>
+              </div>
+              <div className="rounded-lg bg-[var(--bg)] py-1.5">
+                <div className="font-bold">{c.usage.drivers}</div>
+                <div className="text-[9px] text-[var(--text-muted)]">Drivers</div>
+              </div>
+              <div className="rounded-lg bg-[var(--bg)] py-1.5">
+                <div className="font-bold">{c.usage.jobs}</div>
+                <div className="text-[9px] text-[var(--text-muted)]">Jobs</div>
+              </div>
+            </div>
+            <div className="pt-1 border-t border-[var(--border)] flex justify-end gap-2">
+              {c.status === 'ACTIVE' && (
+                <button type="button" onClick={() => void action(c.id, 'suspend')} className="px-3 py-1.5 rounded-lg border border-amber-500/50 text-amber-600 font-semibold cursor-pointer">
+                  <PauseCircle className="h-3.5 w-3.5 inline mr-1" />{isFr ? 'Suspendre' : 'Suspend'}
+                </button>
+              )}
+              {c.status === 'SUSPENDED' && (
+                <button type="button" onClick={() => void action(c.id, 'reactivate')} className="px-3 py-1.5 rounded-lg bg-[var(--success)] text-white font-semibold cursor-pointer">
+                  <PlayCircle className="h-3.5 w-3.5 inline mr-1" />{isFr ? 'Réactiver' : 'Reactivate'}
+                </button>
+              )}
+            </div>
+          </div>
+        ))}
+      </div>
+
+      {/* Desktop Table (untouched) */}
+      <div className="hidden md:block rounded-xl border border-[var(--border)] bg-[var(--surface)] overflow-x-auto">
         <table className="w-full text-xs">
           <thead>
             <tr className="border-b border-[var(--border)] text-left text-[var(--text-muted)]">
@@ -478,12 +691,26 @@ export function PlatformAuditPage() {
   }, [accessToken]);
 
   return (
-    <div className="space-y-6 max-w-6xl mx-auto">
-      <h1 className="text-xl font-bold">{isFr ? 'Audit & Santé de la plateforme' : 'Platform Audit & System Health'}</h1>
+    <div className="space-y-4 sm:space-y-6 max-w-6xl mx-auto">
+      <h1 className="text-lg sm:text-xl font-bold">{isFr ? 'Audit & Santé de la plateforme' : 'Platform Audit & System Health'}</h1>
       {health && (
-        <pre className="rounded-xl border border-[var(--border)] bg-[var(--surface)] p-4 text-xs overflow-auto">{JSON.stringify(health, null, 2)}</pre>
+        <pre className="rounded-xl border border-[var(--border)] bg-[var(--surface)] p-3.5 sm:p-4 text-[11px] sm:text-xs overflow-x-auto max-w-full">{JSON.stringify(health, null, 2)}</pre>
       )}
-      <div className="rounded-xl border border-[var(--border)] bg-[var(--surface)] overflow-x-auto">
+      {/* Mobile Audit Cards (hidden on md+ desktop) */}
+      <div className="md:hidden space-y-2.5">
+        {logs.map((l) => (
+          <div key={l.id} className="rounded-xl border border-[var(--border)] bg-[var(--surface)] p-3.5 text-xs space-y-1">
+            <div className="flex items-center justify-between gap-2">
+              <span className="font-semibold truncate">{l.action}</span>
+              <span className="font-mono text-[10px] text-[var(--text-muted)] shrink-0">{l.at.slice(0, 19).replace('T', ' ')}</span>
+            </div>
+            <div className="font-mono text-[11px] text-[var(--primary)]">{l.entityType}</div>
+            {l.reason && <div className="text-[11px] text-[var(--text-muted)] break-words">{l.reason}</div>}
+          </div>
+        ))}
+      </div>
+      {/* Desktop Table (untouched) */}
+      <div className="hidden md:block rounded-xl border border-[var(--border)] bg-[var(--surface)] overflow-x-auto">
         <table className="w-full text-xs">
           <thead><tr className="border-b border-[var(--border)] text-left text-[var(--text-muted)]"><th className="p-3">Time (UTC)</th><th className="p-3">Action</th><th className="p-3">Entity</th><th className="p-3">Reason</th></tr></thead>
           <tbody className="divide-y divide-[var(--border)]">

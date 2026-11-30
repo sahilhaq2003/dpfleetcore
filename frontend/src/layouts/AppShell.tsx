@@ -456,7 +456,7 @@ export function AppShell({ children }: { children: ReactNode }) {
           </div>
         </header>
 
-        <main className="flex-1 p-3.5 pb-24 lg:p-6 lg:pb-6 overflow-y-auto scroll-smooth-panel">{children}</main>
+        <main className="flex-1 p-3.5 pb-24 lg:p-6 lg:pb-6 overflow-y-auto overflow-x-hidden scroll-smooth-panel">{children}</main>
       </div>
 
       {/* Mobile Bottom Navigation Bar */}

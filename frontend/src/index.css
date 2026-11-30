@@ -116,6 +116,8 @@ html,
 body {
   touch-action: manipulation;
   -webkit-text-size-adjust: 100%;
+  overflow-x: hidden;
+  overscroll-behavior-x: none;
 }
 
 @media (max-width: 1023px) {
