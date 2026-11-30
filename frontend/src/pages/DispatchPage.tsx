@@ -92,6 +92,7 @@ export function DispatchPage() {
   const [overrideStatus, setOverrideStatus] = useState('scheduled');
   const [overrideReason, setOverrideReason] = useState('');
   const [error, setError] = useState<string | null>(null);
+  const [formError, setFormError] = useState<string | null>(null);
   const [toast, setToast] = useState<string | null>(null);
   const [initialLoading, setInitialLoading] = useState(true);
 
@@ -156,6 +157,7 @@ export function DispatchPage() {
     setInstructions('');
     setEditOverrideReason('');
     setError(null);
+    setFormError(null);
     setCreateOpen(true);
   }
 
@@ -177,6 +179,7 @@ export function DispatchPage() {
     setInstructions(job.instructions ?? '');
     setEditOverrideReason('');
     setError(null);
+    setFormError(null);
     setCreateOpen(true);
   }
 
@@ -184,6 +187,53 @@ export function DispatchPage() {
     e.preventDefault();
     if (!accessToken) return;
     setError(null);
+    setFormError(null);
+
+    // Client-side form validations
+    if (!clientId) {
+      setFormError(isFr ? 'Veuillez sélectionner un client.' : 'Please select a client.');
+      return;
+    }
+    if (!jobDate) {
+      setFormError(isFr ? 'Veuillez choisir une date.' : 'Please select a date.');
+      return;
+    }
+    if (!startTime || !endTime) {
+      setFormError(isFr ? 'Veuillez indiquer les heures de début et de fin.' : 'Please enter both start and end times.');
+      return;
+    }
+    if (endTime <= startTime) {
+      setFormError(isFr ? 'L’heure de fin doit être postérieure à l’heure de début.' : 'End time must be after start time.');
+      return;
+    }
+    if (hasScheduleConflict) {
+      setFormError(
+        isFr
+          ? 'Conflit d’horaire détecté pour le chauffeur ou le véhicule sélectionné. Veuillez choisir une autre date/heure ou une autre ressource.'
+          : 'Schedule conflict detected for the selected driver or vehicle. Please pick a different date/time or resource.',
+      );
+      return;
+    }
+    if (!location.trim()) {
+      setFormError(isFr ? 'Veuillez entrer ou rechercher une adresse / un chantier.' : 'Please enter or search a job location.');
+      return;
+    }
+    if (!Number.isInteger(Number(truckQuantity)) || Number(truckQuantity) < 1 || Number(truckQuantity) > 99) {
+      setFormError(isFr ? 'La quantité de camions doit être comprise entre 1 et 99.' : 'Truck quantity must be between 1 and 99.');
+      return;
+    }
+    if (googleMapsUrl.trim()) {
+      try {
+        const parsed = new URL(googleMapsUrl.trim());
+        if (!['http:', 'https:'].includes(parsed.protocol)) {
+          throw new Error('bad protocol');
+        }
+      } catch {
+        setFormError(isFr ? 'L’URL Google Maps doit être un lien valide (https://...).' : 'Google Maps URL must be a valid link (https://...).');
+        return;
+      }
+    }
+
     const payload = {
       title: title.trim() || null,
       clientId,
@@ -191,7 +241,7 @@ export function DispatchPage() {
       jobDate,
       startTime,
       endTime,
-      location,
+      location: location.trim(),
       googleMapsUrl: googleMapsUrl.trim() || null,
       truckType,
       truckQuantity: Number(truckQuantity),
@@ -223,7 +273,9 @@ export function DispatchPage() {
       setCreateOpen(false);
       await load();
     } catch (err) {
-      setError(err instanceof ApiClientError ? `${err.code}: ${err.messageKey}` : 'Failed to save job');
+      const msg = err instanceof ApiClientError ? `${err.code}: ${err.messageKey}` : 'Failed to save job';
+      setFormError(msg);
+      setError(msg);
     }
   }
 
@@ -654,6 +706,7 @@ export function DispatchPage() {
       {createOpen && (
         <div className="fixed inset-0 z-50 bg-black/50 flex items-end sm:items-center justify-center p-0 sm:p-4">
           <form
+            noValidate
             onSubmit={handleSaveJob}
             className="w-full max-w-2xl max-h-[92dvh] sm:max-h-[90vh] overflow-y-auto rounded-t-2xl sm:rounded-2xl border border-[var(--border)] bg-[var(--surface)] p-4 pb-[calc(1rem+env(safe-area-inset-bottom))] sm:p-6 space-y-4 text-xs"
           >
@@ -667,85 +720,12 @@ export function DispatchPage() {
             </div>
 
             <div className="grid sm:grid-cols-2 gap-3">
-              <div>
-                <label className="block mb-1 font-medium">{isFr ? 'Titre du travail (optionnel)' : 'Job title (optional)'}</label>
-                <input value={title} onChange={(e) => setTitle(e.target.value)} placeholder={isFr ? 'Optionnel' : 'Optional'} className="w-full px-2.5 py-1.5 rounded border border-[var(--border)] bg-transparent" />
-              </div>
-              <div>
-                <label className="block mb-1 font-medium">{isFr ? 'Client *' : 'Client *'}</label>
-                <SearchableSelect
-                  value={clientId}
-                  onChange={setClientId}
-                  allowClear={false}
-                  placeholder={isFr ? 'Sélectionner un client...' : 'Select client...'}
-                  searchPlaceholder={isFr ? 'Rechercher un client...' : 'Search client...'}
-                  emptyLabel={isFr ? 'Aucun client trouvé' : 'No clients found'}
-                  options={clients.map((c) => ({ value: c.id, label: c.name }))}
-                />
-              </div>
-              <div>
-                <label className="block mb-1 font-medium">{isFr ? 'Type de travail' : 'Job type'}</label>
-                <select value={jobType} onChange={(e) => setJobType(e.target.value)} className="w-full px-2.5 py-1.5 rounded border border-[var(--border)] bg-[var(--surface)]">
-                  {JOB_TYPES.map((t) => <option key={t} value={t}>{t}</option>)}
-                </select>
-              </div>
-              <div>
-                <label className="block mb-1 font-medium">{isFr ? 'Méthode de facturation' : 'Billing method'}</label>
-                <select value={billingMethod} onChange={(e) => setBillingMethod(e.target.value as 'by_hour' | 'by_ton' | 'voyage')} className="w-full px-2.5 py-1.5 rounded border border-[var(--border)] bg-[var(--surface)]">
-                  <option value="by_hour">{isFr ? 'À l’heure (By Hour)' : 'By Hour'}</option>
-                  <option value="by_ton">{isFr ? 'À la tonne (By Ton)' : 'By Ton'}</option>
-                  <option value="voyage">{isFr ? 'Au voyage (A Voyage)' : 'A Voyage'}</option>
-                </select>
-              </div>
-              <div>
-                <label className="block mb-1 font-medium">{isFr ? 'Date *' : 'Date *'}</label>
-                <input type="date" required value={jobDate} onChange={(e) => setJobDate(e.target.value)} className="w-full px-2.5 py-1.5 rounded border border-[var(--border)] bg-transparent" />
-              </div>
-              <div className="grid grid-cols-2 gap-2">
-                <div>
-                  <label className="block mb-1 font-medium">{isFr ? 'Début *' : 'Start *'}</label>
-                  <input type="time" required value={startTime} onChange={(e) => setStartTime(e.target.value)} className="w-full px-2.5 py-1.5 rounded border border-[var(--border)] bg-transparent" />
-                </div>
-                <div>
-                  <label className="block mb-1 font-medium">{isFr ? 'Fin *' : 'End *'}</label>
-                  <input type="time" required value={endTime} onChange={(e) => setEndTime(e.target.value)} className="w-full px-2.5 py-1.5 rounded border border-[var(--border)] bg-transparent" />
-                </div>
-              </div>
-              <div className="sm:col-span-2 grid grid-cols-3 gap-3">
-                <div className="col-span-2">
-                  <label className="block mb-1 font-medium">{isFr ? 'Catégorie camion' : 'Truck type'}</label>
-                  <select value={truckType} onChange={(e) => setTruckType(e.target.value)} className="w-full px-2.5 py-1.5 rounded border border-[var(--border)] bg-[var(--surface)]">
-                    {TRUCK_TYPES.map((t) => <option key={t} value={t}>{t}</option>)}
-                  </select>
-                </div>
-                <div>
-                  <label className="block mb-1 font-medium">{isFr ? 'Qté' : 'Qty'}</label>
-                  <input type="number" min={1} max={99} value={truckQuantity} onChange={(e) => setTruckQuantity(Number(e.target.value))} className="w-full px-2.5 py-1.5 rounded border border-[var(--border)] bg-transparent" />
-                </div>
-              </div>
-              <div className="sm:col-span-2">
-                <label className="block mb-1 font-medium">{isFr ? 'Adresse / Lieu * (recherche Google Maps)' : 'Location * (Google Maps search)'}</label>
-                <LocationSearchInput
-                  required
-                  value={location}
-                  googleMapsUrl={googleMapsUrl}
-                  onChange={setLocation}
-                  onSelectPlace={(p) => {
-                    if (p.googleMapsUrl) setGoogleMapsUrl(p.googleMapsUrl);
-                  }}
-                  placeholder={isFr ? 'Rechercher une adresse ou un chantier…' : 'Search address or job site…'}
-                  className="py-1.5 rounded border border-[var(--border)] bg-transparent"
-                />
-              </div>
-              <div className="sm:col-span-2">
-                <label className="block mb-1 font-medium">Google Maps URL</label>
-                <input type="url" value={googleMapsUrl} onChange={(e) => setGoogleMapsUrl(e.target.value)} placeholder="https://maps.google.com/@45.5017,-73.5673,15z" className="w-full px-2.5 py-1.5 rounded border border-[var(--border)] bg-transparent" />
-              </div>
+              {/* 1. Driver & Vehicle at Top */}
               <div>
                 <label className="block mb-1 font-medium">{isFr ? 'Chauffeur assigné' : 'Assigned driver'}</label>
                 <SearchableSelect
                   value={assignedDriverId}
-                  onChange={setAssignedDriverId}
+                  onChange={(v) => { setAssignedDriverId(v); setFormError(null); }}
                   placeholder={isFr ? '— Aucun —' : '— None —'}
                   searchPlaceholder={isFr ? 'Rechercher un chauffeur...' : 'Search driver name...'}
                   emptyLabel={isFr ? 'Aucun chauffeur trouvé' : 'No drivers found'}
@@ -776,7 +756,7 @@ export function DispatchPage() {
                 <label className="block mb-1 font-medium">{isFr ? 'Véhicule assigné' : 'Assigned vehicle'}</label>
                 <SearchableSelect
                   value={assignedVehicleId}
-                  onChange={setAssignedVehicleId}
+                  onChange={(v) => { setAssignedVehicleId(v); setFormError(null); }}
                   placeholder={isFr ? '— Aucun —' : '— None —'}
                   searchPlaceholder={isFr ? 'Rechercher unité, plaque, statut...' : 'Search unit, plate, status...'}
                   emptyLabel={isFr ? 'Aucun véhicule trouvé' : 'No vehicles found'}
@@ -892,6 +872,104 @@ export function DispatchPage() {
                   )}
                 </div>
               )}
+
+              {/* 2. Date & Time right below Driver/Vehicle */}
+              <div>
+                <label className="block mb-1 font-medium">{isFr ? 'Date *' : 'Date *'}</label>
+                <input type="date" required value={jobDate} onChange={(e) => { setJobDate(e.target.value); setFormError(null); }} className="w-full px-2.5 py-1.5 rounded border border-[var(--border)] bg-transparent" />
+              </div>
+              <div className="grid grid-cols-2 gap-2">
+                <div>
+                  <label className="block mb-1 font-medium">{isFr ? 'Début *' : 'Start *'}</label>
+                  <input type="time" required value={startTime} onChange={(e) => { setStartTime(e.target.value); setFormError(null); }} className="w-full px-2.5 py-1.5 rounded border border-[var(--border)] bg-transparent" />
+                </div>
+                <div>
+                  <label className="block mb-1 font-medium">{isFr ? 'Fin *' : 'End *'}</label>
+                  <input
+                    type="time"
+                    required
+                    value={endTime}
+                    onChange={(e) => { setEndTime(e.target.value); setFormError(null); }}
+                    className={`w-full px-2.5 py-1.5 rounded border bg-transparent ${startTime && endTime && endTime <= startTime ? 'border-red-500' : 'border-[var(--border)]'}`}
+                  />
+                </div>
+                {startTime && endTime && endTime <= startTime && (
+                  <p className="col-span-2 text-[11px] text-red-600 font-medium">
+                    {isFr ? 'L’heure de fin doit être après l’heure de début.' : 'End time must be after start time.'}
+                  </p>
+                )}
+              </div>
+
+              {/* 3. Client & Optional Job Title */}
+              <div>
+                <label className="block mb-1 font-medium">{isFr ? 'Client *' : 'Client *'}</label>
+                <SearchableSelect
+                  value={clientId}
+                  onChange={(v) => { setClientId(v); setFormError(null); }}
+                  allowClear={false}
+                  placeholder={isFr ? 'Sélectionner un client...' : 'Select client...'}
+                  searchPlaceholder={isFr ? 'Rechercher un client...' : 'Search client...'}
+                  emptyLabel={isFr ? 'Aucun client trouvé' : 'No clients found'}
+                  options={clients.map((c) => ({ value: c.id, label: c.name }))}
+                />
+              </div>
+              <div>
+                <label className="block mb-1 font-medium">{isFr ? 'Titre du travail (optionnel)' : 'Job title (optional)'}</label>
+                <input value={title} onChange={(e) => setTitle(e.target.value)} placeholder={isFr ? 'Optionnel' : 'Optional'} className="w-full px-2.5 py-1.5 rounded border border-[var(--border)] bg-transparent" />
+              </div>
+
+              {/* 4. Job Type & Billing Method */}
+              <div>
+                <label className="block mb-1 font-medium">{isFr ? 'Type de travail' : 'Job type'}</label>
+                <select value={jobType} onChange={(e) => setJobType(e.target.value)} className="w-full px-2.5 py-1.5 rounded border border-[var(--border)] bg-[var(--surface)]">
+                  {JOB_TYPES.map((t) => <option key={t} value={t}>{t}</option>)}
+                </select>
+              </div>
+              <div>
+                <label className="block mb-1 font-medium">{isFr ? 'Méthode de facturation' : 'Billing method'}</label>
+                <select value={billingMethod} onChange={(e) => setBillingMethod(e.target.value as 'by_hour' | 'by_ton' | 'voyage')} className="w-full px-2.5 py-1.5 rounded border border-[var(--border)] bg-[var(--surface)]">
+                  <option value="by_hour">{isFr ? 'À l’heure (By Hour)' : 'By Hour'}</option>
+                  <option value="by_ton">{isFr ? 'À la tonne (By Ton)' : 'By Ton'}</option>
+                  <option value="voyage">{isFr ? 'Au voyage (A Voyage)' : 'A Voyage'}</option>
+                </select>
+              </div>
+
+              {/* 5. Truck Type & Qty */}
+              <div className="sm:col-span-2 grid grid-cols-3 gap-3">
+                <div className="col-span-2">
+                  <label className="block mb-1 font-medium">{isFr ? 'Catégorie camion' : 'Truck type'}</label>
+                  <select value={truckType} onChange={(e) => setTruckType(e.target.value)} className="w-full px-2.5 py-1.5 rounded border border-[var(--border)] bg-[var(--surface)]">
+                    {TRUCK_TYPES.map((t) => <option key={t} value={t}>{t}</option>)}
+                  </select>
+                </div>
+                <div>
+                  <label className="block mb-1 font-medium">{isFr ? 'Qté' : 'Qty'}</label>
+                  <input type="number" min={1} max={99} value={truckQuantity} onChange={(e) => { setTruckQuantity(Number(e.target.value)); setFormError(null); }} className="w-full px-2.5 py-1.5 rounded border border-[var(--border)] bg-transparent" />
+                </div>
+              </div>
+
+              {/* 6. Location & Google Maps URL */}
+              <div className="sm:col-span-2">
+                <label className="block mb-1 font-medium">{isFr ? 'Adresse / Lieu * (recherche Google Maps)' : 'Location * (Google Maps search)'}</label>
+                <LocationSearchInput
+                  required
+                  value={location}
+                  googleMapsUrl={googleMapsUrl}
+                  onChange={(v) => { setLocation(v); setFormError(null); }}
+                  onSelectPlace={(p) => {
+                    if (p.googleMapsUrl) setGoogleMapsUrl(p.googleMapsUrl);
+                    setFormError(null);
+                  }}
+                  placeholder={isFr ? 'Rechercher une adresse ou un chantier…' : 'Search address or job site…'}
+                  className="py-1.5 rounded border border-[var(--border)] bg-transparent"
+                />
+              </div>
+              <div className="sm:col-span-2">
+                <label className="block mb-1 font-medium">Google Maps URL</label>
+                <input type="url" value={googleMapsUrl} onChange={(e) => { setGoogleMapsUrl(e.target.value); setFormError(null); }} placeholder="https://maps.google.com/@45.5017,-73.5673,15z" className="w-full px-2.5 py-1.5 rounded border border-[var(--border)] bg-transparent" />
+              </div>
+
+              {/* 7. Instructions */}
               <div className="sm:col-span-2">
                 <label className="block mb-1 font-medium">{isFr ? 'Instructions' : 'Instructions'}</label>
                 <textarea rows={2} value={instructions} onChange={(e) => setInstructions(e.target.value)} className="w-full px-2.5 py-1.5 rounded border border-[var(--border)] bg-transparent" />
@@ -904,11 +982,22 @@ export function DispatchPage() {
               )}
             </div>
 
+            {formError && (
+              <div className="rounded-xl border border-red-300 bg-red-50 px-3.5 py-2.5 text-xs font-medium text-red-700 flex items-start gap-2">
+                <AlertTriangle className="h-4 w-4 shrink-0 mt-0.5" />
+                <span>{formError}</span>
+              </div>
+            )}
+
             <div className="flex justify-end gap-2 pt-2">
               <button type="button" onClick={() => setCreateOpen(false)} className="px-4 py-2 rounded-lg border border-[var(--border)] cursor-pointer">
                 {isFr ? 'Annuler' : 'Cancel'}
               </button>
-              <button type="submit" className="px-4 py-2 rounded-lg bg-[var(--primary)] text-white font-semibold cursor-pointer">
+              <button
+                type="submit"
+                disabled={hasScheduleConflict || (Boolean(startTime && endTime) && endTime <= startTime)}
+                className="px-4 py-2 rounded-lg bg-[var(--primary)] text-white font-semibold cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
+              >
                 {editJob ? (isFr ? 'Enregistrer' : 'Save Changes') : isFr ? 'Créer le travail' : 'Create Job'}
               </button>
             </div>
