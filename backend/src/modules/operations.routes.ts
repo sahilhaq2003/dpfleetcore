@@ -324,7 +324,7 @@ operationsRouter.get('/jobs/:id/details', requireAuth, requireTenant, async (req
       job.assignedVehicleId
         ? prisma.truck.findFirst({ where: { id: job.assignedVehicleId, companyId }, select: { id: true, unitNumber: true, plate: true, status: true } })
         : Promise.resolve(null),
-      prisma.bill.findMany({
+      prisma.billReceipt.findMany({
         where: { companyId, jobId },
         orderBy: { createdAt: 'desc' },
         select: { id: true, receiptCategory: true, billType: true, billNumber: true, billDate: true, vendor: true, amount: true, litres: true, filePath: true },
