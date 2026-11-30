@@ -255,14 +255,17 @@ adminRouter.get('/audit-logs', requireAuth, requireTenant, requirePermission('au
   }
 });
 
-// ── Notifications (tenant + user scoped) ──────────────────────────────────
+// ── Notifications (tenant + user scoped, 7-day auto-expiry) ───────────────
+const NOTIFICATION_RETENTION_MS = 7 * 24 * 60 * 60 * 1000;
+
 adminRouter.get('/notifications', requireAuth, async (req, res, next) => {
   try {
     const userId = req.principal!.userId;
     const companyId = req.principal!.companyId ?? null;
+    const cutoff = new Date(Date.now() - NOTIFICATION_RETENTION_MS);
     const where = req.principal!.isPlatformAdmin && !companyId
-      ? { userId }
-      : { userId, ...(companyId ? { OR: [{ companyId }, { companyId: null }] } : {}) };
+      ? { userId, createdAt: { gte: cutoff } }
+      : { userId, createdAt: { gte: cutoff }, ...(companyId ? { OR: [{ companyId }, { companyId: null }] } : {}) };
     const items = await prisma.notification.findMany({
       where,
       include: { deliveries: { select: { channel: true, status: true, sentAt: true } } },
@@ -271,6 +274,43 @@ adminRouter.get('/notifications', requireAuth, async (req, res, next) => {
     });
     const unreadCount = items.filter((n) => !n.readAt).length;
     res.json({ items, unreadCount });
+  } catch (err) {
+    next(err);
+  }
+});
+
+adminRouter.delete('/notifications/:id', requireAuth, async (req, res, next) => {
+  try {
+    const id = String(req.params.id);
+    const existing = await prisma.notification.findFirst({
+      where: { id, userId: req.principal!.userId },
+      select: { id: true },
+    });
+    if (!existing) {
+      res.status(204).end();
+      return;
+    }
+    await prisma.notificationDelivery.deleteMany({ where: { notificationId: id } });
+    await prisma.notification.delete({ where: { id } });
+    res.status(204).end();
+  } catch (err) {
+    next(err);
+  }
+});
+
+adminRouter.delete('/notifications', requireAuth, async (req, res, next) => {
+  try {
+    const userId = req.principal!.userId;
+    const rows = await prisma.notification.findMany({
+      where: { userId },
+      select: { id: true },
+    });
+    if (rows.length > 0) {
+      const ids = rows.map((r) => r.id);
+      await prisma.notificationDelivery.deleteMany({ where: { notificationId: { in: ids } } });
+      await prisma.notification.deleteMany({ where: { id: { in: ids } } });
+    }
+    res.status(204).end();
   } catch (err) {
     next(err);
   }

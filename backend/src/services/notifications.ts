@@ -225,9 +225,30 @@ export async function notifyDriverById(
   }).catch(() => undefined);
 }
 
+export const NOTIFICATION_RETENTION_DAYS = 7;
+
+export async function pruneExpiredNotifications(): Promise<number> {
+  try {
+    const cutoff = new Date(Date.now() - NOTIFICATION_RETENTION_DAYS * 24 * 60 * 60 * 1000);
+    const expired = await prisma.notification.findMany({
+      where: { createdAt: { lt: cutoff } },
+      select: { id: true },
+      take: 500,
+    });
+    if (expired.length === 0) return 0;
+    const ids = expired.map((n) => n.id);
+    await prisma.notificationDelivery.deleteMany({ where: { notificationId: { in: ids } } });
+    const res = await prisma.notification.deleteMany({ where: { id: { in: ids } } });
+    return res.count;
+  } catch {
+    return 0;
+  }
+}
+
 /**
  * Background scheduler that checks every 5 minutes for upcoming trips starting
- * within the next 60 minutes and sends a one-time reminder to the assigned driver.
+ * within the next 60 minutes and sends a one-time reminder to the assigned driver,
+ * and automatically prunes notifications older than 7 days.
  */
 export function startNotificationScheduler(): void {
   if (schedulerStarted) return;
@@ -307,4 +328,10 @@ export function startNotificationScheduler(): void {
   setInterval(() => {
     void checkUpcomingTrips();
   }, 5 * 60_000);
+
+  // Automatically remove notifications older than 7 days on startup and every hour
+  void pruneExpiredNotifications();
+  setInterval(() => {
+    void pruneExpiredNotifications();
+  }, 60 * 60_000);
 }

@@ -1,4 +1,11 @@
-import { useEffect, useRef, useState, type FormEvent } from 'react';
+import {
+  useEffect,
+  useRef,
+  useState,
+  type FormEvent,
+  type PointerEvent as ReactPointerEvent,
+  type TouchEvent as ReactTouchEvent,
+} from 'react';
 import { useNavigate } from 'react-router';
 import {
   Bell,
@@ -6,6 +13,7 @@ import {
   CheckCheck,
   Megaphone,
   Send,
+  Trash2,
   X,
   AlertTriangle,
   CheckCircle2,
@@ -170,6 +178,23 @@ export function NotificationCenter({
     await loadNotifications();
   }
 
+  async function dismissNotification(id: string) {
+    setItems((prev) => {
+      const next = prev.filter((item) => item.id !== id);
+      onUnreadCountChange?.(next.filter((item) => !item.readAt).length);
+      return next;
+    });
+    if (!accessToken) return;
+    await apiFetch(`/api/v1/notifications/${id}`, { method: 'DELETE', token: accessToken }).catch(() => undefined);
+  }
+
+  async function clearAllNotifications() {
+    if (!accessToken || items.length === 0) return;
+    setItems([]);
+    onUnreadCountChange?.(0);
+    await apiFetch('/api/v1/notifications', { method: 'DELETE', token: accessToken }).catch(() => undefined);
+  }
+
   async function runAction(n: NotificationRow, action: NotificationActionItem) {
     if (!accessToken) return;
     if (action.kind === 'navigate' && action.to) {
@@ -277,6 +302,16 @@ export function NotificationCenter({
             >
               <CheckCheck className="h-4 w-4" />
             </button>
+            {items.length > 0 && (
+              <button
+                type="button"
+                onClick={() => void clearAllNotifications()}
+                title={isFr ? 'Tout supprimer' : 'Clear all'}
+                className="p-1.5 rounded-lg border border-[var(--border)] hover:bg-red-50 hover:text-red-600 hover:border-red-200 text-[var(--text-muted)] cursor-pointer transition-colors"
+              >
+                <Trash2 className="h-4 w-4" />
+              </button>
+            )}
             <button
               type="button"
               onClick={onClose}
@@ -363,61 +398,19 @@ export function NotificationCenter({
         )}
 
         {/* List */}
-        <div className="flex-1 overflow-y-auto p-3.5 space-y-2.5 text-xs">
-          {visibleItems.map((n) => {
-            const title = n.payload.title || n.eventType.replace(/_/g, ' ');
-            const body =
-              n.payload.body ||
-              (n.payload.jobNumber ? `${n.payload.jobNumber}: ${n.payload.from ?? ''} → ${n.payload.to ?? ''}` : '');
-            const isUnread = !n.readAt;
-            return (
-              <div
-                key={n.id}
-                onClick={() => isUnread && void markRead(n.id)}
-                className={`rounded-xl border border-[var(--border)] p-3 space-y-2 transition ${priorityStripe(n.payload.priority)} ${
-                  isUnread ? 'shadow-xs' : 'opacity-75'
-                }`}
-              >
-                <div className="flex items-start justify-between gap-2">
-                  <div className="font-bold text-[var(--text)] flex items-center gap-1.5">
-                    {n.payload.priority === 'urgent' && <AlertTriangle className="h-3.5 w-3.5 text-red-600 shrink-0" />}
-                    <span>{title}</span>
-                  </div>
-                  <span className="font-mono text-[10px] text-[var(--text-muted)] shrink-0">
-                    {formatTimeAgo(n.createdAt, isFr)}
-                  </span>
-                </div>
-                {body && <p className="text-[11px] text-[var(--text-muted)] leading-relaxed">{body}</p>}
-                {n.payload.actions && n.payload.actions.length > 0 && (
-                  <div className="flex flex-wrap gap-1.5 pt-1" onClick={(e) => e.stopPropagation()}>
-                    {n.payload.actions.map((a) => {
-                      const isBusy = busyActionId === `${n.id}:${a.id}`;
-                      return (
-                        <button
-                          key={a.id}
-                          type="button"
-                          disabled={isBusy}
-                          onClick={() => void runAction(n, a)}
-                          className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-semibold cursor-pointer disabled:opacity-50 ${
-                            a.tone === 'danger'
-                              ? 'bg-red-600 text-white'
-                              : a.tone === 'success'
-                                ? 'bg-emerald-600 text-white'
-                                : a.tone === 'neutral'
-                                  ? 'border border-[var(--border)] bg-[var(--surface)]'
-                                  : 'bg-[#2563EB] text-white'
-                          }`}
-                        >
-                          {isBusy && <Loader2 className="h-3 w-3 animate-spin" />}
-                          <span>{a.label}</span>
-                        </button>
-                      );
-                    })}
-                  </div>
-                )}
-              </div>
-            );
-          })}
+        <div className="flex-1 overflow-y-auto overflow-x-hidden p-3.5 space-y-2.5 text-xs">
+          {visibleItems.map((n) => (
+            <SwipeableNotificationCard
+              key={n.id}
+              item={n}
+              isFr={isFr}
+              busyActionId={busyActionId}
+              priorityStripe={priorityStripe(n.payload.priority)}
+              onMarkRead={() => void markRead(n.id)}
+              onRunAction={(a) => void runAction(n, a)}
+              onDismiss={() => void dismissNotification(n.id)}
+            />
+          ))}
           {visibleItems.length === 0 && (
             <div className="py-16 text-center text-[var(--text-muted)] space-y-2">
               <Bell className="h-8 w-8 mx-auto opacity-30" />
@@ -425,6 +418,227 @@ export function NotificationCenter({
             </div>
           )}
         </div>
+
+        {/* Footer retention & gesture hint */}
+        <div className="px-4 py-2 border-t border-[var(--border)] bg-[var(--bg)]/50 text-[10px] text-[var(--text-muted)] flex items-center justify-between gap-2">
+          <span>{isFr ? 'Glissez à gauche pour supprimer' : 'Swipe left to remove'}</span>
+          <span>{isFr ? 'Suppression auto après 7 jours' : 'Auto-removes after 7 days'}</span>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+interface SwipeableNotificationCardProps {
+  item: NotificationRow;
+  isFr: boolean;
+  busyActionId: string | null;
+  priorityStripe: string;
+  onMarkRead: () => void;
+  onRunAction: (a: NotificationActionItem) => void;
+  onDismiss: () => void;
+}
+
+function SwipeableNotificationCard({
+  item: n,
+  isFr,
+  busyActionId,
+  priorityStripe,
+  onMarkRead,
+  onRunAction,
+  onDismiss,
+}: SwipeableNotificationCardProps) {
+  const [offsetX, setOffsetX] = useState(0);
+  const [dragging, setDragging] = useState(false);
+  const [removing, setRemoving] = useState(false);
+  const startRef = useRef<{ x: number; y: number; locked: 'h' | 'v' | null } | null>(null);
+  const dismissedRef = useRef(false);
+
+  const SWIPE_THRESHOLD = 84;
+
+  function triggerRemove() {
+    if (dismissedRef.current) return;
+    dismissedRef.current = true;
+    setDragging(false);
+    setRemoving(true);
+    setOffsetX(-420);
+    window.setTimeout(() => {
+      onDismiss();
+    }, 240);
+  }
+
+  function handleTouchStart(e: ReactTouchEvent<HTMLDivElement>) {
+    if (removing || e.touches.length !== 1) return;
+    const t = e.touches[0];
+    if (!t) return;
+    startRef.current = { x: t.clientX, y: t.clientY, locked: null };
+  }
+
+  function handleTouchMove(e: ReactTouchEvent<HTMLDivElement>) {
+    if (!startRef.current || removing) return;
+    const t = e.touches[0];
+    if (!t) return;
+    const dx = t.clientX - startRef.current.x;
+    const dy = t.clientY - startRef.current.y;
+    if (!startRef.current.locked) {
+      if (Math.abs(dx) < 8 && Math.abs(dy) < 8) return;
+      startRef.current.locked = Math.abs(dx) > Math.abs(dy) ? 'h' : 'v';
+    }
+    if (startRef.current.locked !== 'h') return;
+    setDragging(true);
+    // Allow smooth left slide with gentle resistance on slight right pull
+    const nextX = dx < 0 ? Math.max(dx, -220) : Math.min(dx * 0.15, 16);
+    setOffsetX(nextX);
+  }
+
+  function handleTouchEnd() {
+    if (!startRef.current) return;
+    startRef.current = null;
+    if (offsetX <= -SWIPE_THRESHOLD) {
+      triggerRemove();
+    } else {
+      setDragging(false);
+      setOffsetX(0);
+    }
+  }
+
+  function handlePointerDown(e: ReactPointerEvent<HTMLDivElement>) {
+    // Only handle mouse drag on desktop (touch uses native touch handlers above)
+    if (e.pointerType !== 'mouse' || e.button !== 0 || removing) return;
+    if ((e.target as HTMLElement).closest('button')) return;
+    startRef.current = { x: e.clientX, y: e.clientY, locked: null };
+    e.currentTarget.setPointerCapture(e.pointerId);
+  }
+
+  function handlePointerMove(e: ReactPointerEvent<HTMLDivElement>) {
+    if (e.pointerType !== 'mouse' || !startRef.current || removing) return;
+    const dx = e.clientX - startRef.current.x;
+    const dy = e.clientY - startRef.current.y;
+    if (!startRef.current.locked) {
+      if (Math.abs(dx) < 6 && Math.abs(dy) < 6) return;
+      startRef.current.locked = Math.abs(dx) > Math.abs(dy) ? 'h' : 'v';
+    }
+    if (startRef.current.locked !== 'h') return;
+    setDragging(true);
+    const nextX = dx < 0 ? Math.max(dx, -220) : Math.min(dx * 0.15, 14);
+    setOffsetX(nextX);
+  }
+
+  function handlePointerUp(e: ReactPointerEvent<HTMLDivElement>) {
+    if (e.pointerType !== 'mouse' || !startRef.current) return;
+    if (e.currentTarget.hasPointerCapture(e.pointerId)) {
+      e.currentTarget.releasePointerCapture(e.pointerId);
+    }
+    startRef.current = null;
+    if (offsetX <= -SWIPE_THRESHOLD) {
+      triggerRemove();
+    } else {
+      setDragging(false);
+      setOffsetX(0);
+    }
+  }
+
+  const title = n.payload.title || n.eventType.replace(/_/g, ' ');
+  const body =
+    n.payload.body ||
+    (n.payload.jobNumber ? `${n.payload.jobNumber}: ${n.payload.from ?? ''} → ${n.payload.to ?? ''}` : '');
+  const isUnread = !n.readAt;
+  const swipeProgress = Math.min(1, Math.abs(Math.min(0, offsetX)) / SWIPE_THRESHOLD);
+
+  return (
+    <div
+      className={`relative overflow-hidden rounded-xl transition-all duration-200 ${
+        removing ? 'max-h-0 opacity-0 !my-0 scale-[0.98]' : 'max-h-[420px] opacity-100'
+      }`}
+    >
+      {/* Crimson slide-to-remove backdrop */}
+      <div
+        className="absolute inset-0 rounded-xl bg-gradient-to-l from-red-600 to-rose-500 flex items-center justify-end pr-4 text-white select-none pointer-events-none"
+        style={{ opacity: offsetX < -4 || removing ? Math.max(0.35, swipeProgress) : 0 }}
+      >
+        <div
+          className="flex items-center gap-1.5 font-semibold text-[11px] transition-transform"
+          style={{ transform: `scale(${0.85 + swipeProgress * 0.2})` }}
+        >
+          <Trash2 className="h-4 w-4" />
+          <span>{isFr ? 'Supprimer' : 'Remove'}</span>
+        </div>
+      </div>
+
+      {/* Foreground swipeable card */}
+      <div
+        onTouchStart={handleTouchStart}
+        onTouchMove={handleTouchMove}
+        onTouchEnd={handleTouchEnd}
+        onTouchCancel={handleTouchEnd}
+        onPointerDown={handlePointerDown}
+        onPointerMove={handlePointerMove}
+        onPointerUp={handlePointerUp}
+        onPointerCancel={handlePointerUp}
+        onClick={() => {
+          if (Math.abs(offsetX) > 4 || removing) return;
+          if (isUnread) onMarkRead();
+        }}
+        style={{
+          transform: `translate3d(${offsetX}px, 0, 0)`,
+          transition: dragging ? 'none' : 'transform 240ms cubic-bezier(0.22, 1, 0.36, 1)',
+          touchAction: 'pan-y',
+        }}
+        className={`group relative rounded-xl border border-[var(--border)] bg-[var(--surface)] p-3 space-y-2 select-none ${priorityStripe} ${
+          isUnread ? 'shadow-xs' : 'opacity-80'
+        }`}
+      >
+        <div className="flex items-start justify-between gap-2">
+          <div className="font-bold text-[var(--text)] flex items-center gap-1.5 min-w-0">
+            {n.payload.priority === 'urgent' && <AlertTriangle className="h-3.5 w-3.5 text-red-600 shrink-0" />}
+            <span className="truncate">{title}</span>
+          </div>
+          <div className="flex items-center gap-1.5 shrink-0">
+            <span className="font-mono text-[10px] text-[var(--text-muted)]">
+              {formatTimeAgo(n.createdAt, isFr)}
+            </span>
+            <button
+              type="button"
+              onClick={(e) => {
+                e.stopPropagation();
+                triggerRemove();
+              }}
+              title={isFr ? 'Supprimer la notification' : 'Remove notification'}
+              aria-label={isFr ? 'Supprimer la notification' : 'Remove notification'}
+              className="p-1 -mr-1 rounded-md text-[var(--text-muted)] opacity-60 sm:opacity-0 sm:group-hover:opacity-100 hover:opacity-100 hover:bg-red-50 hover:text-red-600 transition cursor-pointer"
+            >
+              <X className="h-3.5 w-3.5" />
+            </button>
+          </div>
+        </div>
+        {body && <p className="text-[11px] text-[var(--text-muted)] leading-relaxed">{body}</p>}
+        {n.payload.actions && n.payload.actions.length > 0 && (
+          <div className="flex flex-wrap gap-1.5 pt-1" onClick={(e) => e.stopPropagation()}>
+            {n.payload.actions.map((a) => {
+              const isBusy = busyActionId === `${n.id}:${a.id}`;
+              return (
+                <button
+                  key={a.id}
+                  type="button"
+                  disabled={isBusy}
+                  onClick={() => onRunAction(a)}
+                  className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-semibold cursor-pointer disabled:opacity-50 ${
+                    a.tone === 'danger'
+                      ? 'bg-red-600 text-white'
+                      : a.tone === 'success'
+                        ? 'bg-emerald-600 text-white'
+                        : a.tone === 'neutral'
+                          ? 'border border-[var(--border)] bg-[var(--surface)]'
+                          : 'bg-[#2563EB] text-white'
+                  }`}
+                >
+                  {isBusy && <Loader2 className="h-3 w-3 animate-spin" />}
+                  <span>{a.label}</span>
+                </button>
+              );
+            })}
+          </div>
+        )}
       </div>
     </div>
   );
