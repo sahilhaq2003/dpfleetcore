@@ -1459,8 +1459,8 @@ export function DriverPwaPage({ standalone = false }: { standalone?: boolean }) 
         {/* Fixed Floating Bottom Pill Navigation Bar (hidden while iOS/Android keyboard is open so it never floats above the keyboard) */}
         {!keyboardOpen && (
         <div
-          className="fixed bottom-0 inset-x-0 z-30 flex justify-center px-4 pt-2 pointer-events-none"
-          style={{ paddingBottom: 'calc(env(safe-area-inset-bottom, 0px) + 12px)' }}
+          className="fixed bottom-0 inset-x-0 z-30 flex justify-center px-4 pt-1 pointer-events-none"
+          style={{ paddingBottom: 'calc(env(safe-area-inset-bottom, 0px) + 5px)' }}
         >
           <nav className="pointer-events-auto w-full max-w-md rounded-full bg-[#0F172A]/95 backdrop-blur-md border border-white/15 shadow-[0_12px_36px_rgba(15,23,42,0.35)] p-1.5 grid grid-cols-4 gap-1">
             {[
