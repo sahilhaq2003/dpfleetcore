@@ -1,10 +1,11 @@
 import { useEffect, useState, type FormEvent } from 'react';
-import { Wrench, CheckCircle2, AlertTriangle, Search, KeyRound } from 'lucide-react';
+import { Wrench, CheckCircle2, AlertTriangle, Search, KeyRound, Pencil, Trash2 } from 'lucide-react';
 import { apiFetch } from '../services/api/client.ts';
 import { useAuthStore } from '../stores/authStore.ts';
 import { StatusBadge } from '../components/ui/StatusBadge.tsx';
 import {
   CollapsibleFormPanel,
+  ConfirmDeleteModal,
   fieldInput,
   fieldLabel,
   fieldSelect,
@@ -42,6 +43,9 @@ export function TrucksPage() {
   const [q, setQ] = useState('');
   const [statusFilter, setStatusFilter] = useState('');
   const [formOpen, setFormOpen] = useState(false);
+  const [editTruckId, setEditTruckId] = useState<string | null>(null);
+  const [deleteTarget, setDeleteTarget] = useState<{ id: string; label: string } | null>(null);
+  const [deleting, setDeleting] = useState(false);
   const [unitNumber, setUnitNumber] = useState('');
   const [plate, setPlate] = useState('');
   const [equipmentTypeId, setEquipmentTypeId] = useState('');
@@ -62,26 +66,70 @@ export function TrucksPage() {
 
   useEffect(() => { void load(); }, [accessToken, q, statusFilter]);
 
+  function openNewTruck() {
+    setEditTruckId(null);
+    setUnitNumber('');
+    setPlate('');
+    setMake('Kenworth');
+    setModel('');
+    setYear(String(new Date().getFullYear()));
+    setFormOpen((v) => !v);
+  }
+
+  function openEditTruck(t: (typeof items)[number]) {
+    setEditTruckId(t.id);
+    setUnitNumber(t.unitNumber);
+    setPlate(t.plate);
+    const matchedEq = eqTypes.find((eq) => eq.labelEn === t.equipmentType.labelEn || eq.labelFr === t.equipmentType.labelFr);
+    if (matchedEq) setEquipmentTypeId(matchedEq.id);
+    setMake(t.make ?? 'Kenworth');
+    setModel(t.model ?? '');
+    setYear(t.year ? String(t.year) : '');
+    setFormOpen(true);
+  }
+
   async function createTruck(e: FormEvent) {
     e.preventDefault();
     if (!accessToken) return;
-    await apiFetch('/api/v1/trucks', {
-      method: 'POST',
-      token: accessToken,
-      body: JSON.stringify({
-        unitNumber,
-        plate,
-        equipmentTypeId,
-        make: make || null,
-        model: model || null,
-        year: year ? Number(year) : null,
-      }),
-    });
+    const payload = {
+      unitNumber,
+      plate,
+      equipmentTypeId,
+      make: make || null,
+      model: model || null,
+      year: year ? Number(year) : null,
+    };
+    if (editTruckId) {
+      await apiFetch(`/api/v1/trucks/${editTruckId}`, {
+        method: 'PATCH',
+        token: accessToken,
+        body: JSON.stringify(payload),
+      });
+    } else {
+      await apiFetch('/api/v1/trucks', {
+        method: 'POST',
+        token: accessToken,
+        body: JSON.stringify(payload),
+      });
+    }
+    setEditTruckId(null);
     setUnitNumber('');
     setPlate('');
     setModel('');
     setFormOpen(false);
     await load();
+  }
+
+  async function confirmDeleteTruck() {
+    if (!accessToken || !deleteTarget) return;
+    setDeleting(true);
+    try {
+      await apiFetch(`/api/v1/trucks/${deleteTarget.id}`, { method: 'DELETE', token: accessToken });
+      setDeleteTarget(null);
+      await load();
+    } finally {
+      setDeleting(false);
+    }
   }
 
   async function truckAction(id: string, action: 'enter-garage' | 'release' | 'out-of-service') {
@@ -97,7 +145,7 @@ export function TrucksPage() {
         subtitle={isFr ? 'Gérez vos camions, catégories Québec et statuts de disponibilité.' : 'Manage your fleet units, Quebec vehicle categories, and availability.'}
         actionLabel={isFr ? 'Ajouter véhicule' : 'Add Vehicle'}
         formOpen={formOpen}
-        onToggleForm={() => setFormOpen((v) => !v)}
+        onToggleForm={openNewTruck}
       />
 
       <KpiStrip
@@ -201,6 +249,22 @@ export function TrucksPage() {
                         <AlertTriangle className="h-3 w-3 inline mr-1" />OOS
                       </button>
                     )}
+                    <button
+                      type="button"
+                      onClick={() => openEditTruck(t)}
+                      title={isFr ? 'Modifier' : 'Edit'}
+                      className="px-2 py-1 rounded-lg border border-[var(--border)] hover:bg-[var(--bg)] cursor-pointer"
+                    >
+                      <Pencil className="h-3 w-3 inline" />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setDeleteTarget({ id: t.id, label: `${t.unitNumber} (${t.plate})` })}
+                      title={isFr ? 'Supprimer' : 'Delete'}
+                      className="px-2 py-1 rounded-lg border border-red-300 text-red-600 hover:bg-red-50 cursor-pointer"
+                    >
+                      <Trash2 className="h-3 w-3 inline" />
+                    </button>
                   </td>
                 </tr>
               ))}
@@ -208,6 +272,17 @@ export function TrucksPage() {
           </table>
         </div>
       </div>
+
+      <ConfirmDeleteModal
+        open={Boolean(deleteTarget)}
+        busy={deleting}
+        title={isFr ? `Supprimer le véhicule ${deleteTarget?.label ?? ''} ?` : `Delete vehicle "${deleteTarget?.label ?? ''}"?`}
+        message={isFr ? 'Êtes-vous sûr de vouloir supprimer ce véhicule de la flotte active ? Les anciens travaux resteront conservés dans l’historique.' : 'Are you sure you want to delete this vehicle from the active fleet? Past jobs and records will remain in history.'}
+        confirmLabel={isFr ? 'Oui, supprimer' : 'Yes, Delete'}
+        cancelLabel={isFr ? 'Annuler' : 'Cancel'}
+        onCancel={() => setDeleteTarget(null)}
+        onConfirm={() => void confirmDeleteTruck()}
+      />
     </div>
   );
 }
@@ -227,6 +302,9 @@ export function DriversPage() {
     }>
   >([]);
   const [formOpen, setFormOpen] = useState(false);
+  const [editDriverId, setEditDriverId] = useState<string | null>(null);
+  const [deleteDriverTarget, setDeleteDriverTarget] = useState<{ id: string; name: string } | null>(null);
+  const [deletingDriver, setDeletingDriver] = useState(false);
   const [fullName, setFullName] = useState('');
   const [employeeNo, setEmployeeNo] = useState('');
   const [phoneE164, setPhoneE164] = useState('');
@@ -245,29 +323,66 @@ export function DriversPage() {
   }
   useEffect(() => { void load(); }, [accessToken]);
 
+  function openNewDriver() {
+    setEditDriverId(null);
+    setFullName('');
+    setEmployeeNo('');
+    setPhoneE164('');
+    setLicenceClass('1');
+    setEmail('');
+    setPassword('');
+    setFormOpen((v) => !v);
+  }
+
+  function openEditDriver(d: (typeof items)[number]) {
+    setEditDriverId(d.id);
+    setFullName(d.fullName);
+    setEmployeeNo(d.employeeNo ?? '');
+    setPhoneE164(d.phoneE164 ?? '');
+    setLicenceClass(d.licenceClass ?? '1');
+    setEmail('');
+    setPassword('');
+    setFormOpen(true);
+  }
+
   async function createDriver(e: FormEvent) {
     e.preventDefault();
     if (!accessToken) return;
     setFeedback(null);
     try {
-      await apiFetch('/api/v1/drivers', {
-        method: 'POST',
-        token: accessToken,
-        body: JSON.stringify({
-          fullName,
-          employeeNo: employeeNo || null,
-          phoneE164: phoneE164 || null,
-          licenceClass: licenceClass || null,
-          email: email.trim() || null,
-          password: password.trim() || null,
-        }),
-      });
-      setFeedback({
-        type: 'ok',
-        text: email.trim()
-          ? isFr ? `Chauffeur créé et compte mobile activé (${email.trim()}).` : `Driver created with login account (${email.trim()}).`
-          : isFr ? 'Chauffeur créé.' : 'Driver created.',
-      });
+      if (editDriverId) {
+        await apiFetch(`/api/v1/drivers/${editDriverId}`, {
+          method: 'PATCH',
+          token: accessToken,
+          body: JSON.stringify({
+            fullName,
+            employeeNo: employeeNo || null,
+            phoneE164: phoneE164 || null,
+            licenceClass: licenceClass || null,
+          }),
+        });
+        setFeedback({ type: 'ok', text: isFr ? 'Chauffeur mis à jour.' : 'Driver updated.' });
+      } else {
+        await apiFetch('/api/v1/drivers', {
+          method: 'POST',
+          token: accessToken,
+          body: JSON.stringify({
+            fullName,
+            employeeNo: employeeNo || null,
+            phoneE164: phoneE164 || null,
+            licenceClass: licenceClass || null,
+            email: email.trim() || null,
+            password: password.trim() || null,
+          }),
+        });
+        setFeedback({
+          type: 'ok',
+          text: email.trim()
+            ? isFr ? `Chauffeur créé et compte mobile activé (${email.trim()}).` : `Driver created with login account (${email.trim()}).`
+            : isFr ? 'Chauffeur créé.' : 'Driver created.',
+        });
+      }
+      setEditDriverId(null);
       setFullName('');
       setEmployeeNo('');
       setPhoneE164('');
@@ -278,8 +393,24 @@ export function DriversPage() {
     } catch (err) {
       setFeedback({
         type: 'err',
-        text: err instanceof Error ? err.message : isFr ? 'Erreur lors de la création.' : 'Failed to create driver.',
+        text: err instanceof Error ? err.message : isFr ? 'Erreur lors de l’enregistrement.' : 'Failed to save driver.',
       });
+    }
+  }
+
+  async function confirmDeleteDriver() {
+    if (!accessToken || !deleteDriverTarget) return;
+    setDeletingDriver(true);
+    setFeedback(null);
+    try {
+      await apiFetch(`/api/v1/drivers/${deleteDriverTarget.id}`, { method: 'DELETE', token: accessToken });
+      setFeedback({ type: 'ok', text: isFr ? `Chauffeur « ${deleteDriverTarget.name} » supprimé.` : `Driver "${deleteDriverTarget.name}" deleted.` });
+      setDeleteDriverTarget(null);
+      await load();
+    } catch (err) {
+      setFeedback({ type: 'err', text: err instanceof Error ? err.message : 'Failed to delete driver.' });
+    } finally {
+      setDeletingDriver(false);
     }
   }
 
@@ -328,7 +459,7 @@ export function DriversPage() {
         subtitle={isFr ? 'Créez des profils chauffeurs et attribuez leurs identifiants de connexion au portail mobile.' : 'Create driver profiles and provision their Driver Portal login credentials.'}
         actionLabel={isFr ? 'Ajouter chauffeur' : 'Add Driver'}
         formOpen={formOpen}
-        onToggleForm={() => setFormOpen((v) => !v)}
+        onToggleForm={openNewDriver}
       />
 
       <KpiStrip
@@ -451,7 +582,7 @@ export function DriversPage() {
                     <span className="text-[var(--text-muted)]">{isFr ? 'Aucun accès' : 'No login yet'}</span>
                   )}
                 </td>
-                <td className="p-3 text-right">
+                <td className="p-3 text-right space-x-1.5 whitespace-nowrap">
                   <button
                     type="button"
                     onClick={() => {
@@ -464,12 +595,39 @@ export function DriversPage() {
                     <KeyRound className="h-3 w-3" />
                     {d.user?.email ? (isFr ? 'Réinitialiser' : 'Reset Login') : isFr ? 'Créer accès' : 'Set Login'}
                   </button>
+                  <button
+                    type="button"
+                    onClick={() => openEditDriver(d)}
+                    title={isFr ? 'Modifier' : 'Edit'}
+                    className="px-2 py-1 rounded-lg border border-[var(--border)] hover:bg-[var(--bg)] cursor-pointer"
+                  >
+                    <Pencil className="h-3 w-3 inline" />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setDeleteDriverTarget({ id: d.id, name: d.fullName })}
+                    title={isFr ? 'Supprimer' : 'Delete'}
+                    className="px-2 py-1 rounded-lg border border-red-300 text-red-600 hover:bg-red-50 cursor-pointer"
+                  >
+                    <Trash2 className="h-3 w-3 inline" />
+                  </button>
                 </td>
               </tr>
             ))}
           </tbody>
         </table>
       </div>
+
+      <ConfirmDeleteModal
+        open={Boolean(deleteDriverTarget)}
+        busy={deletingDriver}
+        title={isFr ? `Supprimer le chauffeur ${deleteDriverTarget?.name ?? ''} ?` : `Delete driver "${deleteDriverTarget?.name ?? ''}"?`}
+        message={isFr ? 'Êtes-vous sûr de vouloir supprimer ce chauffeur ? Son accès au portail mobile sera également désactivé.' : 'Are you sure you want to delete this driver? Their mobile portal login will also be deactivated.'}
+        confirmLabel={isFr ? 'Oui, supprimer' : 'Yes, Delete'}
+        cancelLabel={isFr ? 'Annuler' : 'Cancel'}
+        onCancel={() => setDeleteDriverTarget(null)}
+        onConfirm={() => void confirmDeleteDriver()}
+      />
     </div>
   );
 }
@@ -479,6 +637,9 @@ export function ClientsPage() {
   const isFr = locale === 'fr-CA';
   const [items, setItems] = useState<Array<{ id: string; name: string; billingNotes: string | null; _count: { jobs: number } }>>([]);
   const [formOpen, setFormOpen] = useState(false);
+  const [editClientId, setEditClientId] = useState<string | null>(null);
+  const [deleteClientTarget, setDeleteClientTarget] = useState<{ id: string; name: string } | null>(null);
+  const [deletingClient, setDeletingClient] = useState(false);
   const [q, setQ] = useState('');
   const [name, setName] = useState('');
   const [billingNotes, setBillingNotes] = useState('');
@@ -490,14 +651,46 @@ export function ClientsPage() {
   }
   useEffect(() => { void load(); }, [accessToken]);
 
+  function openNewClient() {
+    setEditClientId(null);
+    setName('');
+    setBillingNotes('');
+    setFormOpen((v) => !v);
+  }
+
+  function openEditClient(c: (typeof items)[number]) {
+    setEditClientId(c.id);
+    setName(c.name);
+    setBillingNotes(c.billingNotes ?? '');
+    setFormOpen(true);
+  }
+
   async function createClient(e: FormEvent) {
     e.preventDefault();
     if (!accessToken) return;
-    await apiFetch('/api/v1/clients', { method: 'POST', token: accessToken, body: JSON.stringify({ name, billingNotes: billingNotes || null }) });
+    const payload = { name, billingNotes: billingNotes || null };
+    if (editClientId) {
+      await apiFetch(`/api/v1/clients/${editClientId}`, { method: 'PATCH', token: accessToken, body: JSON.stringify(payload) });
+    } else {
+      await apiFetch('/api/v1/clients', { method: 'POST', token: accessToken, body: JSON.stringify(payload) });
+    }
+    setEditClientId(null);
     setName('');
     setBillingNotes('');
     setFormOpen(false);
     await load();
+  }
+
+  async function confirmDeleteClient() {
+    if (!accessToken || !deleteClientTarget) return;
+    setDeletingClient(true);
+    try {
+      await apiFetch(`/api/v1/clients/${deleteClientTarget.id}`, { method: 'DELETE', token: accessToken });
+      setDeleteClientTarget(null);
+      await load();
+    } finally {
+      setDeletingClient(false);
+    }
   }
 
   const [clientCategory, setClientCategory] = useState('');
@@ -514,13 +707,13 @@ export function ClientsPage() {
         subtitle={isFr ? 'Répertoire clients avec notes de facturation et volume de travaux.' : 'Client directory with billing notes and job volume.'}
         actionLabel={isFr ? 'Ajouter client' : 'Add Client'}
         formOpen={formOpen}
-        onToggleForm={() => setFormOpen((v) => !v)}
+        onToggleForm={openNewClient}
       />
 
       <CollapsibleFormPanel
         open={formOpen}
-        title={isFr ? 'Nouveau client' : 'Add New Client'}
-        onClose={() => setFormOpen(false)}
+        title={editClientId ? (isFr ? 'Modifier le client' : 'Edit Client') : isFr ? 'Nouveau client' : 'Add New Client'}
+        onClose={() => { setFormOpen(false); setEditClientId(null); }}
       >
         <form onSubmit={createClient} className="grid sm:grid-cols-3 gap-3 items-end">
           <div>
@@ -560,6 +753,7 @@ export function ClientsPage() {
                 <th className="p-3 font-semibold">{isFr ? 'Nom' : 'Name'}</th>
                 <th className="p-3 font-semibold">{isFr ? 'Travaux' : 'Jobs'}</th>
                 <th className="p-3 font-semibold">{isFr ? 'Notes de facturation' : 'Billing Notes'}</th>
+                <th className="p-3 text-right font-semibold">Actions</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-[var(--border)]">
@@ -570,12 +764,41 @@ export function ClientsPage() {
                   <td className="p-3 font-semibold">{c.name}</td>
                   <td className="p-3 font-mono">{c._count.jobs}</td>
                   <td className="p-3 text-[var(--text-muted)]">{c.billingNotes ?? '—'}</td>
+                  <td className="p-3 text-right space-x-1.5 whitespace-nowrap">
+                    <button
+                      type="button"
+                      onClick={() => openEditClient(c)}
+                      title={isFr ? 'Modifier' : 'Edit'}
+                      className="px-2 py-1 rounded-lg border border-[var(--border)] hover:bg-[var(--bg)] cursor-pointer"
+                    >
+                      <Pencil className="h-3 w-3 inline" />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setDeleteClientTarget({ id: c.id, name: c.name })}
+                      title={isFr ? 'Supprimer' : 'Delete'}
+                      className="px-2 py-1 rounded-lg border border-red-300 text-red-600 hover:bg-red-50 cursor-pointer"
+                    >
+                      <Trash2 className="h-3 w-3 inline" />
+                    </button>
+                  </td>
                 </tr>
               ))}
             </tbody>
           </table>
         </div>
       </div>
+
+      <ConfirmDeleteModal
+        open={Boolean(deleteClientTarget)}
+        busy={deletingClient}
+        title={isFr ? `Supprimer le client ${deleteClientTarget?.name ?? ''} ?` : `Delete client "${deleteClientTarget?.name ?? ''}"?`}
+        message={isFr ? 'Êtes-vous sûr de vouloir supprimer ce client ? Ses anciens travaux resteront conservés dans l’historique.' : 'Are you sure you want to delete this client? Past jobs and records will remain in history.'}
+        confirmLabel={isFr ? 'Oui, supprimer' : 'Yes, Delete'}
+        cancelLabel={isFr ? 'Annuler' : 'Cancel'}
+        onCancel={() => setDeleteClientTarget(null)}
+        onConfirm={() => void confirmDeleteClient()}
+      />
     </div>
   );
 }

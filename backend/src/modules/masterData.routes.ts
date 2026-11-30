@@ -81,6 +81,23 @@ masterDataRouter.patch('/clients/:id', requireAuth, requireTenant, requirePermis
   }
 });
 
+masterDataRouter.delete('/clients/:id', requireAuth, requireTenant, requirePermission('clients.manage'), async (req, res, next) => {
+  try {
+    const id = String(req.params.id);
+    const companyId = req.tenant!.companyId;
+    const prev = await prisma.client.findFirst({ where: { id, companyId } });
+    if (!prev) throw new AppError(404, 'NOT_FOUND', 'client.notFound');
+    await prisma.client.update({
+      where: { id },
+      data: { active: false, deactivatedAt: new Date() },
+    });
+    await writeAudit({ req, action: 'CLIENT_DELETED', entityType: 'Client', entityId: id, previousValue: prev });
+    res.status(204).end();
+  } catch (err) {
+    next(err);
+  }
+});
+
 // ── Drivers ────────────────────────────────────────────────────────────────
 const driverCreateSchema = z.object({
   fullName: z.string().min(1).max(160),
@@ -341,6 +358,35 @@ masterDataRouter.patch('/drivers/:id', requireAuth, requireTenant, requirePermis
   }
 });
 
+masterDataRouter.delete('/drivers/:id', requireAuth, requireTenant, requirePermission('drivers.manage'), async (req, res, next) => {
+  try {
+    const id = String(req.params.id);
+    const companyId = req.tenant!.companyId;
+    const prev = await prisma.driver.findFirst({ where: { id, companyId } });
+    if (!prev) throw new AppError(404, 'NOT_FOUND', 'driver.notFound');
+    await prisma.$transaction(async (tx) => {
+      await tx.driver.update({
+        where: { id },
+        data: { active: false, deactivatedAt: new Date(), status: 'suspended' },
+      });
+      if (prev.userId) {
+        await tx.companyMembership.updateMany({
+          where: { companyId, userId: prev.userId },
+          data: { status: 'SUSPENDED' },
+        });
+        await tx.user.update({
+          where: { id: prev.userId },
+          data: { active: false, deactivatedAt: new Date() },
+        });
+      }
+    });
+    await writeAudit({ req, action: 'DRIVER_DELETED', entityType: 'Driver', entityId: id, previousValue: prev });
+    res.status(204).end();
+  } catch (err) {
+    next(err);
+  }
+});
+
 // ── Trucks & Fleet Status ──────────────────────────────────────────────────
 const truckCreateSchema = z.object({
   unitNumber: z.string().min(1).max(32),
@@ -477,6 +523,23 @@ masterDataRouter.patch('/trucks/:id', requireAuth, requireTenant, requirePermiss
     });
     await writeAudit({ req, action: 'TRUCK_UPDATED', entityType: 'Truck', entityId: id, previousValue: prev, newValue: updated });
     res.json(updated);
+  } catch (err) {
+    next(err);
+  }
+});
+
+masterDataRouter.delete('/trucks/:id', requireAuth, requireTenant, requirePermission('trucks.manage'), async (req, res, next) => {
+  try {
+    const id = String(req.params.id);
+    const companyId = req.tenant!.companyId;
+    const prev = await prisma.truck.findFirst({ where: { id, companyId } });
+    if (!prev) throw new AppError(404, 'NOT_FOUND', 'truck.notFound');
+    await prisma.truck.update({
+      where: { id },
+      data: { active: false, status: TruckStatus.OUT_OF_SERVICE, version: { increment: 1 } },
+    });
+    await writeAudit({ req, action: 'TRUCK_DELETED', entityType: 'Truck', entityId: id, previousValue: prev });
+    res.status(204).end();
   } catch (err) {
     next(err);
   }
