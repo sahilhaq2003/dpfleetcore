@@ -166,6 +166,15 @@ export function SearchFilterBar({
   );
 }
 
+export function DataLoadingCard({ label = 'Loading…' }: { label?: string }) {
+  return (
+    <div className="rounded-2xl border border-[var(--border)] bg-[var(--surface)] p-12 flex flex-col items-center justify-center gap-2.5 text-xs text-[var(--text-muted)] shadow-2xs">
+      <Loader2 className="h-6 w-6 animate-spin text-[#2563EB]" />
+      <span>{label}</span>
+    </div>
+  );
+}
+
 export function ConfirmDeleteModal({
   open,
   title,

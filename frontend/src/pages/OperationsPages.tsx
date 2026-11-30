@@ -10,6 +10,7 @@ import { LocationSearchInput } from '../components/ui/LocationSearchInput.tsx';
 import { loadGoogleMaps } from '../utils/googleMaps.ts';
 import {
   CollapsibleFormPanel,
+  DataLoadingCard,
   fieldInput,
   fieldLabel,
   fieldSelect,
@@ -54,6 +55,7 @@ export function ClientRequestsPage({ portal = false }: { portal?: boolean }) {
   const { accessToken, user, locale, setLocale, clearSession } = useAuthStore();
   const fr = locale === 'fr-CA';
   const [items, setItems] = useState<ClientRequestItem[]>([]);
+  const [initialLoading, setInitialLoading] = useState(true);
   const [clients, setClients] = useState<Array<{ id: string; name: string }>>([]);
   const [formOpen, setFormOpen] = useState(portal);
   const [statusFilter, setStatusFilter] = useState('');
@@ -80,7 +82,8 @@ export function ClientRequestsPage({ portal = false }: { portal?: boolean }) {
     if (!accessToken) return;
     void apiFetch<{ items: ClientRequestItem[] }>('/api/v1/client-requests', { token: accessToken })
       .then((r) => setItems(r.items))
-      .catch((e: Error) => setError(e.message));
+      .catch((e: Error) => setError(e.message))
+      .finally(() => setInitialLoading(false));
     if (staff) {
       void apiFetch<{ items: Array<{ id: string; name: string }> }>('/api/v1/clients', { token: accessToken })
         .then((r) => setClients(r.items))
@@ -294,6 +297,9 @@ export function ClientRequestsPage({ portal = false }: { portal?: boolean }) {
         countLabel={`${filtered.filter((item) => !reqSearchQ.trim() || `${item.companyName} ${item.contactName} ${item.serviceType} ${item.location}`.toLowerCase().includes(reqSearchQ.toLowerCase())).length} ${fr ? 'demandes' : 'requests'}`}
       />
 
+      {initialLoading ? (
+        <DataLoadingCard label={fr ? 'Chargement des demandes…' : 'Loading client requests…'} />
+      ) : (
       <div className="space-y-3">
         {filtered
           .filter((item) => !reqSearchQ.trim() || `${item.companyName} ${item.contactName} ${item.serviceType} ${item.location}`.toLowerCase().includes(reqSearchQ.toLowerCase()))
@@ -329,6 +335,7 @@ export function ClientRequestsPage({ portal = false }: { portal?: boolean }) {
           );
         })}
       </div>
+      )}
     </div>
     </div>
   );
@@ -354,6 +361,7 @@ export function BillsPage({ category }: { category: 'job' | 'gas' | 'other' }) {
   const { accessToken, locale } = useAuthStore();
   const fr = locale === 'fr-CA';
   const [items, setItems] = useState<BillItem[]>([]);
+  const [initialLoading, setInitialLoading] = useState(true);
   const [jobs, setJobs] = useState<Array<{ id: string; jobNumber: string; title: string | null }>>([]);
   const [drivers, setDrivers] = useState<Array<{ id: string; fullName: string }>>([]);
   const [trucks, setTrucks] = useState<Array<{ id: string; unitNumber: string; plate: string }>>([]);
@@ -402,7 +410,8 @@ export function BillsPage({ category }: { category: 'job' | 'gas' | 'other' }) {
         setDrivers(d.items);
         setTrucks(t.items);
       })
-      .catch((e: Error) => setError(e.message));
+      .catch((e: Error) => setError(e.message))
+      .finally(() => setInitialLoading(false));
   };
   useEffect(() => {
     setForm((f) => ({
@@ -661,6 +670,9 @@ export function BillsPage({ category }: { category: 'job' | 'gas' | 'other' }) {
         countLabel={`${filtered.length} ${fr ? 'dossiers' : 'records'}`}
       />
 
+      {initialLoading ? (
+        <DataLoadingCard label={fr ? 'Chargement des factures…' : 'Loading bill records…'} />
+      ) : (
       <div className="rounded-2xl border border-[var(--border)] bg-[var(--surface)] overflow-hidden shadow-2xs">
         <div className="overflow-x-auto">
           <table className="w-full text-xs">
@@ -713,6 +725,7 @@ export function BillsPage({ category }: { category: 'job' | 'gas' | 'other' }) {
           </table>
         </div>
       </div>
+      )}
 
       {/* Document Viewer Popup Modal */}
       {docPreview && (
@@ -824,6 +837,7 @@ export function WeeklyTimesheetsPage() {
   const fr = locale === 'fr-CA';
   const canOverride = Boolean(user?.abilities?.includes('override_financial_records'));
   const [items, setItems] = useState<WeeklySheetRow[]>([]);
+  const [initialLoading, setInitialLoading] = useState(true);
   const [drivers, setDrivers] = useState<Array<{ id: string; fullName: string }>>([]);
   const [formOpen, setFormOpen] = useState(false);
   const [tsQ, setTsQ] = useState('');
@@ -843,7 +857,8 @@ export function WeeklyTimesheetsPage() {
         setDrivers(d.items);
         if (!buildDriverId && d.items[0]) setBuildDriverId(d.items[0].id);
       })
-      .catch((e: Error) => setError(e.message));
+      .catch((e: Error) => setError(e.message))
+      .finally(() => setInitialLoading(false));
   };
   useEffect(() => { load(); }, [accessToken]);
 
@@ -923,6 +938,9 @@ export function WeeklyTimesheetsPage() {
         ]}
         countLabel={`${items.filter((w) => (!tsCategory || (w.status ?? 'draft').toLowerCase() === tsCategory) && (!tsQ.trim() || `${w.driver.fullName} ${w.weekStart} ${w.weekEnd}`.toLowerCase().includes(tsQ.toLowerCase()))).length} ${fr ? 'feuilles' : 'sheets'}`}
       />
+      {initialLoading ? (
+        <DataLoadingCard label={fr ? 'Chargement des feuilles de temps…' : 'Loading weekly timesheets…'} />
+      ) : (
       <div className="space-y-3">
         {items
           .filter((w) => (!tsCategory || (w.status ?? 'draft').toLowerCase() === tsCategory) && (!tsQ.trim() || `${w.driver.fullName} ${w.weekStart} ${w.weekEnd}`.toLowerCase().includes(tsQ.toLowerCase())))
@@ -968,6 +986,7 @@ export function WeeklyTimesheetsPage() {
           );
         })}
       </div>
+      )}
     </div>
   );
 }
@@ -989,12 +1008,13 @@ export function SnowPage() {
   const { accessToken, locale } = useAuthStore();
   const fr = locale === 'fr-CA';
   const [items, setItems] = useState<SnowItem[]>([]);
+  const [initialLoading, setInitialLoading] = useState(true);
   const [formOpen, setFormOpen] = useState(false);
   const [snowQ, setSnowQ] = useState('');
   const [snowCat, setSnowCat] = useState('');
   const [form, setForm] = useState({ propertyName: '', routeName: '', serviceType: 'plowing', snowDepth: '', weatherCondition: WEATHER_CONDITIONS[0]!, saltUsed: '', visitCount: 1, beforeNotes: '' });
 
-  const load = () => accessToken && apiFetch<{ items: SnowItem[] }>('/api/v1/snow-operations', { token: accessToken }).then((r) => setItems(r.items));
+  const load = () => accessToken && apiFetch<{ items: SnowItem[] }>('/api/v1/snow-operations', { token: accessToken }).then((r) => setItems(r.items)).finally(() => setInitialLoading(false));
   useEffect(() => { void load(); }, [accessToken]);
 
   async function submit(e: FormEvent) {
@@ -1110,6 +1130,9 @@ export function SnowPage() {
         countLabel={`${items.filter((x) => (!snowCat || x.status === snowCat || x.serviceType === snowCat) && (!snowQ.trim() || `${x.propertyName} ${x.routeName ?? ''} ${x.serviceType} ${x.weatherCondition ?? ''}`.toLowerCase().includes(snowQ.toLowerCase()))).length}`}
       />
 
+      {initialLoading ? (
+        <DataLoadingCard label={fr ? 'Chargement des opérations neige…' : 'Loading snow operations…'} />
+      ) : (
       <div className="space-y-2.5">
         {items
           .filter((x) => (!snowCat || x.status === snowCat || x.serviceType === snowCat) && (!snowQ.trim() || `${x.propertyName} ${x.routeName ?? ''} ${x.serviceType} ${x.weatherCondition ?? ''}`.toLowerCase().includes(snowQ.toLowerCase())))
@@ -1132,6 +1155,7 @@ export function SnowPage() {
           </div>
         ))}
       </div>
+      )}
     </div>
   );
 }
@@ -1153,6 +1177,7 @@ export function MaintenancePage() {
   const { accessToken, locale } = useAuthStore();
   const fr = locale === 'fr-CA';
   const [items, setItems] = useState<MaintenanceItem[]>([]);
+  const [initialLoading, setInitialLoading] = useState(true);
   const [trucks, setTrucks] = useState<Array<{ id: string; unitNumber: string; plate: string }>>([]);
   const [formOpen, setFormOpen] = useState(false);
   const [maintQ, setMaintQ] = useState('');
@@ -1168,7 +1193,7 @@ export function MaintenancePage() {
       setItems(m.items);
       setTrucks(t.items);
       if (!form.vehicleId && t.items[0]) setForm((f) => ({ ...f, vehicleId: t.items[0]!.id }));
-    });
+    }).finally(() => setInitialLoading(false));
   };
   useEffect(() => { load(); }, [accessToken]);
 
@@ -1283,6 +1308,9 @@ export function MaintenancePage() {
         countLabel={`${items.filter((x) => (!maintCat || x.status === maintCat || x.serviceType === maintCat) && (!maintQ.trim() || `${truckLabel(x.vehicleId)} ${x.serviceType} ${x.provider ?? ''} ${x.serviceDate}`.toLowerCase().includes(maintQ.toLowerCase()))).length}`}
       />
 
+      {initialLoading ? (
+        <DataLoadingCard label={fr ? 'Chargement de l’entretien…' : 'Loading maintenance records…'} />
+      ) : (
       <div className="space-y-2.5">
         {items
           .filter((x) => (!maintCat || x.status === maintCat || x.serviceType === maintCat) && (!maintQ.trim() || `${truckLabel(x.vehicleId)} ${x.serviceType} ${x.provider ?? ''} ${x.serviceDate}`.toLowerCase().includes(maintQ.toLowerCase())))
@@ -1303,6 +1331,7 @@ export function MaintenancePage() {
           </div>
         ))}
       </div>
+      )}
     </div>
   );
 }
@@ -1729,11 +1758,12 @@ export function DocumentsPage() {
   const [docQ, setDocQ] = useState('');
   const [docCat, setDocCat] = useState('');
   const [items, setItems] = useState<Array<{ id: string; originalName: string; documentType: string; mimeType: string; sizeBytes: number; uploadedAt: string }>>([]);
+  const [initialLoading, setInitialLoading] = useState(true);
   const [formOpen, setFormOpen] = useState(false);
   const [docType, setDocType] = useState('OTHER');
   const [file, setFile] = useState<File | null>(null);
 
-  const load = () => accessToken && apiFetch<{ items: typeof items }>('/api/v1/documents', { token: accessToken }).then((r) => setItems(r.items));
+  const load = () => accessToken && apiFetch<{ items: typeof items }>('/api/v1/documents', { token: accessToken }).then((r) => setItems(r.items)).finally(() => setInitialLoading(false));
   useEffect(() => { void load(); }, [accessToken]);
 
   async function upload(e: FormEvent) {
@@ -1819,6 +1849,9 @@ export function DocumentsPage() {
         countLabel={`${items.filter((d) => (!docCat || d.documentType === docCat) && (!docQ.trim() || `${d.originalName} ${d.documentType} ${d.uploadedAt}`.toLowerCase().includes(docQ.toLowerCase()))).length}`}
       />
 
+      {initialLoading ? (
+        <DataLoadingCard label={fr ? 'Chargement des documents…' : 'Loading documents…'} />
+      ) : (
       <div className="rounded-2xl border border-[var(--border)] bg-[var(--surface)] divide-y divide-[var(--border)] text-xs shadow-2xs">
         {items
           .filter((d) => (!docCat || d.documentType === docCat) && (!docQ.trim() || `${d.originalName} ${d.documentType} ${d.uploadedAt}`.toLowerCase().includes(docQ.toLowerCase())))
@@ -1835,6 +1868,7 @@ export function DocumentsPage() {
         ))}
         {items.length === 0 && <div className="p-8 text-center text-[var(--text-muted)]">{fr ? 'Aucun document.' : 'No documents uploaded yet.'}</div>}
       </div>
+      )}
     </div>
   );
 }

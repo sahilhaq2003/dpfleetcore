@@ -20,6 +20,7 @@ import {
 import { ResponsiveContainer, BarChart, Bar, XAxis, YAxis, Tooltip } from 'recharts';
 import { apiFetch, ApiClientError } from '../../services/api/client.ts';
 import { useAuthStore } from '../../stores/authStore.ts';
+import { DataLoadingCard } from '../../components/ui/WorkspacePrimitives.tsx';
 
 export function PlatformShell({ children }: { children: ReactNode }) {
   const { user, accessToken, clearSession, locale, setLocale } = useAuthStore();
@@ -250,6 +251,10 @@ export function PlatformDashboardPage() {
     void apiFetch<NonNullable<typeof data>>('/api/v1/platform/dashboard', { token: accessToken }).then(setData);
   }, [accessToken]);
 
+  if (!data) {
+    return <DataLoadingCard label={isFr ? 'Chargement de la plateforme…' : 'Loading platform overview…'} />;
+  }
+
   const chartData = Object.entries(data?.appsByStatus ?? {}).map(([status, count]) => ({ status, count }));
 
   return (
@@ -368,6 +373,7 @@ export function PlatformApplicationsPage() {
     submittedAt: string;
   }>>([]);
   const [selected, setSelected] = useState<(typeof items)[number] | null>(null);
+  const [initialLoading, setInitialLoading] = useState(true);
   const [activationInfo, setActivationInfo] = useState<{ slug: string; activationToken?: string; activationLink?: string; reissued?: boolean } | null>(null);
   const [note, setNote] = useState('');
   const [error, setError] = useState<string | null>(null);
@@ -382,6 +388,7 @@ export function PlatformApplicationsPage() {
     } else if (res.items[0]) {
       setSelected(res.items[0]);
     }
+    setInitialLoading(false);
   }
   useEffect(() => { void load(); }, [accessToken]);
 
@@ -473,6 +480,9 @@ export function PlatformApplicationsPage() {
           )}
         </div>
       )}
+      {initialLoading ? (
+        <DataLoadingCard label={isFr ? 'Chargement des demandes…' : 'Loading company applications…'} />
+      ) : (
       <div className="grid lg:grid-cols-12 gap-4 sm:gap-5">
         <div className="lg:col-span-5 min-w-0 rounded-xl border border-[var(--border)] bg-[var(--surface)] p-3 space-y-2 max-h-[320px] lg:max-h-[620px] overflow-y-auto">
           {items.map((a) => (
@@ -552,6 +562,7 @@ export function PlatformApplicationsPage() {
           )}
         </div>
       </div>
+      )}
     </div>
   );
 }
@@ -571,10 +582,13 @@ export function PlatformCompaniesPage() {
     entitlement: { planName: string; maxTrucks: number | null } | null;
   }>>([]);
 
+  const [initialLoading, setInitialLoading] = useState(true);
+
   async function load() {
     if (!accessToken) return;
     const res = await apiFetch<{ items: typeof items }>('/api/v1/platform/companies', { token: accessToken });
     setItems(res.items);
+    setInitialLoading(false);
   }
   useEffect(() => { void load(); }, [accessToken]);
 
@@ -595,6 +609,10 @@ export function PlatformCompaniesPage() {
       <h1 className="text-lg sm:text-xl font-bold">{isFr ? 'Registre des entreprises (Tenants)' : 'Company Register (Tenants)'}</h1>
 
       {/* Mobile Tenant Cards (hidden on md+ desktop) */}
+      {initialLoading ? (
+        <DataLoadingCard label={isFr ? 'Chargement des entreprises…' : 'Loading companies…'} />
+      ) : (
+      <>
       <div className="md:hidden space-y-3">
         {items.map((c) => (
           <div key={c.id} className="rounded-xl border border-[var(--border)] bg-[var(--surface)] p-3.5 text-xs space-y-2.5 shadow-2xs">
@@ -673,6 +691,8 @@ export function PlatformCompaniesPage() {
           </tbody>
         </table>
       </div>
+      </>
+      )}
     </div>
   );
 }
@@ -683,11 +703,14 @@ export function PlatformAuditPage() {
   const isFr = locale === 'fr-CA';
   const [logs, setLogs] = useState<Array<{ id: string; action: string; entityType: string; companyId: string | null; reason: string | null; at: string }>>([]);
   const [health, setHealth] = useState<Record<string, unknown> | null>(null);
+  const [initialLoading, setInitialLoading] = useState(true);
 
   useEffect(() => {
     if (!accessToken) return;
-    void apiFetch<{ items: typeof logs }>('/api/v1/platform/audit', { token: accessToken }).then((r) => setLogs(r.items));
-    void apiFetch<Record<string, unknown>>('/api/v1/platform/system-health', { token: accessToken }).then(setHealth);
+    void Promise.all([
+      apiFetch<{ items: typeof logs }>('/api/v1/platform/audit', { token: accessToken }).then((r) => setLogs(r.items)),
+      apiFetch<Record<string, unknown>>('/api/v1/platform/system-health', { token: accessToken }).then(setHealth),
+    ]).finally(() => setInitialLoading(false));
   }, [accessToken]);
 
   return (
@@ -697,6 +720,10 @@ export function PlatformAuditPage() {
         <pre className="rounded-xl border border-[var(--border)] bg-[var(--surface)] p-3.5 sm:p-4 text-[11px] sm:text-xs overflow-x-auto max-w-full">{JSON.stringify(health, null, 2)}</pre>
       )}
       {/* Mobile Audit Cards (hidden on md+ desktop) */}
+      {initialLoading ? (
+        <DataLoadingCard label={isFr ? 'Chargement des journaux d’audit…' : 'Loading audit logs…'} />
+      ) : (
+      <>
       <div className="md:hidden space-y-2.5">
         {logs.map((l) => (
           <div key={l.id} className="rounded-xl border border-[var(--border)] bg-[var(--surface)] p-3.5 text-xs space-y-1">
@@ -725,6 +752,8 @@ export function PlatformAuditPage() {
           </tbody>
         </table>
       </div>
+      </>
+      )}
     </div>
   );
 }

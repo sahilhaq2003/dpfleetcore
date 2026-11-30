@@ -6,6 +6,7 @@ import { StatusBadge } from '../components/ui/StatusBadge.tsx';
 import {
   CollapsibleFormPanel,
   ConfirmDeleteModal,
+  DataLoadingCard,
   fieldInput,
   fieldLabel,
   fieldSelect,
@@ -42,6 +43,7 @@ export function TrucksPage() {
   const [eqTypes, setEqTypes] = useState<Array<{ id: string; labelFr: string; labelEn: string }>>([]);
   const [q, setQ] = useState('');
   const [statusFilter, setStatusFilter] = useState('');
+  const [initialLoading, setInitialLoading] = useState(true);
   const [formOpen, setFormOpen] = useState(false);
   const [editTruckId, setEditTruckId] = useState<string | null>(null);
   const [deleteTarget, setDeleteTarget] = useState<{ id: string; label: string } | null>(null);
@@ -62,6 +64,7 @@ export function TrucksPage() {
     setItems(tr.items);
     setEqTypes(cat.equipmentTypes);
     if (!equipmentTypeId && cat.equipmentTypes[0]) setEquipmentTypeId(cat.equipmentTypes[0].id);
+    setInitialLoading(false);
   }
 
   useEffect(() => { void load(); }, [accessToken, q, statusFilter]);
@@ -213,6 +216,11 @@ export function TrucksPage() {
             <option value="OUT_OF_SERVICE">OUT_OF_SERVICE</option>
           </select>
         </div>
+        {initialLoading ? (
+          <div className="p-12 flex flex-col items-center justify-center gap-2.5 text-xs text-[var(--text-muted)]">
+            <DataLoadingCard label={isFr ? 'Chargement des véhicules…' : 'Loading vehicles…'} />
+          </div>
+        ) : (
         <div className="overflow-x-auto">
           <table className="w-full text-xs">
             <thead>
@@ -271,6 +279,7 @@ export function TrucksPage() {
             </tbody>
           </table>
         </div>
+        )}
       </div>
 
       <ConfirmDeleteModal
@@ -302,6 +311,7 @@ export function DriversPage() {
     }>
   >([]);
   const [formOpen, setFormOpen] = useState(false);
+  const [initialLoading, setInitialLoading] = useState(true);
   const [editDriverId, setEditDriverId] = useState<string | null>(null);
   const [deleteDriverTarget, setDeleteDriverTarget] = useState<{ id: string; name: string } | null>(null);
   const [deletingDriver, setDeletingDriver] = useState(false);
@@ -320,6 +330,7 @@ export function DriversPage() {
     if (!accessToken) return;
     const res = await apiFetch<{ items: typeof items }>('/api/v1/drivers', { token: accessToken });
     setItems(res.items);
+    setInitialLoading(false);
   }
   useEffect(() => { void load(); }, [accessToken]);
 
@@ -556,6 +567,9 @@ export function DriversPage() {
         countLabel={`${filteredDrivers.length} ${isFr ? 'chauffeurs' : 'drivers'}`}
       />
 
+      {initialLoading ? (
+        <DataLoadingCard label={isFr ? 'Chargement des chauffeurs…' : 'Loading drivers…'} />
+      ) : (
       <div className="rounded-2xl border border-[var(--border)] bg-[var(--surface)] overflow-x-auto shadow-2xs">
         <table className="w-full text-xs">
           <thead>
@@ -617,6 +631,7 @@ export function DriversPage() {
           </tbody>
         </table>
       </div>
+      )}
 
       <ConfirmDeleteModal
         open={Boolean(deleteDriverTarget)}
@@ -637,6 +652,7 @@ export function ClientsPage() {
   const isFr = locale === 'fr-CA';
   const [items, setItems] = useState<Array<{ id: string; name: string; billingNotes: string | null; _count: { jobs: number } }>>([]);
   const [formOpen, setFormOpen] = useState(false);
+  const [initialLoading, setInitialLoading] = useState(true);
   const [editClientId, setEditClientId] = useState<string | null>(null);
   const [deleteClientTarget, setDeleteClientTarget] = useState<{ id: string; name: string } | null>(null);
   const [deletingClient, setDeletingClient] = useState(false);
@@ -648,6 +664,7 @@ export function ClientsPage() {
     if (!accessToken) return;
     const res = await apiFetch<{ items: typeof items }>('/api/v1/clients', { token: accessToken });
     setItems(res.items);
+    setInitialLoading(false);
   }
   useEffect(() => { void load(); }, [accessToken]);
 
@@ -745,6 +762,9 @@ export function ClientsPage() {
         countLabel={`${filtered.filter((c) => clientCategory === 'with_jobs' ? c._count.jobs > 0 : clientCategory === 'no_jobs' ? c._count.jobs === 0 : true).length} ${isFr ? 'clients' : 'clients'}`}
       />
 
+      {initialLoading ? (
+        <DataLoadingCard label={isFr ? 'Chargement des clients…' : 'Loading clients…'} />
+      ) : (
       <div className="rounded-2xl border border-[var(--border)] bg-[var(--surface)] overflow-hidden shadow-2xs">
         <div className="overflow-x-auto">
           <table className="w-full text-xs">
@@ -788,6 +808,7 @@ export function ClientsPage() {
           </table>
         </div>
       </div>
+      )}
 
       <ConfirmDeleteModal
         open={Boolean(deleteClientTarget)}
