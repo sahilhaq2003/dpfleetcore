@@ -67,8 +67,11 @@ export async function getUserPushSubscriptions(userId: string): Promise<StoredPu
 export async function saveUserPushSubscription(userId: string, sub: StoredPushSubscription): Promise<number> {
   const key = `push_subs:${userId}`;
   const current = await getUserPushSubscriptions(userId);
-  const filtered = current.filter((s) => s.endpoint !== sub.endpoint);
-  const next = [...filtered, { ...sub, createdAt: new Date().toISOString() }].slice(-8);
+  // Deduplicate by endpoint AND by userAgent so the same phone/browser never holds duplicate push endpoints
+  const filtered = current.filter(
+    (s) => s.endpoint !== sub.endpoint && (!sub.userAgent || s.userAgent !== sub.userAgent),
+  );
+  const next = [...filtered, { ...sub, createdAt: new Date().toISOString() }].slice(-5);
   const existing = await prisma.appSetting.findFirst({ where: { companyId: null, key }, select: { id: true } });
   if (existing) {
     await prisma.appSetting.update({
@@ -258,7 +261,7 @@ export async function dispatchNotification(input: DispatchNotificationInput) {
       body: input.body,
       priority,
       url: firstNavUrl,
-      tag: `${input.eventType}:${input.entityId}`,
+      tag: `notif:${created.id}`,
     }).catch(() => undefined);
   }
 

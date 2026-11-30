@@ -67,7 +67,7 @@ function formatTimeAgo(iso: string, isFr: boolean): string {
   return iso.slice(0, 10);
 }
 
-async function showBrowserNotification(title: string, body: string, url = '/') {
+async function showBrowserNotification(title: string, body: string, url = '/', tag?: string) {
   if (typeof window === 'undefined' || !('Notification' in window)) return;
   if (Notification.permission !== 'granted') return;
   try {
@@ -77,13 +77,27 @@ async function showBrowserNotification(title: string, body: string, url = '/') {
         body,
         icon: '/icons/icon-192.png',
         badge: '/icons/icon-192.png',
+        ...(tag ? { tag } : {}),
         data: { url },
       });
       return;
     }
-    new Notification(title, { body, icon: '/icons/icon-192.png' });
+    new Notification(title, { body, icon: '/icons/icon-192.png', ...(tag ? { tag } : {}) });
   } catch {
     /* ignore unsupported browser notification errors */
+  }
+}
+
+async function hasActiveWebPushSubscription(): Promise<boolean> {
+  if (typeof window === 'undefined' || !('serviceWorker' in navigator) || !('PushManager' in window)) {
+    return false;
+  }
+  try {
+    const reg = await navigator.serviceWorker.ready;
+    const sub = await reg.pushManager.getSubscription();
+    return Boolean(sub);
+  } catch {
+    return false;
   }
 }
 
@@ -132,13 +146,18 @@ export function NotificationCenter({
         res.items.forEach((n) => seenIdsRef.current.add(n.id));
         initializedRef.current = true;
       } else {
+        // If true background Web Push is active, the Service Worker already delivered the OS notification.
+        // Never re-fire it when polling or returning to the app!
+        const webPushActive = await hasActiveWebPushSubscription();
+        const nowMs = Date.now();
         for (const n of res.items) {
           if (!seenIdsRef.current.has(n.id)) {
             seenIdsRef.current.add(n.id);
-            if (!n.readAt) {
+            const ageMs = nowMs - new Date(n.createdAt).getTime();
+            if (!webPushActive && !n.readAt && ageMs < 30_000) {
               const title = n.payload.title || n.eventType.replace(/_/g, ' ');
               const body = n.payload.body || (n.payload.jobNumber ? `${n.payload.jobNumber} → ${n.payload.to ?? ''}` : '');
-              void showBrowserNotification(title, body);
+              void showBrowserNotification(title, body, '/', `notif:${n.id}`);
             }
           }
         }

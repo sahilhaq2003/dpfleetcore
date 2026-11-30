@@ -1,4 +1,4 @@
-// DP FleetCore OTA Auto-Updating PWA Service Worker (v3 — Background Web Push)
+// DP FleetCore OTA Auto-Updating PWA Service Worker (v4 — Deduplicated Background Web Push)
 // Network-only: installed iOS/Android PWAs always get the latest deployment without re-installing.
 self.addEventListener('install', () => {
   self.skipWaiting();
@@ -35,10 +35,10 @@ self.addEventListener('push', (event) => {
   }
   const options = {
     body: data.body,
-    icon: '/icon-192.png',
-    badge: '/icon-192.png',
+    icon: '/icons/icon-192.png',
+    badge: '/icons/icon-192.png',
     tag: data.tag || 'dpfleetcore-alert',
-    renotify: true,
+    renotify: false,
     vibrate: data.priority === 'urgent' ? [300, 100, 300, 100, 300] : [200, 100, 200],
     requireInteraction: data.priority === 'urgent',
     data: { url: data.url || '/' },
