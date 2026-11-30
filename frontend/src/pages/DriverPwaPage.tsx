@@ -145,6 +145,44 @@ export function DriverPwaPage({ standalone = false }: { standalone?: boolean }) 
   const [error, setError] = useState<string | null>(null);
   const [avatarUrl, setAvatarUrl] = useState<string | null>(null);
   const [avatarUploading, setAvatarUploading] = useState(false);
+  const [keyboardOpen, setKeyboardOpen] = useState(false);
+
+  useEffect(() => {
+    const isTextInput = (el: EventTarget | null) => {
+      if (!(el instanceof HTMLElement)) return false;
+      const tag = el.tagName;
+      if (tag === 'TEXTAREA' || tag === 'SELECT') return true;
+      if (tag === 'INPUT') {
+        const type = (el as HTMLInputElement).type?.toLowerCase();
+        return !['checkbox', 'radio', 'file', 'button', 'submit', 'reset'].includes(type);
+      }
+      return false;
+    };
+    let blurTimer: number | null = null;
+    const onFocusIn = (e: FocusEvent) => {
+      if (isTextInput(e.target)) {
+        if (blurTimer !== null) {
+          window.clearTimeout(blurTimer);
+          blurTimer = null;
+        }
+        setKeyboardOpen(true);
+      }
+    };
+    const onFocusOut = () => {
+      blurTimer = window.setTimeout(() => {
+        if (!isTextInput(document.activeElement)) {
+          setKeyboardOpen(false);
+        }
+      }, 120);
+    };
+    document.addEventListener('focusin', onFocusIn);
+    document.addEventListener('focusout', onFocusOut);
+    return () => {
+      if (blurTimer !== null) window.clearTimeout(blurTimer);
+      document.removeEventListener('focusin', onFocusIn);
+      document.removeEventListener('focusout', onFocusOut);
+    };
+  }, []);
 
   async function loadAvatar() {
     if (!accessToken) return;
@@ -1290,7 +1328,8 @@ export function DriverPwaPage({ standalone = false }: { standalone?: boolean }) 
           )}
         </main>
 
-        {/* Fixed Floating Bottom Pill Navigation Bar (with iOS Home Indicator Safe-Area Inset) */}
+        {/* Fixed Floating Bottom Pill Navigation Bar (hidden while iOS/Android keyboard is open so it never floats above the keyboard) */}
+        {!keyboardOpen && (
         <div
           className="fixed bottom-0 inset-x-0 z-30 flex justify-center px-4 pt-2 pointer-events-none"
           style={{ paddingBottom: 'calc(env(safe-area-inset-bottom, 0px) + 12px)' }}
@@ -1326,6 +1365,7 @@ export function DriverPwaPage({ standalone = false }: { standalone?: boolean }) 
             })}
           </nav>
         </div>
+        )}
       </div>
     </div>
   );
