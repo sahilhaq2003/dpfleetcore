@@ -16,17 +16,21 @@ import {
   Globe,
   Menu,
   X,
+  Bell,
 } from 'lucide-react';
 import { ResponsiveContainer, BarChart, Bar, XAxis, YAxis, Tooltip } from 'recharts';
 import { apiFetch, ApiClientError } from '../../services/api/client.ts';
 import { useAuthStore } from '../../stores/authStore.ts';
 import { DataLoadingCard } from '../../components/ui/WorkspacePrimitives.tsx';
+import { NotificationCenter } from '../../components/ui/NotificationCenter.tsx';
 
 export function PlatformShell({ children }: { children: ReactNode }) {
   const { user, accessToken, clearSession, locale, setLocale } = useAuthStore();
   const navigate = useNavigate();
   const { pathname } = useLocation();
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+  const [notifOpen, setNotifOpen] = useState(false);
+  const [unread, setUnread] = useState(0);
   const isFr = locale === 'fr-CA';
 
   useEffect(() => {
@@ -80,6 +84,19 @@ export function PlatformShell({ children }: { children: ReactNode }) {
           })}
         </nav>
         <div className="p-3 border-t border-slate-800 space-y-2 text-xs">
+          <button
+            type="button"
+            onClick={() => setNotifOpen(true)}
+            className="w-full py-2 px-3 rounded-xl bg-slate-800/90 hover:bg-slate-800 text-slate-100 flex items-center justify-between gap-2 cursor-pointer"
+          >
+            <span className="flex items-center gap-2 font-semibold">
+              <Bell className="h-3.5 w-3.5 text-[#F59E0B]" />
+              <span>{isFr ? 'Notifications' : 'Notifications'}</span>
+            </span>
+            {unread > 0 && (
+              <span className="px-1.5 py-0.5 rounded-full bg-red-600 text-white text-[10px] font-bold">{unread}</span>
+            )}
+          </button>
           <div className="text-slate-400 truncate">{user?.email}</div>
           <div className="flex gap-2">
             <button type="button" onClick={() => setLocale(isFr ? 'en-CA' : 'fr-CA')} className="flex-1 py-1.5 rounded bg-slate-800 text-slate-200 flex items-center justify-center gap-1 cursor-pointer">
@@ -117,6 +134,19 @@ export function PlatformShell({ children }: { children: ReactNode }) {
               </div>
             </div>
             <div className="flex items-center gap-1.5 shrink-0">
+              <button
+                type="button"
+                onClick={() => setNotifOpen(true)}
+                aria-label="Notifications"
+                className="relative h-9 w-9 rounded-xl bg-white/10 text-white flex items-center justify-center cursor-pointer"
+              >
+                <Bell className="h-4 w-4" />
+                {unread > 0 && (
+                  <span className="absolute -top-1 -right-1 h-4 min-w-4 px-1 rounded-full bg-red-600 text-white text-[10px] font-bold flex items-center justify-center">
+                    {unread}
+                  </span>
+                )}
+              </button>
               <button
                 type="button"
                 onClick={() => setLocale(isFr ? 'en-CA' : 'fr-CA')}
@@ -230,6 +260,11 @@ export function PlatformShell({ children }: { children: ReactNode }) {
           </aside>
         </div>
       )}
+      <NotificationCenter
+        open={notifOpen}
+        onClose={() => setNotifOpen(false)}
+        onUnreadChange={setUnread}
+      />
     </div>
   );
 }

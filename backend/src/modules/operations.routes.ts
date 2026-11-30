@@ -12,6 +12,7 @@ import { canTransitionBill, canTransitionRequest, type BillStatus, type ClientRe
 import { coordinatesFromGoogleMapsUrl, mapsNavigationUrl } from '../domain/map/coordinates.ts';
 import { createNotification, writeAudit } from '../services/audit.ts';
 import { sendTestEmail } from '../services/email.ts';
+import { notifyCompanyStaff, notifyDriverById } from '../services/notifications.ts';
 import { assignmentsLocked, driverNextStatus, driverPrevStatus, transitionJob, type JobActor, type JobStatus } from '../domain/status/job.ts';
 import { canTransitionWeek, financialPeriodLocked, type WeeklyTimesheetStatus } from '../domain/status/business.ts';
 import { weekStartFor } from '../domain/timesheet/weekly.ts';
@@ -188,6 +189,38 @@ operationsRouter.post('/jobs', requireAuth, requireTenant, requireAbility('dispa
       return job;
     });
     await writeAudit({ req, action: 'JOB_CREATED', entityType: 'Job', entityId: created.id, newValue: created });
+    if (created.assignedDriverId) {
+      void notifyDriverById(companyId, created.assignedDriverId, {
+        eventType: 'JOB_ASSIGNED',
+        entityType: 'Job',
+        entityId: created.id,
+        title: `New Trip Assigned · ${created.jobNumber}`,
+        body: `${created.title ?? created.jobType ?? 'Trip'} on ${body.jobDate} (${body.startTime}–${body.endTime}) at ${body.location}.`,
+        priority: 'high',
+        category: 'dispatch',
+        actions: [
+          {
+            id: 'start_driving',
+            label: 'Start Driving',
+            kind: 'api',
+            method: 'POST',
+            endpoint: `/api/v1/jobs/${created.id}/status`,
+            body: { status: 'en_route', lockVersion: created.lockVersion },
+            tone: 'primary',
+          },
+        ],
+      });
+    }
+    void notifyCompanyStaff(companyId, {
+      excludeUserId: req.principal!.userId,
+      eventType: 'JOB_CREATED',
+      entityType: 'Job',
+      entityId: created.id,
+      title: `New Job Created · ${created.jobNumber}`,
+      body: `${client.name} · ${body.jobDate} (${body.startTime}–${body.endTime})`,
+      priority: 'normal',
+      category: 'dispatch',
+    });
     res.status(201).json({ ...created, status: toPublicJobStatus(created.status) });
   } catch (error) { next(error); }
 });
@@ -223,6 +256,17 @@ operationsRouter.patch('/jobs/:id', requireAuth, requireTenant, requireAbility('
     if (updated.count !== 1) throw new AppError(409, 'STALE_JOB', 'job.staleVersion');
     const result = await prisma.job.findUniqueOrThrow({ where: { id: jobId } });
     await writeAudit({ req, action: overrideReason ? 'JOB_OVERRIDE_UPDATED' : 'JOB_UPDATED', entityType: 'Job', entityId: jobId, previousValue: current, newValue: result, reason: overrideReason });
+    if (result.assignedDriverId) {
+      void notifyDriverById(companyId, result.assignedDriverId, {
+        eventType: 'JOB_UPDATED',
+        entityType: 'Job',
+        entityId: result.id,
+        title: `Trip Updated · ${result.jobNumber}`,
+        body: `Schedule or details updated for ${result.title ?? result.jobNumber} (${result.serviceDate.toISOString().slice(0, 10)} ${result.startTime ?? ''}–${result.endTime ?? ''}).`,
+        priority: 'high',
+        category: 'dispatch',
+      });
+    }
     res.json({ ...result, status: toPublicJobStatus(result.status) });
   } catch (error) { next(error); }
 });
@@ -291,8 +335,40 @@ operationsRouter.post('/jobs/:id/status', requireAuth, requireTenant, async (req
       eventType: 'JOB_STATUS_CHANGED',
       entityType: 'Job',
       entityId: jobId,
-      payload: { jobNumber: current.jobNumber, from, to: body.status, note: body.note ?? null },
+      payload: {
+        title: `${current.jobNumber} → ${body.status.replace('_', ' ').toUpperCase()}`,
+        body: body.note?.trim() || `Status changed from ${from} to ${body.status}.`,
+        priority: body.status === 'cancelled' ? 'urgent' : 'normal',
+        category: 'dispatch',
+        jobNumber: current.jobNumber,
+        from,
+        to: body.status,
+        note: body.note ?? null,
+      },
     });
+    if (body.status === 'cancelled' && current.assignedDriverId) {
+      void notifyDriverById(req.tenant!.companyId, current.assignedDriverId, {
+        eventType: 'JOB_CANCELLED',
+        entityType: 'Job',
+        entityId: jobId,
+        title: `Trip Cancelled · ${current.jobNumber}`,
+        body: body.note?.trim() || `Trip ${current.jobNumber} has been cancelled by dispatch.`,
+        priority: 'urgent',
+        category: 'dispatch',
+      });
+    }
+    if (actor === 'driver') {
+      void notifyCompanyStaff(req.tenant!.companyId, {
+        excludeUserId: req.principal!.userId,
+        eventType: 'JOB_STATUS_CHANGED',
+        entityType: 'Job',
+        entityId: jobId,
+        title: `Driver Update · ${current.jobNumber} (${body.status.replace('_', ' ').toUpperCase()})`,
+        body: `${current.title ?? current.jobNumber} moved from ${from} to ${body.status}${body.note ? ` — "${body.note}"` : ''}.`,
+        priority: body.status === 'completed' ? 'high' : 'normal',
+        category: 'dispatch',
+      });
+    }
     res.json({ ...updated, status: body.status, nextStatus: driverNextStatus(body.status), prevStatus: driverPrevStatus(body.status) });
   } catch (error) { next(error); }
 });

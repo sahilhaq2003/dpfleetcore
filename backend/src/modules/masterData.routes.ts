@@ -9,6 +9,7 @@ import { requireAuth, requirePermission, requireTenant } from '../middleware/aut
 import { AppError } from '../middleware/errorHandler.ts';
 import { writeAudit } from '../services/audit.ts';
 import { sendDriverWelcomeEmail } from '../services/email.ts';
+import { notifyCompanyStaff } from '../services/notifications.ts';
 
 export const masterDataRouter = Router();
 
@@ -613,6 +614,16 @@ async function runTruckAction(req: import('express').Request, res: import('expre
         tx,
       );
       return nextTruck;
+    });
+    void notifyCompanyStaff(req.tenant!.companyId, {
+      excludeUserId: req.principal!.userId,
+      eventType: action === 'RELEASE' ? 'VEHICLE_RELEASED' : 'VEHICLE_UNAVAILABLE',
+      entityType: 'Truck',
+      entityId: id,
+      title: `Vehicle ${updated.unitNumber} · ${updated.status}`,
+      body: `Unit ${updated.unitNumber} (${updated.plate}) status changed to ${updated.status}${reason ? ` — ${reason}` : ''}.`,
+      priority: action === 'MARK_OUT_OF_SERVICE' ? 'high' : 'normal',
+      category: 'fleet',
     });
     res.json(updated);
   } catch (err) {

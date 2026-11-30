@@ -1,0 +1,431 @@
+import { useEffect, useRef, useState, type FormEvent } from 'react';
+import { useNavigate } from 'react-router';
+import {
+  Bell,
+  BellRing,
+  CheckCheck,
+  Megaphone,
+  Send,
+  X,
+  AlertTriangle,
+  CheckCircle2,
+  Loader2,
+} from 'lucide-react';
+import { apiFetch } from '../../services/api/client.ts';
+import { useLiveRefresh } from '../../hooks/useLiveRefresh.ts';
+import { useAuthStore } from '../../stores/authStore.ts';
+
+export interface NotificationActionItem {
+  id: string;
+  label: string;
+  kind: 'navigate' | 'api';
+  to?: string;
+  method?: 'POST' | 'PATCH';
+  endpoint?: string;
+  body?: Record<string, unknown>;
+  tone?: 'primary' | 'success' | 'danger' | 'neutral';
+}
+
+export interface NotificationRow {
+  id: string;
+  companyId: string | null;
+  eventType: string;
+  entityType: string;
+  entityId: string;
+  payload: {
+    title?: string;
+    body?: string;
+    priority?: 'low' | 'normal' | 'high' | 'urgent';
+    category?: string;
+    actions?: NotificationActionItem[];
+    jobNumber?: string;
+    from?: string;
+    to?: string;
+    note?: string | null;
+  };
+  readAt: string | null;
+  createdAt: string;
+  deliveries?: Array<{ channel: string; status: string; sentAt: string | null }>;
+}
+
+function formatTimeAgo(iso: string, isFr: boolean): string {
+  const sec = Math.max(0, Math.floor((Date.now() - new Date(iso).getTime()) / 1000));
+  if (sec < 60) return isFr ? `il y a ${sec}s` : `${sec}s ago`;
+  const min = Math.floor(sec / 60);
+  if (min < 60) return isFr ? `il y a ${min} min` : `${min}m ago`;
+  const hr = Math.floor(min / 60);
+  if (hr < 24) return isFr ? `il y a ${hr} h` : `${hr}h ago`;
+  return iso.slice(0, 10);
+}
+
+async function showBrowserNotification(title: string, body: string, url = '/') {
+  if (typeof window === 'undefined' || !('Notification' in window)) return;
+  if (Notification.permission !== 'granted') return;
+  try {
+    if ('serviceWorker' in navigator) {
+      const reg = await navigator.serviceWorker.ready;
+      await reg.showNotification(title, {
+        body,
+        icon: '/icons/icon-192.png',
+        badge: '/icons/icon-192.png',
+        data: { url },
+      });
+      return;
+    }
+    new Notification(title, { body, icon: '/icons/icon-192.png' });
+  } catch {
+    /* ignore unsupported browser notification errors */
+  }
+}
+
+export function NotificationCenter({
+  open,
+  onClose,
+  canAnnounce = false,
+  onUnreadChange,
+  onActionComplete,
+}: {
+  open: boolean;
+  onClose: () => void;
+  canAnnounce?: boolean;
+  onUnreadChange?: (count: number) => void;
+  onActionComplete?: () => void;
+}) {
+  const { accessToken, locale } = useAuthStore();
+  const isFr = locale === 'fr-CA';
+  const navigate = useNavigate();
+
+  const [items, setItems] = useState<NotificationRow[]>([]);
+  const [filter, setFilter] = useState<'all' | 'unread' | 'urgent'>('all');
+  const [busyActionId, setBusyActionId] = useState<string | null>(null);
+  const [announceOpen, setAnnounceOpen] = useState(false);
+  const [annTitle, setAnnTitle] = useState('');
+  const [annMsg, setAnnMsg] = useState('');
+  const [annPriority, setAnnPriority] = useState<'normal' | 'high' | 'urgent'>('normal');
+  const [annSending, setAnnSending] = useState(false);
+  const [feedback, setFeedback] = useState<string | null>(null);
+  const [pushPerm, setPushPerm] = useState<NotificationPermission>(
+    typeof window !== 'undefined' && 'Notification' in window ? Notification.permission : 'denied',
+  );
+  const seenIdsRef = useRef<Set<string>>(new Set());
+  const initializedRef = useRef(false);
+
+  async function loadNotifications() {
+    if (!accessToken) return;
+    try {
+      const res = await apiFetch<{ items: NotificationRow[]; unreadCount: number }>('/api/v1/notifications', {
+        token: accessToken,
+      });
+      setItems(res.items);
+      onUnreadChange?.(res.unreadCount);
+
+      if (!initializedRef.current) {
+        res.items.forEach((n) => seenIdsRef.current.add(n.id));
+        initializedRef.current = true;
+      } else {
+        for (const n of res.items) {
+          if (!seenIdsRef.current.has(n.id)) {
+            seenIdsRef.current.add(n.id);
+            if (!n.readAt) {
+              const title = n.payload.title || n.eventType.replace(/_/g, ' ');
+              const body = n.payload.body || (n.payload.jobNumber ? `${n.payload.jobNumber} → ${n.payload.to ?? ''}` : '');
+              void showBrowserNotification(title, body);
+            }
+          }
+        }
+      }
+    } catch {
+      /* ignore transient fetch errors */
+    }
+  }
+
+  useEffect(() => {
+    void loadNotifications();
+  }, [accessToken]);
+
+  useEffect(() => {
+    if (open) void loadNotifications();
+  }, [open]);
+
+  useLiveRefresh(loadNotifications, 10_000, Boolean(accessToken));
+
+  useEffect(() => {
+    if (!open) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') onClose();
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [open, onClose]);
+
+  async function markRead(id: string) {
+    if (!accessToken) return;
+    await apiFetch(`/api/v1/notifications/${id}/read`, { method: 'POST', token: accessToken }).catch(() => undefined);
+    await loadNotifications();
+  }
+
+  async function markAllRead() {
+    if (!accessToken) return;
+    await apiFetch('/api/v1/notifications/read-all', { method: 'POST', token: accessToken }).catch(() => undefined);
+    await loadNotifications();
+  }
+
+  async function runAction(n: NotificationRow, action: NotificationActionItem) {
+    if (!accessToken) return;
+    if (action.kind === 'navigate' && action.to) {
+      void markRead(n.id);
+      onClose();
+      navigate(action.to);
+      return;
+    }
+    if (action.kind === 'api' && action.endpoint) {
+      setBusyActionId(`${n.id}:${action.id}`);
+      setFeedback(null);
+      try {
+        await apiFetch(action.endpoint, {
+          method: action.method ?? 'POST',
+          token: accessToken,
+          body: JSON.stringify(action.body ?? {}),
+        });
+        await markRead(n.id);
+        setFeedback(isFr ? `Action exécutée : ${action.label}` : `Completed: ${action.label}`);
+        onActionComplete?.();
+      } catch {
+        setFeedback(isFr ? 'Impossible d’exécuter cette action (peut-être déjà traitée).' : 'Action could not be applied (may already be updated).');
+      } finally {
+        setBusyActionId(null);
+      }
+    }
+  }
+
+  async function requestPushPermission() {
+    if (typeof window === 'undefined' || !('Notification' in window)) return;
+    const perm = await Notification.requestPermission();
+    setPushPerm(perm);
+    if (perm === 'granted') {
+      void showBrowserNotification('DP FleetCore Notifications Enabled', 'You will now receive real-time fleet and dispatch alerts.');
+    }
+  }
+
+  async function sendAnnouncement(e: FormEvent) {
+    e.preventDefault();
+    if (!accessToken || !annTitle.trim() || !annMsg.trim()) return;
+    setAnnSending(true);
+    setFeedback(null);
+    try {
+      const res = await apiFetch<{ recipients: number }>('/api/v1/notifications/announce', {
+        method: 'POST',
+        token: accessToken,
+        body: JSON.stringify({ title: annTitle.trim(), message: annMsg.trim(), priority: annPriority }),
+      });
+      setAnnTitle('');
+      setAnnMsg('');
+      setAnnounceOpen(false);
+      setFeedback(isFr ? `Annonce envoyée à ${res.recipients} chauffeur(s).` : `Announcement sent to ${res.recipients} driver(s).`);
+    } catch {
+      setFeedback(isFr ? 'Erreur lors de l’envoi.' : 'Failed to send announcement.');
+    } finally {
+      setAnnSending(false);
+    }
+  }
+
+  if (!open) return null;
+
+  const visibleItems = items.filter((n) => {
+    if (filter === 'unread') return !n.readAt;
+    if (filter === 'urgent') return n.payload.priority === 'urgent' || n.payload.priority === 'high';
+    return true;
+  });
+
+  const priorityStripe = (p?: string) => {
+    if (p === 'urgent') return 'border-l-4 border-l-red-600 bg-red-50/40 dark:bg-red-950/20';
+    if (p === 'high') return 'border-l-4 border-l-amber-500';
+    return 'border-l-4 border-l-[#2563EB]';
+  };
+
+  return (
+    <div
+      className="fixed inset-0 z-50 bg-slate-950/50 backdrop-blur-[2px] flex justify-end"
+      onClick={onClose}
+    >
+      <div
+        className="w-full max-w-md h-full bg-[var(--surface)] border-l border-[var(--border)] shadow-2xl flex flex-col pt-[env(safe-area-inset-top)] pb-[env(safe-area-inset-bottom)]"
+        onClick={(e) => e.stopPropagation()}
+      >
+        {/* Header */}
+        <div className="px-4 py-3.5 border-b border-[var(--border)] flex items-center justify-between gap-2 bg-[var(--bg)]/50">
+          <div className="flex items-center gap-2">
+            <Bell className="h-4.5 w-4.5 text-[#2563EB]" />
+            <h2 className="text-sm font-bold">{isFr ? 'Centre de notifications' : 'Notifications'}</h2>
+          </div>
+          <div className="flex items-center gap-1.5">
+            {pushPerm !== 'granted' && typeof window !== 'undefined' && 'Notification' in window && (
+              <button
+                type="button"
+                onClick={() => void requestPushPermission()}
+                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-[#2563EB]/10 text-[#2563EB] text-[11px] font-semibold cursor-pointer hover:bg-[#2563EB]/20"
+              >
+                <BellRing className="h-3.5 w-3.5" />
+                <span>{isFr ? 'Activer Push' : 'Enable Push'}</span>
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={() => void markAllRead()}
+              title={isFr ? 'Tout marquer comme lu' : 'Mark all read'}
+              className="p-1.5 rounded-lg border border-[var(--border)] hover:bg-[var(--bg)] text-[var(--text-muted)] cursor-pointer"
+            >
+              <CheckCheck className="h-4 w-4" />
+            </button>
+            <button
+              type="button"
+              onClick={onClose}
+              className="p-1.5 rounded-lg border border-[var(--border)] hover:bg-[var(--bg)] cursor-pointer"
+            >
+              <X className="h-4 w-4" />
+            </button>
+          </div>
+        </div>
+
+        {/* Filter Tabs & Optional Announcement Composer */}
+        <div className="px-4 py-2.5 border-b border-[var(--border)] flex items-center justify-between gap-2 text-xs">
+          <div className="flex items-center gap-1">
+            {(['all', 'unread', 'urgent'] as const).map((f) => (
+              <button
+                key={f}
+                type="button"
+                onClick={() => setFilter(f)}
+                className={`px-2.5 py-1 rounded-lg font-semibold cursor-pointer ${
+                  filter === f ? 'bg-[#0F172A] text-white' : 'text-[var(--text-muted)] hover:bg-[var(--bg)]'
+                }`}
+              >
+                {f === 'all' ? (isFr ? 'Tous' : 'All') : f === 'unread' ? (isFr ? 'Non lus' : 'Unread') : isFr ? 'Prioritaires' : 'Priority'}
+              </button>
+            ))}
+          </div>
+          {canAnnounce && (
+            <button
+              type="button"
+              onClick={() => setAnnounceOpen((v) => !v)}
+              className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-[var(--border)] hover:bg-[var(--bg)] font-semibold text-[11px] cursor-pointer"
+            >
+              <Megaphone className="h-3.5 w-3.5 text-[#F59E0B]" />
+              <span>{isFr ? 'Annonce' : 'Announce'}</span>
+            </button>
+          )}
+        </div>
+
+        {announceOpen && canAnnounce && (
+          <form onSubmit={sendAnnouncement} className="p-3.5 border-b border-[var(--border)] bg-[var(--bg)]/60 space-y-2 text-xs">
+            <div className="font-bold">{isFr ? 'Envoyer une annonce aux chauffeurs' : 'Broadcast Announcement to Drivers'}</div>
+            <input
+              required
+              value={annTitle}
+              onChange={(e) => setAnnTitle(e.target.value)}
+              placeholder={isFr ? 'Titre de l’annonce…' : 'Announcement title…'}
+              className="w-full rounded-lg border border-[var(--border)] bg-[var(--surface)] px-2.5 py-1.5"
+            />
+            <textarea
+              required
+              rows={2}
+              value={annMsg}
+              onChange={(e) => setAnnMsg(e.target.value)}
+              placeholder={isFr ? 'Message opérationnel…' : 'Operational message…'}
+              className="w-full rounded-lg border border-[var(--border)] bg-[var(--surface)] px-2.5 py-1.5"
+            />
+            <div className="flex items-center justify-between gap-2">
+              <select
+                value={annPriority}
+                onChange={(e) => setAnnPriority(e.target.value as 'normal' | 'high' | 'urgent')}
+                className="rounded-lg border border-[var(--border)] bg-[var(--surface)] px-2 py-1 text-xs"
+              >
+                <option value="normal">Normal</option>
+                <option value="high">High</option>
+                <option value="urgent">Urgent</option>
+              </select>
+              <button
+                type="submit"
+                disabled={annSending}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#2563EB] text-white font-semibold cursor-pointer disabled:opacity-50"
+              >
+                <Send className="h-3.5 w-3.5" />
+                <span>{annSending ? '…' : isFr ? 'Envoyer' : 'Send'}</span>
+              </button>
+            </div>
+          </form>
+        )}
+
+        {feedback && (
+          <div className="mx-4 mt-3 rounded-xl bg-emerald-50 border border-emerald-200 px-3 py-2 text-xs text-emerald-800 flex items-center gap-1.5">
+            <CheckCircle2 className="h-3.5 w-3.5 shrink-0" />
+            <span>{feedback}</span>
+          </div>
+        )}
+
+        {/* List */}
+        <div className="flex-1 overflow-y-auto p-3.5 space-y-2.5 text-xs">
+          {visibleItems.map((n) => {
+            const title = n.payload.title || n.eventType.replace(/_/g, ' ');
+            const body =
+              n.payload.body ||
+              (n.payload.jobNumber ? `${n.payload.jobNumber}: ${n.payload.from ?? ''} → ${n.payload.to ?? ''}` : '');
+            const isUnread = !n.readAt;
+            return (
+              <div
+                key={n.id}
+                onClick={() => isUnread && void markRead(n.id)}
+                className={`rounded-xl border border-[var(--border)] p-3 space-y-2 transition ${priorityStripe(n.payload.priority)} ${
+                  isUnread ? 'shadow-xs' : 'opacity-75'
+                }`}
+              >
+                <div className="flex items-start justify-between gap-2">
+                  <div className="font-bold text-[var(--text)] flex items-center gap-1.5">
+                    {n.payload.priority === 'urgent' && <AlertTriangle className="h-3.5 w-3.5 text-red-600 shrink-0" />}
+                    <span>{title}</span>
+                  </div>
+                  <span className="font-mono text-[10px] text-[var(--text-muted)] shrink-0">
+                    {formatTimeAgo(n.createdAt, isFr)}
+                  </span>
+                </div>
+                {body && <p className="text-[11px] text-[var(--text-muted)] leading-relaxed">{body}</p>}
+                {n.payload.actions && n.payload.actions.length > 0 && (
+                  <div className="flex flex-wrap gap-1.5 pt-1" onClick={(e) => e.stopPropagation()}>
+                    {n.payload.actions.map((a) => {
+                      const isBusy = busyActionId === `${n.id}:${a.id}`;
+                      return (
+                        <button
+                          key={a.id}
+                          type="button"
+                          disabled={isBusy}
+                          onClick={() => void runAction(n, a)}
+                          className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-semibold cursor-pointer disabled:opacity-50 ${
+                            a.tone === 'danger'
+                              ? 'bg-red-600 text-white'
+                              : a.tone === 'success'
+                                ? 'bg-emerald-600 text-white'
+                                : a.tone === 'neutral'
+                                  ? 'border border-[var(--border)] bg-[var(--surface)]'
+                                  : 'bg-[#2563EB] text-white'
+                          }`}
+                        >
+                          {isBusy && <Loader2 className="h-3 w-3 animate-spin" />}
+                          <span>{a.label}</span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
+            );
+          })}
+          {visibleItems.length === 0 && (
+            <div className="py-16 text-center text-[var(--text-muted)] space-y-2">
+              <Bell className="h-8 w-8 mx-auto opacity-30" />
+              <div>{isFr ? 'Aucune notification.' : 'No notifications yet.'}</div>
+            </div>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+}

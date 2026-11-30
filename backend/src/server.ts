@@ -2,6 +2,7 @@ import { createServer } from 'node:http';
 import { Server as SocketIOServer } from 'socket.io';
 import { createApp } from './app.ts';
 import { corsOrigins, env } from './config/env.ts';
+import { registerNotificationSocket, startNotificationScheduler } from './services/notifications.ts';
 
 const app = createApp();
 const httpServer = createServer(app);
@@ -12,6 +13,9 @@ export const io = new SocketIOServer(httpServer, {
     credentials: true,
   },
 });
+
+registerNotificationSocket(io);
+startNotificationScheduler();
 
 io.on('connection', (socket) => {
   socket.emit('connected', { serverTime: new Date().toISOString() });

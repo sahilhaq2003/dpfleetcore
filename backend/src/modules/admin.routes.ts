@@ -8,6 +8,7 @@ import { canManageUser, mayDeactivateSuperAdmin, VELOCE_ROLES, type VeloceRole }
 import { mapCompanyRoleToVeloceRole, requireAbility, requireAuth, requirePermission, requireTenant } from '../middleware/auth.ts';
 import { AppError } from '../middleware/errorHandler.ts';
 import { writeAudit } from '../services/audit.ts';
+import { dispatchNotification, notifyCompanyStaff, notifyDriverById } from '../services/notifications.ts';
 
 export const adminRouter = Router();
 
@@ -255,12 +256,18 @@ adminRouter.get('/audit-logs', requireAuth, requireTenant, requirePermission('au
 });
 
 // ── Notifications (tenant + user scoped) ──────────────────────────────────
-adminRouter.get('/notifications', requireAuth, requireTenant, async (req, res, next) => {
+adminRouter.get('/notifications', requireAuth, async (req, res, next) => {
   try {
+    const userId = req.principal!.userId;
+    const companyId = req.principal!.companyId ?? null;
+    const where = req.principal!.isPlatformAdmin && !companyId
+      ? { userId }
+      : { userId, ...(companyId ? { OR: [{ companyId }, { companyId: null }] } : {}) };
     const items = await prisma.notification.findMany({
-      where: { companyId: req.tenant!.companyId, userId: req.principal!.userId },
+      where,
+      include: { deliveries: { select: { channel: true, status: true, sentAt: true } } },
       orderBy: { createdAt: 'desc' },
-      take: 40,
+      take: 60,
     });
     const unreadCount = items.filter((n) => !n.readAt).length;
     res.json({ items, unreadCount });
@@ -269,10 +276,10 @@ adminRouter.get('/notifications', requireAuth, requireTenant, async (req, res, n
   }
 });
 
-adminRouter.post('/notifications/:id/read', requireAuth, requireTenant, async (req, res, next) => {
+adminRouter.post('/notifications/:id/read', requireAuth, async (req, res, next) => {
   try {
     const id = String(req.params.id);
-    const n = await prisma.notification.findFirst({ where: { id, companyId: req.tenant!.companyId, userId: req.principal!.userId } });
+    const n = await prisma.notification.findFirst({ where: { id, userId: req.principal!.userId } });
     if (!n) throw new AppError(404, 'NOT_FOUND', 'notification.notFound');
     const updated = await prisma.notification.update({ where: { id }, data: { readAt: new Date() } });
     res.json(updated);
@@ -281,13 +288,103 @@ adminRouter.post('/notifications/:id/read', requireAuth, requireTenant, async (r
   }
 });
 
-adminRouter.post('/notifications/read-all', requireAuth, requireTenant, async (req, res, next) => {
+adminRouter.post('/notifications/read-all', requireAuth, async (req, res, next) => {
   try {
     await prisma.notification.updateMany({
-      where: { companyId: req.tenant!.companyId, userId: req.principal!.userId, readAt: null },
+      where: { userId: req.principal!.userId, readAt: null },
       data: { readAt: new Date() },
     });
     res.status(204).end();
+  } catch (err) {
+    next(err);
+  }
+});
+
+adminRouter.post('/notifications/sos', requireAuth, requireTenant, async (req, res, next) => {
+  try {
+    const companyId = req.tenant!.companyId;
+    const body = z.object({
+      message: z.string().max(500).optional(),
+      latitude: z.number().min(-90).max(90).nullable().optional(),
+      longitude: z.number().min(-180).max(180).nullable().optional(),
+    }).parse(req.body ?? {});
+    const driver = req.principal!.driverId
+      ? await prisma.driver.findFirst({ where: { id: req.principal!.driverId, companyId }, select: { id: true, fullName: true, phoneE164: true } })
+      : null;
+    const company = await prisma.company.findUnique({ where: { id: companyId }, select: { slug: true } });
+    const driverName = driver?.fullName ?? req.principal!.email ?? 'Driver';
+    const coordsText = body.latitude != null && body.longitude != null
+      ? ` GPS: ${body.latitude.toFixed(5)}, ${body.longitude.toFixed(5)}`
+      : '';
+    const entityId = driver?.id ?? req.principal!.userId;
+    await notifyCompanyStaff(companyId, {
+      eventType: 'DRIVER_EMERGENCY_SOS',
+      entityType: 'Driver',
+      entityId,
+      title: `EMERGENCY SOS · ${driverName}`,
+      body: `${body.message?.trim() || 'Driver triggered an emergency SOS alert.'}${driver?.phoneE164 ? ` Phone: ${driver.phoneE164}.` : ''}${coordsText}`,
+      priority: 'urgent',
+      category: 'emergency',
+      sendEmailAlert: true,
+      actions: [
+        { id: 'open_map', label: 'Open Live Map', kind: 'navigate', to: `/app/${company?.slug ?? 'veloce-transport'}/map`, tone: 'danger' },
+      ],
+    });
+    await writeAudit({ req, action: 'DRIVER_EMERGENCY_SOS', entityType: 'Driver', entityId, newValue: body });
+    res.status(201).json({ ok: true });
+  } catch (err) {
+    next(err);
+  }
+});
+
+adminRouter.post('/notifications/announce', requireAuth, requireTenant, async (req, res, next) => {
+  try {
+    if (!req.principal!.abilities.has('dispatch') && !req.principal!.abilities.has('settings')) {
+      throw new AppError(403, 'FORBIDDEN', 'auth.forbidden');
+    }
+    const companyId = req.tenant!.companyId;
+    const body = z.object({
+      title: z.string().min(2).max(140),
+      message: z.string().min(2).max(1000),
+      priority: z.enum(['normal', 'high', 'urgent']).default('normal'),
+      driverId: z.string().max(64).nullable().optional(),
+    }).parse(req.body);
+    const announcementId = ulid();
+    if (body.driverId) {
+      await notifyDriverById(companyId, body.driverId, {
+        eventType: 'COMPANY_ANNOUNCEMENT',
+        entityType: 'Announcement',
+        entityId: announcementId,
+        title: body.title.trim(),
+        body: body.message.trim(),
+        priority: body.priority,
+        category: 'announcement',
+      });
+      res.status(201).json({ ok: true, recipients: 1 });
+      return;
+    }
+    const drivers = await prisma.driver.findMany({
+      where: { companyId, active: true, userId: { not: null } },
+      select: { userId: true },
+    });
+    await Promise.all(
+      drivers
+        .filter((d): d is { userId: string } => Boolean(d.userId))
+        .map((d) =>
+          dispatchNotification({
+            companyId,
+            userId: d.userId,
+            eventType: 'COMPANY_ANNOUNCEMENT',
+            entityType: 'Announcement',
+            entityId: announcementId,
+            title: body.title.trim(),
+            body: body.message.trim(),
+            priority: body.priority,
+            category: 'announcement',
+          }),
+        ),
+    );
+    res.status(201).json({ ok: true, recipients: drivers.length });
   } catch (err) {
     next(err);
   }

@@ -26,6 +26,8 @@ import {
   Image as ImageIcon,
   X,
   Undo2,
+  Bell,
+  AlertTriangle,
 } from 'lucide-react';
 import { apiFetch, ApiClientError } from '../services/api/client.ts';
 import { useLiveRefresh } from '../hooks/useLiveRefresh.ts';
@@ -33,6 +35,7 @@ import { useAuthStore } from '../stores/authStore.ts';
 import { currencySymbol, formatMoney } from '../utils/currency.ts';
 import { StatusBadge } from '../components/ui/StatusBadge.tsx';
 import { JobMapPreview } from '../components/ui/JobMapPreview.tsx';
+import { NotificationCenter } from '../components/ui/NotificationCenter.tsx';
 import { buildGoogleMapsDirectionsUrl } from '../utils/googleMaps.ts';
 
 type DriverTab = 'jobs' | 'bills' | 'timesheet' | 'profile';
@@ -146,7 +149,36 @@ export function DriverPwaPage({ standalone = false }: { standalone?: boolean }) 
   const [error, setError] = useState<string | null>(null);
   const [avatarUrl, setAvatarUrl] = useState<string | null>(null);
   const [avatarUploading, setAvatarUploading] = useState(false);
+  const [notifOpen, setNotifOpen] = useState(false);
+  const [unreadNotifs, setUnreadNotifs] = useState(0);
+  const [sosBusy, setSosBusy] = useState(false);
   const [keyboardOpen, setKeyboardOpen] = useState(false);
+
+  async function triggerSos() {
+    if (!accessToken || sosBusy) return;
+    const note = window.prompt(
+      isFr ? 'ALERTE SOS URGENCE — Ajoutez un détail (ex: panne, accident) :' : 'EMERGENCY SOS ALERT — Add details (e.g. breakdown, accident):',
+      isFr ? 'Assistance urgente demandée' : 'Urgent assistance needed',
+    );
+    if (note === null) return;
+    setSosBusy(true);
+    try {
+      await apiFetch('/api/v1/notifications/sos', {
+        method: 'POST',
+        token: accessToken,
+        body: JSON.stringify({
+          message: note.trim() || 'Emergency SOS triggered by driver',
+          latitude: lastCoordsRef.current?.lat ?? null,
+          longitude: lastCoordsRef.current?.lng ?? null,
+        }),
+      });
+      showToast(isFr ? 'Alerte SOS envoyée à l’équipe de répartition !' : 'Emergency SOS alert sent to Dispatch & Management!');
+    } catch {
+      setError(isFr ? 'Échec de l’envoi SOS.' : 'Failed to send SOS alert.');
+    } finally {
+      setSosBusy(false);
+    }
+  }
 
   useEffect(() => {
     const isTextInput = (el: EventTarget | null) => {
@@ -634,6 +666,19 @@ export function DriverPwaPage({ standalone = false }: { standalone?: boolean }) 
               </div>
             </div>
             <div className="flex items-center gap-1.5">
+              <button
+                type="button"
+                onClick={() => setNotifOpen(true)}
+                className="relative p-2 rounded-xl bg-white/10 hover:bg-white/15 cursor-pointer"
+                aria-label="Notifications"
+              >
+                <Bell className="h-4 w-4" />
+                {unreadNotifs > 0 && (
+                  <span className="absolute -top-1 -right-1 h-4 min-w-4 px-1 rounded-full bg-red-600 text-white text-[10px] font-bold flex items-center justify-center">
+                    {unreadNotifs}
+                  </span>
+                )}
+              </button>
               <button
                 type="button"
                 onClick={() => void loadAll()}
@@ -1266,6 +1311,15 @@ export function DriverPwaPage({ standalone = false }: { standalone?: boolean }) 
                   </button>
                   <button
                     type="button"
+                    disabled={sosBusy}
+                    onClick={() => void triggerSos()}
+                    className="w-full py-3 px-4 rounded-2xl bg-red-600 hover:bg-red-700 text-white text-xs font-extrabold flex items-center justify-center gap-2 cursor-pointer shadow-sm disabled:opacity-60"
+                  >
+                    <AlertTriangle className="h-4 w-4" />
+                    <span>{sosBusy ? '…' : isFr ? 'Alerte SOS Urgence (avec GPS)' : 'Trigger Emergency SOS (with GPS)'}</span>
+                  </button>
+                  <button
+                    type="button"
                     onClick={() => clearSession()}
                     className="w-full py-3 px-4 rounded-2xl bg-red-50 border border-red-200 text-red-700 text-xs font-bold flex items-center justify-center gap-2 cursor-pointer"
                   >
@@ -1369,6 +1423,13 @@ export function DriverPwaPage({ standalone = false }: { standalone?: boolean }) 
           </nav>
         </div>
         )}
+
+        <NotificationCenter
+          open={notifOpen}
+          onClose={() => setNotifOpen(false)}
+          onUnreadChange={setUnreadNotifs}
+          onActionComplete={() => void loadAll(true)}
+        />
       </div>
     </div>
   );

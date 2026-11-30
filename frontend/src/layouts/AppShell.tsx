@@ -30,6 +30,7 @@ import {
 import { apiFetch } from '../services/api/client.ts';
 import { useLiveRefresh } from '../hooks/useLiveRefresh.ts';
 import { FONT_SCALE_META, FONT_SCALE_ORDER, useAuthStore } from '../stores/authStore.ts';
+import { NotificationCenter } from '../components/ui/NotificationCenter.tsx';
 import type { Ability } from '../shared/rbac/abilities.ts';
 
 interface SearchResults {
@@ -59,6 +60,7 @@ export function AppShell({ children }: { children: ReactNode }) {
   const base = `/app/${slug}`;
   const [collapsed, setCollapsed] = useState(false);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+  const [notifOpen, setNotifOpen] = useState(false);
   const [unread, setUnread] = useState(0);
   const [counts, setCounts] = useState<SidebarCounts | null>(null);
   const [paletteOpen, setPaletteOpen] = useState(false);
@@ -354,7 +356,7 @@ export function AppShell({ children }: { children: ReactNode }) {
 
               <button
                 type="button"
-                onClick={() => navigate(`${base}/settings`)}
+                onClick={() => setNotifOpen(true)}
                 className="relative h-9 w-9 lg:h-auto lg:w-auto lg:p-2 rounded-xl lg:rounded-lg border border-[var(--border)] bg-[var(--bg)]/60 lg:bg-transparent flex items-center justify-center hover:bg-[var(--bg)] cursor-pointer"
                 aria-label="Notifications"
               >
@@ -693,6 +695,14 @@ export function AppShell({ children }: { children: ReactNode }) {
           </aside>
         </div>
       )}
+
+      {/* Live Notification Center Drawer */}
+      <NotificationCenter
+        open={notifOpen}
+        onClose={() => setNotifOpen(false)}
+        canAnnounce={can('dispatch')}
+        onUnreadChange={setUnread}
+      />
 
       {/* Command Palette (Ctrl+K) */}
       {paletteOpen && (

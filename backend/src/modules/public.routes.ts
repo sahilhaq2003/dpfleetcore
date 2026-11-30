@@ -8,6 +8,7 @@ import { AppError } from '../middleware/errorHandler.ts';
 import { generateSecureToken, sha256Hex } from '../utils/jwt.ts';
 import { writePlatformAudit } from '../services/audit.ts';
 import { sendApplicationSubmittedEmail } from '../services/email.ts';
+import { notifyPlatformAdmins } from '../services/notifications.ts';
 
 export const publicRouter = Router();
 
@@ -118,6 +119,19 @@ publicRouter.post('/public/company-applications', async (req, res, next) => {
       entityType: 'CompanyApplication',
       entityId: created.id,
       newValue: { reference: ref, legalName: created.legalName },
+    });
+
+    void notifyPlatformAdmins({
+      eventType: 'COMPANY_APPLICATION_SUBMITTED',
+      entityType: 'CompanyApplication',
+      entityId: created.id,
+      title: `New Company Application · ${created.legalName}`,
+      body: `${created.proposedOwnerFirstName} ${created.proposedOwnerLastName} (${created.proposedOwnerEmail}) submitted application ${ref}.`,
+      priority: 'high',
+      category: 'platform',
+      actions: [
+        { id: 'review_app', label: 'Review Company', kind: 'navigate', to: '/platform/applications', tone: 'primary' },
+      ],
     });
 
     const smtpConfigured = Boolean(env.SMTP_HOST);
