@@ -813,6 +813,30 @@ operationsRouter.get('/bills/:id/file', requireAuth, requireTenant, async (req, 
   } catch (error) { next(error); }
 });
 
+operationsRouter.delete('/bills/:id', requireAuth, requireTenant, async (req, res, next) => {
+  try {
+    const billId = id.parse(req.params.id);
+    const companyId = req.tenant!.companyId;
+    const bill = await prisma.billReceipt.findFirst({ where: { id: billId, companyId } });
+    if (!bill) throw new AppError(404, 'BILL_NOT_FOUND', 'bill.notFound');
+    const isDriverOwner = req.principal!.veloceRole === 'driver' && bill.driverId === req.principal!.driverId;
+    const isStaff = req.principal!.veloceRole !== 'driver' && req.principal!.abilities.has('dispatch');
+    if (!isDriverOwner && !isStaff) {
+      throw new AppError(403, 'FORBIDDEN', 'auth.forbidden');
+    }
+    await prisma.$transaction([
+      prisma.billAuditLog.deleteMany({ where: { billReceiptId: bill.id } }),
+      prisma.billReceipt.delete({ where: { id: bill.id } }),
+    ]);
+    if (bill.filePath) {
+      const fullPath = path.resolve(STORAGE_ROOT, bill.filePath);
+      await fs.unlink(fullPath).catch(() => undefined);
+    }
+    await writeAudit({ req, action: 'BILL_DELETED', entityType: 'BillReceipt', entityId: bill.id, previousValue: bill });
+    res.status(204).end();
+  } catch (error) { next(error); }
+});
+
 operationsRouter.post('/bills/:id/:action', requireAuth, requireTenant, requireAbility('dispatch'), async (req, res, next) => {
   try {
     const action = z.enum(['approve', 'reject', 'reopen']).parse(req.params.action);

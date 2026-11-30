@@ -29,6 +29,7 @@ import {
   Bell,
   AlertTriangle,
   ArrowUpDown,
+  Trash2,
 } from 'lucide-react';
 import { apiFetch, ApiClientError } from '../services/api/client.ts';
 import { useLiveRefresh } from '../hooks/useLiveRefresh.ts';
@@ -147,6 +148,8 @@ export function DriverPwaPage({ standalone = false }: { standalone?: boolean }) 
   const [paidBridge, setPaidBridge] = useState(false);
   const [billNotes, setBillNotes] = useState('');
   const [billFile, setBillFile] = useState<File | null>(null);
+  const [confirmDeleteBillId, setConfirmDeleteBillId] = useState<string | null>(null);
+  const [deletingBillId, setDeletingBillId] = useState<string | null>(null);
   const [editLine, setEditLine] = useState<{ sheetId: string; lineId: string; label: string; startTime: string; endTime: string; breakMinutes: number; travelHours: string; observations: string } | null>(null);
   const [toast, setToast] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -478,10 +481,26 @@ export function DriverPwaPage({ standalone = false }: { standalone?: boolean }) 
       setBillNotes('');
       setBillFile(null);
       setBillFormOpen(false);
-      showToast(isFr ? 'Facture soumise avec succès.' : 'Bill submitted successfully.');
+      showToast(isFr ? 'Facture ajoutée avec succès !' : 'Bill added successfully!');
       await loadAll();
     } catch (err) {
       setError(err instanceof ApiClientError ? `${err.code}: ${err.messageKey}` : 'Bill submission failed');
+    }
+  }
+
+  async function deleteBill(billId: string) {
+    if (!accessToken || deletingBillId) return;
+    setDeletingBillId(billId);
+    setError(null);
+    try {
+      await apiFetch(`/api/v1/bills/${billId}`, { method: 'DELETE', token: accessToken });
+      setBills((prev) => prev.filter((b) => b.id !== billId));
+      setConfirmDeleteBillId(null);
+      showToast(isFr ? 'Facture supprimée.' : 'Bill deleted.');
+    } catch (err) {
+      setError(err instanceof ApiClientError ? `${err.code}: ${err.messageKey}` : 'Failed to delete bill');
+    } finally {
+      setDeletingBillId(null);
     }
   }
 
@@ -747,31 +766,32 @@ export function DriverPwaPage({ standalone = false }: { standalone?: boolean }) 
           </div>
         </header>
 
+        {/* Floating Toast / Error Banner (always visible below locked header regardless of scroll) */}
+        <AnimatePresence>
+          {(toast || error) && (
+            <motion.div
+              initial={{ opacity: 0, y: -10 }}
+              animate={{ opacity: 1, y: 0 }}
+              exit={{ opacity: 0, y: -10 }}
+              className="px-4 pt-2.5 shrink-0 z-20"
+            >
+              {toast && (
+                <div className="rounded-2xl bg-emerald-600 text-white px-4 py-3 text-xs font-bold shadow-md flex items-center gap-2">
+                  <CheckCircle2 className="h-4 w-4 shrink-0" />
+                  <span>{toast}</span>
+                </div>
+              )}
+              {error && (
+                <div className="rounded-2xl bg-red-50 border border-red-200 text-red-700 px-4 py-3 text-xs font-semibold">
+                  {error}
+                </div>
+              )}
+            </motion.div>
+          )}
+        </AnimatePresence>
+
         {/* Scrollable Middle Content */}
         <main className="flex-1 min-h-0 px-4 pt-4 pb-36 space-y-4 overflow-y-auto overscroll-y-contain no-scrollbar">
-          <AnimatePresence>
-            {toast && (
-              <motion.div
-                initial={{ opacity: 0, y: -8 }}
-                animate={{ opacity: 1, y: 0 }}
-                exit={{ opacity: 0, y: -8 }}
-                className="rounded-2xl bg-emerald-600 text-white px-4 py-3 text-xs font-semibold shadow-md flex items-center gap-2"
-              >
-                <CheckCircle2 className="h-4 w-4 shrink-0" />
-                <span>{toast}</span>
-              </motion.div>
-            )}
-            {error && (
-              <motion.div
-                initial={{ opacity: 0, y: -8 }}
-                animate={{ opacity: 1, y: 0 }}
-                exit={{ opacity: 0, y: -8 }}
-                className="rounded-2xl bg-red-50 border border-red-200 text-red-700 px-4 py-3 text-xs font-semibold"
-              >
-                {error}
-              </motion.div>
-            )}
-          </AnimatePresence>
 
           {/* TAB 1: JOBS */}
           {tab === 'jobs' && (
@@ -1171,15 +1191,51 @@ export function DriverPwaPage({ standalone = false }: { standalone?: boolean }) 
 
               <div className="space-y-2.5">
                 {bills.map((b) => (
-                  <div key={b.id} className="rounded-2xl border border-zinc-200 bg-white p-3.5 text-xs flex justify-between items-center shadow-2xs">
-                    <div>
-                      <div className="font-bold uppercase text-zinc-900">{b.receiptCategory} · {b.billType}</div>
-                      <div className="text-zinc-500 mt-0.5">{b.billDate.slice(0, 10)} · {b.vendor ?? '—'} {b.amount ? `· ${formatMoney(b.amount, currency)}` : b.litres ? `· ${b.litres} L` : ''}</div>
+                  <div key={b.id} className="rounded-2xl border border-zinc-200 bg-white p-3.5 text-xs space-y-2.5 shadow-2xs">
+                    <div className="flex justify-between items-center gap-2">
+                      <div className="min-w-0">
+                        <div className="font-bold uppercase text-zinc-900 truncate">{b.receiptCategory} · {b.billType}</div>
+                        <div className="text-zinc-500 mt-0.5 truncate">{b.billDate.slice(0, 10)} · {b.vendor ?? '—'} {b.amount ? `· ${formatMoney(b.amount, currency)}` : b.litres ? `· ${b.litres} L` : ''}</div>
+                      </div>
+                      <div className="flex items-center gap-1.5 shrink-0">
+                        <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-emerald-50 border border-emerald-200 text-emerald-700 text-[10px] font-bold">
+                          <CheckCircle2 className="h-3 w-3" />
+                          <span>{isFr ? 'Enregistré' : 'Recorded'}</span>
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => setConfirmDeleteBillId(confirmDeleteBillId === b.id ? null : b.id)}
+                          aria-label={isFr ? 'Supprimer la facture' : 'Delete bill'}
+                          className="p-1.5 rounded-xl border border-zinc-200 text-zinc-500 hover:text-red-600 hover:border-red-200 hover:bg-red-50 transition cursor-pointer"
+                        >
+                          <Trash2 className="h-3.5 w-3.5" />
+                        </button>
+                      </div>
                     </div>
-                    <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-emerald-50 border border-emerald-200 text-emerald-700 text-[10px] font-bold shrink-0">
-                      <CheckCircle2 className="h-3 w-3" />
-                      <span>{isFr ? 'Enregistré' : 'Recorded'}</span>
-                    </span>
+                    {confirmDeleteBillId === b.id && (
+                      <div className="pt-2 border-t border-zinc-100 flex items-center justify-between gap-2">
+                        <span className="text-[11px] font-semibold text-red-700">
+                          {isFr ? 'Supprimer cette facture ?' : 'Delete this bill?'}
+                        </span>
+                        <div className="flex items-center gap-1.5">
+                          <button
+                            type="button"
+                            onClick={() => setConfirmDeleteBillId(null)}
+                            className="px-2.5 py-1 rounded-lg border border-zinc-200 text-zinc-700 font-semibold text-[11px] cursor-pointer"
+                          >
+                            {isFr ? 'Annuler' : 'Cancel'}
+                          </button>
+                          <button
+                            type="button"
+                            disabled={deletingBillId === b.id}
+                            onClick={() => void deleteBill(b.id)}
+                            className="px-2.5 py-1 rounded-lg bg-red-600 hover:bg-red-700 text-white font-bold text-[11px] cursor-pointer disabled:opacity-50"
+                          >
+                            {deletingBillId === b.id ? '…' : isFr ? 'Supprimer' : 'Delete'}
+                          </button>
+                        </div>
+                      </div>
+                    )}
                   </div>
                 ))}
                 {bills.length === 0 && (
