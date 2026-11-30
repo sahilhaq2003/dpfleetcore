@@ -204,8 +204,8 @@ export function AppShell({ children }: { children: ReactNode }) {
       >
         <div className="h-14 px-3 border-b border-[var(--border)] flex items-center justify-between">
           <div className="flex items-center gap-2.5 overflow-hidden">
-            <div className="h-8 w-8 rounded-lg bg-[#0F172A] text-white flex items-center justify-center shrink-0 ring-1 ring-[#2563EB]/30">
-              <Truck className="h-4 w-4 text-[#F59E0B]" />
+            <div className="h-8 w-8 rounded-lg bg-black text-white flex items-center justify-center shrink-0 ring-1 ring-white/15">
+              <Truck className="h-4 w-4 text-white" />
             </div>
             {!collapsed && (
               <div className="min-w-0 leading-tight">
@@ -316,8 +316,8 @@ export function AppShell({ children }: { children: ReactNode }) {
                 <Menu className="h-4.5 w-4.5" />
               </button>
               <div className="flex items-center gap-2 min-w-0">
-                <div className="h-8 w-8 rounded-lg bg-[#0F172A] text-white flex items-center justify-center shrink-0 ring-1 ring-[#2563EB]/30">
-                  <Truck className="h-4 w-4 text-[#F59E0B]" />
+                <div className="h-8 w-8 rounded-lg bg-black text-white flex items-center justify-center shrink-0 ring-1 ring-white/15">
+                  <Truck className="h-4 w-4 text-white" />
                 </div>
                 <div className="min-w-0 leading-tight">
                   <div className="font-bold tracking-tight truncate text-sm text-[var(--text)]">
@@ -520,8 +520,8 @@ export function AppShell({ children }: { children: ReactNode }) {
             {/* Drawer Header */}
             <div className="px-4 py-3.5 border-b border-[var(--border)] flex items-center justify-between gap-2">
               <div className="flex items-center gap-2.5 min-w-0">
-                <div className="h-9 w-9 rounded-xl bg-[#0F172A] text-white flex items-center justify-center shrink-0 ring-1 ring-[#2563EB]/30">
-                  <Truck className="h-4.5 w-4.5 text-[#F59E0B]" />
+                <div className="h-9 w-9 rounded-xl bg-black text-white flex items-center justify-center shrink-0 ring-1 ring-white/15">
+                  <Truck className="h-4.5 w-4.5 text-white" />
                 </div>
                 <div className="min-w-0 leading-tight">
                   <div className="font-bold tracking-tight truncate text-sm">

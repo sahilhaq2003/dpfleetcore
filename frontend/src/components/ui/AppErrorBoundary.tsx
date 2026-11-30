@@ -35,8 +35,8 @@ export class AppErrorBoundary extends Component<{ children: ReactNode }, State> 
     return (
       <div className="min-h-screen bg-[#0F172A] text-white flex items-center justify-center p-6">
         <div className="w-full max-w-sm rounded-3xl bg-[#1E293B] border border-white/15 p-6 text-center space-y-4 shadow-2xl">
-          <div className="h-12 w-12 rounded-2xl bg-[#2563EB] text-white flex items-center justify-center mx-auto shadow">
-            <Truck className="h-6 w-6 text-[#F59E0B]" />
+          <div className="h-12 w-12 rounded-2xl bg-black border border-white/15 text-white flex items-center justify-center mx-auto shadow">
+            <Truck className="h-6 w-6 text-white" />
           </div>
           <div className="space-y-1">
             <h1 className="text-lg font-extrabold">DP FleetCore Updated</h1>

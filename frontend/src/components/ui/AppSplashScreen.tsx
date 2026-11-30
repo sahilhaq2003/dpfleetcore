@@ -39,7 +39,7 @@ export function AppSplashScreen() {
             <motion.div
               animate={{ y: [0, -3, 0] }}
               transition={{ repeat: Infinity, duration: 1.2, ease: 'easeInOut' }}
-              className="h-16 w-16 rounded-2xl bg-zinc-900 border border-white/15 shadow-lg flex items-center justify-center"
+              className="h-16 w-16 rounded-2xl bg-black border border-white/15 shadow-lg flex items-center justify-center"
             >
               <Truck className="h-8 w-8 text-white" />
             </motion.div>

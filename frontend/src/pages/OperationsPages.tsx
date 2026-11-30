@@ -165,8 +165,8 @@ export function ClientRequestsPage({ portal = false }: { portal?: boolean }) {
       {portal && (
         <header className="sticky top-0 z-30 bg-[#0F172A] text-white px-6 h-14 flex items-center justify-between border-b border-white/10 shadow-sm">
           <div className="flex items-center gap-2.5">
-            <div className="h-8 w-8 rounded-lg bg-[#2563EB] flex items-center justify-center">
-              <Truck className="h-4 w-4 text-[#F59E0B]" />
+            <div className="h-8 w-8 rounded-lg bg-black border border-white/15 flex items-center justify-center">
+              <Truck className="h-4 w-4 text-white" />
             </div>
             <div className="leading-tight">
               <div className="text-sm font-extrabold tracking-wide">DP <span className="text-[#60A5FA]">FLEETCORE</span></div>

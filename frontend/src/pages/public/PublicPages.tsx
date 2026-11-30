@@ -58,9 +58,9 @@ function PublicHeader({ floating = false }: { floating?: boolean }) {
             whileHover={{ rotate: -6, scale: 1.06 }}
             whileTap={{ scale: 0.95 }}
             transition={{ type: 'spring', stiffness: 450, damping: 24 }}
-            className="h-7 w-7 rounded-lg bg-zinc-700 border border-white/15 text-white flex items-center justify-center shadow-sm shrink-0"
+            className="h-7 w-7 rounded-lg bg-black border border-white/15 text-white flex items-center justify-center shadow-sm shrink-0"
           >
-            <Truck className="h-4 w-4 text-zinc-100" />
+            <Truck className="h-4 w-4 text-white" />
           </motion.div>
           <span className="text-xs sm:text-sm font-extrabold tracking-[0.06em] text-white whitespace-nowrap">
             DP <span className="text-zinc-300 font-bold">FLEETCORE</span>

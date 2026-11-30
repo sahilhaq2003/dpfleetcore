@@ -292,9 +292,9 @@ export function LoginPage() {
           <Link to="/" className="flex items-center gap-2.5 group">
             <motion.div
               whileHover={{ rotate: -6, scale: 1.06 }}
-              className="h-9 w-9 rounded-xl bg-[#2563EB] text-white flex items-center justify-center shadow"
+              className="h-9 w-9 rounded-xl bg-black border border-white/15 text-white flex items-center justify-center shadow"
             >
-              <Truck className="h-5 w-5" />
+              <Truck className="h-5 w-5 text-white" />
             </motion.div>
             <div className="leading-tight">
               <span className="text-base font-extrabold tracking-[0.06em] text-white block">
@@ -374,8 +374,8 @@ export function LoginPage() {
         {/* Top Utility Row */}
         <div className="flex items-center justify-between max-w-md w-full mx-auto">
           <Link to="/" className="lg:hidden flex items-center gap-2">
-            <div className="h-8 w-8 rounded-lg bg-[#2563EB] text-white flex items-center justify-center">
-              <Truck className="h-4 w-4 text-[#F59E0B]" />
+            <div className="h-8 w-8 rounded-lg bg-black text-white flex items-center justify-center">
+              <Truck className="h-4 w-4 text-white" />
             </div>
             <span className="text-sm font-extrabold tracking-[0.06em] text-[#0F172A]">
               DP <span className="text-[#2563EB] font-bold">FLEETCORE</span>
