@@ -9,11 +9,11 @@ const NORMAL_TRANSITIONS: Readonly<Record<JobStatus, readonly JobStatus[]>> = {
   requested: ['scheduled', 'cancelled'],
   scheduled: ['assigned', 'cancelled'],
   assigned: ['scheduled', 'cancelled', 'accepted', 'en_route'],
-  accepted: ['en_route'],
-  en_route: ['arrived', 'working'],
-  arrived: ['working'],
-  working: ['completed'],
-  completed: ['approved'],
+  accepted: ['en_route', 'assigned'],
+  en_route: ['arrived', 'working', 'assigned'],
+  arrived: ['working', 'en_route'],
+  working: ['completed', 'en_route'],
+  completed: ['approved', 'working'],
   approved: ['closed'],
   closed: [],
   cancelled: [],
@@ -34,7 +34,10 @@ export function transitionJob(from: JobStatus, to: JobStatus, actor: JobActor, o
       : { ok: false, code: 'OVERRIDE_REASON_REQUIRED', nextAllowed: NORMAL_TRANSITIONS[from] };
     return { ok: false, code: 'INVALID_TRANSITION', nextAllowed: NORMAL_TRANSITIONS[from] };
   }
-  const isDriverStep = DRIVER_ONLY_FROM.includes(from) || (from === 'assigned' && (to === 'accepted' || to === 'en_route'));
+  const isDriverStep =
+    DRIVER_ONLY_FROM.includes(from) ||
+    (from === 'assigned' && (to === 'accepted' || to === 'en_route')) ||
+    (from === 'completed' && to === 'working');
   const allowedActor = isDriverStep
     ? actor === 'driver'
     : MANAGEMENT_FROM.includes(from)
@@ -56,6 +59,17 @@ export function driverNextStatus(status: JobStatus): JobStatus | null {
     working: 'completed',
   };
   return next[status] ?? null;
+}
+
+export function driverPrevStatus(status: JobStatus): JobStatus | null {
+  const prev: Partial<Record<JobStatus, JobStatus>> = {
+    accepted: 'assigned',
+    en_route: 'assigned',
+    arrived: 'en_route',
+    working: 'en_route',
+    completed: 'working',
+  };
+  return prev[status] ?? null;
 }
 
 export function assignmentsLocked(status: JobStatus): boolean {

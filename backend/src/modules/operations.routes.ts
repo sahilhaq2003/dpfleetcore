@@ -11,7 +11,7 @@ import { AppError } from '../middleware/errorHandler.ts';
 import { canTransitionBill, canTransitionRequest, type BillStatus, type ClientRequestStatus } from '../domain/status/business.ts';
 import { coordinatesFromGoogleMapsUrl, mapsNavigationUrl } from '../domain/map/coordinates.ts';
 import { createNotification, writeAudit } from '../services/audit.ts';
-import { assignmentsLocked, driverNextStatus, transitionJob, type JobActor, type JobStatus } from '../domain/status/job.ts';
+import { assignmentsLocked, driverNextStatus, driverPrevStatus, transitionJob, type JobActor, type JobStatus } from '../domain/status/job.ts';
 import { canTransitionWeek, financialPeriodLocked, type WeeklyTimesheetStatus } from '../domain/status/business.ts';
 import { weekStartFor } from '../domain/timesheet/weekly.ts';
 
@@ -149,6 +149,7 @@ operationsRouter.get('/jobs', requireAuth, requireTenant, async (req, res, next)
           ...job,
           status: pubStatus,
           nextDriverStatus: driverNextStatus(pubStatus),
+          prevDriverStatus: driverPrevStatus(pubStatus),
           assignedDriver: job.assignedDriverId ? (driverMap.get(job.assignedDriverId) ?? null) : null,
           assignedVehicle: job.assignedVehicleId ? (truckMap.get(job.assignedVehicleId) ?? null) : null,
           navigationUrl: mapsNavigationUrl(job.location ?? '', job.googleMapsUrl),
@@ -239,16 +240,39 @@ operationsRouter.post('/jobs/:id/status', requireAuth, requireTenant, async (req
     if (!result.ok) throw new AppError(409, result.code, 'job.invalidTransition', { nextAllowed: result.nextAllowed, driverNextStatus: actor === 'driver' ? driverNextStatus(from) : null });
     const now = new Date();
     const runtime: Prisma.JobUpdateInput = {};
-    if (body.status === 'en_route') runtime.enRouteAt = now;
-    if (body.status === 'arrived') { runtime.arrivedAt = now; if (current.enRouteAt) runtime.travelHours = ((now.getTime() - current.enRouteAt.getTime()) / 3_600_000).toFixed(2); }
-    if (body.status === 'working') {
-      runtime.workStartedAt = now;
-      if (!current.arrivedAt) {
-        runtime.arrivedAt = now;
-        if (current.enRouteAt) runtime.travelHours = ((now.getTime() - current.enRouteAt.getTime()) / 3_600_000).toFixed(2);
+    if (body.status === 'assigned' && ['accepted', 'en_route', 'arrived', 'working'].includes(from)) {
+      runtime.enRouteAt = null;
+      runtime.arrivedAt = null;
+      runtime.workStartedAt = null;
+      runtime.travelHours = null;
+      runtime.workHours = null;
+    } else if (body.status === 'en_route') {
+      if (['arrived', 'working'].includes(from)) {
+        runtime.arrivedAt = null;
+        runtime.workStartedAt = null;
+        runtime.travelHours = null;
+        runtime.workHours = null;
+      } else {
+        runtime.enRouteAt = now;
       }
+    } else if (body.status === 'arrived') {
+      runtime.arrivedAt = now;
+      if (current.enRouteAt) runtime.travelHours = ((now.getTime() - current.enRouteAt.getTime()) / 3_600_000).toFixed(2);
+    } else if (body.status === 'working') {
+      if (from === 'completed') {
+        runtime.completedAt = null;
+        runtime.workHours = null;
+      } else {
+        runtime.workStartedAt = now;
+        if (!current.arrivedAt) {
+          runtime.arrivedAt = now;
+          if (current.enRouteAt) runtime.travelHours = ((now.getTime() - current.enRouteAt.getTime()) / 3_600_000).toFixed(2);
+        }
+      }
+    } else if (body.status === 'completed') {
+      runtime.completedAt = now;
+      if (current.workStartedAt) runtime.workHours = ((now.getTime() - current.workStartedAt.getTime()) / 3_600_000).toFixed(2);
     }
-    if (body.status === 'completed') { runtime.completedAt = now; if (current.workStartedAt) runtime.workHours = ((now.getTime() - current.workStartedAt.getTime()) / 3_600_000).toFixed(2); }
     const updated = await prisma.$transaction(async (tx) => {
       const count = await tx.job.updateMany({ where: { id: jobId, companyId: req.tenant!.companyId, lockVersion: body.lockVersion }, data: { status: JOB_STATUS_DB[body.status], ...runtime, lockVersion: { increment: 1 } } });
       if (count.count !== 1) throw new AppError(409, 'STALE_JOB', 'job.staleVersion');
@@ -268,7 +292,7 @@ operationsRouter.post('/jobs/:id/status', requireAuth, requireTenant, async (req
       entityId: jobId,
       payload: { jobNumber: current.jobNumber, from, to: body.status, note: body.note ?? null },
     });
-    res.json({ ...updated, status: body.status, nextStatus: driverNextStatus(body.status) });
+    res.json({ ...updated, status: body.status, nextStatus: driverNextStatus(body.status), prevStatus: driverPrevStatus(body.status) });
   } catch (error) { next(error); }
 });
 
@@ -1011,5 +1035,61 @@ operationsRouter.put('/app-settings/:key', requireAuth, requireTenant, requireAb
     const setting = await prisma.appSetting.upsert({ where: { companyId_key: { companyId: req.tenant!.companyId, key } }, create: { id: ulid(), companyId: req.tenant!.companyId, key, value: value as Prisma.InputJsonValue }, update: { value: value as Prisma.InputJsonValue } });
     await writeAudit({ req, action: 'SETTING_UPDATED', entityType: 'AppSetting', entityId: setting.id, newValue: { key, value } });
     res.json(setting);
+  } catch (error) { next(error); }
+});
+
+// ── Profile Avatar Upload & Retrieval (Driver & Staff) ─────────────────────
+const AVATAR_MIME_EXT: Readonly<Record<string, string>> = {
+  'image/jpeg': 'jpg',
+  'image/png': 'png',
+  'image/webp': 'webp',
+};
+const AVATAR_EXT_MIME: Readonly<Record<string, string>> = {
+  jpg: 'image/jpeg',
+  png: 'image/png',
+  webp: 'image/webp',
+};
+
+operationsRouter.post('/profile/avatar', requireAuth, uploadFile.single('file'), async (req, res, next) => {
+  try {
+    const file = req.file;
+    if (!file) throw new AppError(400, 'FILE_REQUIRED', 'upload.fileRequired');
+    const ext = AVATAR_MIME_EXT[file.mimetype];
+    if (!ext) throw new AppError(415, 'UNSUPPORTED_IMAGE', 'upload.unsupportedType');
+    if (file.size > 5 * 1024 * 1024) throw new AppError(413, 'FILE_TOO_LARGE', 'upload.tooLarge');
+
+    const userId = req.principal!.userId;
+    const avatarDir = path.join(STORAGE_ROOT, 'avatars');
+    await fs.mkdir(avatarDir, { recursive: true });
+
+    // Remove any previous avatar with another extension
+    await Promise.all(
+      Object.values(AVATAR_MIME_EXT).map((e) =>
+        fs.unlink(path.join(avatarDir, `${userId}.${e}`)).catch(() => undefined),
+      ),
+    );
+
+    await fs.writeFile(path.join(avatarDir, `${userId}.${ext}`), file.buffer);
+    res.status(201).json({ ok: true, updatedAt: Date.now() });
+  } catch (error) { next(error); }
+});
+
+operationsRouter.get('/profile/avatar', requireAuth, async (req, res, next) => {
+  try {
+    const userId = req.principal!.userId;
+    const avatarDir = path.join(STORAGE_ROOT, 'avatars');
+    for (const [ext, mime] of Object.entries(AVATAR_EXT_MIME)) {
+      const target = path.join(avatarDir, `${userId}.${ext}`);
+      try {
+        const buf = await fs.readFile(target);
+        res.setHeader('Content-Type', mime);
+        res.setHeader('Cache-Control', 'no-store');
+        res.send(buf);
+        return;
+      } catch {
+        /* try next extension */
+      }
+    }
+    res.status(404).end();
   } catch (error) { next(error); }
 });

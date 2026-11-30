@@ -25,6 +25,7 @@ import {
   Share,
   Image as ImageIcon,
   X,
+  Undo2,
 } from 'lucide-react';
 import { apiFetch, ApiClientError } from '../services/api/client.ts';
 import { useLiveRefresh } from '../hooks/useLiveRefresh.ts';
@@ -46,6 +47,7 @@ interface DriverJob {
   endTime: string | null;
   status: string;
   nextDriverStatus: string | null;
+  prevDriverStatus?: string | null;
   location: string | null;
   googleMapsUrl?: string | null;
   navigationUrl?: string;
@@ -141,6 +143,65 @@ export function DriverPwaPage({ standalone = false }: { standalone?: boolean }) 
   const [editLine, setEditLine] = useState<{ sheetId: string; lineId: string; label: string; startTime: string; endTime: string; breakMinutes: number; travelHours: string; observations: string } | null>(null);
   const [toast, setToast] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [avatarUrl, setAvatarUrl] = useState<string | null>(null);
+  const [avatarUploading, setAvatarUploading] = useState(false);
+
+  async function loadAvatar() {
+    if (!accessToken) return;
+    const apiBase =
+      (import.meta.env.VITE_API_BASE_URL as string | undefined) ||
+      (import.meta.env.VITE_API_URL as string | undefined) ||
+      '';
+    try {
+      const res = await fetch(`${apiBase}/api/v1/profile/avatar?t=${Date.now()}`, {
+        credentials: 'include',
+        headers: { Authorization: `Bearer ${accessToken}` },
+      });
+      if (!res.ok) return;
+      const blob = await res.blob();
+      const url = URL.createObjectURL(blob);
+      setAvatarUrl((prev) => {
+        if (prev) URL.revokeObjectURL(prev);
+        return url;
+      });
+    } catch {
+      /* ignore if no avatar uploaded yet */
+    }
+  }
+
+  async function handleAvatarUpload(file: File | null) {
+    if (!file || !accessToken) return;
+    setAvatarUploading(true);
+    setError(null);
+    const apiBase =
+      (import.meta.env.VITE_API_BASE_URL as string | undefined) ||
+      (import.meta.env.VITE_API_URL as string | undefined) ||
+      '';
+    try {
+      const fd = new FormData();
+      fd.append('file', file);
+      const res = await fetch(`${apiBase}/api/v1/profile/avatar`, {
+        method: 'POST',
+        credentials: 'include',
+        headers: { Authorization: `Bearer ${accessToken}` },
+        body: fd,
+      });
+      if (!res.ok) {
+        setError(isFr ? 'Impossible de téléverser la photo (JPG/PNG/WEBP, max 5 Mo).' : 'Could not upload photo (JPG/PNG/WEBP, max 5 MB).');
+        return;
+      }
+      await loadAvatar();
+      showToast(isFr ? 'Photo de profil mise à jour.' : 'Profile photo updated.');
+    } catch {
+      setError(isFr ? 'Erreur réseau lors du téléversement.' : 'Network error uploading photo.');
+    } finally {
+      setAvatarUploading(false);
+    }
+  }
+
+  useEffect(() => {
+    void loadAvatar();
+  }, [accessToken]);
   const lastPingAtRef = useRef(0);
   const lastCoordsRef = useRef<{ lat: number; lng: number; accuracy?: number } | null>(null);
   const jobsRef = useRef<DriverJob[]>([]);
@@ -267,6 +328,28 @@ export function DriverPwaPage({ standalone = false }: { standalone?: boolean }) 
       await loadAll();
     } catch (err) {
       setError(err instanceof ApiClientError ? `${err.code}: ${err.messageKey}` : 'Update failed');
+    }
+  }
+
+  async function revertJob(job: DriverJob) {
+    if (!accessToken || !job.prevDriverStatus) return;
+    const label = prevLabel(job.prevDriverStatus);
+    if (!window.confirm(isFr ? `Revenir à l’étape « ${label} » ?` : `Go back to "${label}"?`)) return;
+    setError(null);
+    try {
+      await apiFetch(`/api/v1/jobs/${job.id}/status`, {
+        method: 'POST',
+        token: accessToken,
+        body: JSON.stringify({
+          status: job.prevDriverStatus,
+          note: 'Driver stepped back',
+          lockVersion: job.lockVersion,
+        }),
+      });
+      showToast(`${job.jobNumber} ← ${label}`);
+      await loadAll();
+    } catch (err) {
+      setError(err instanceof ApiClientError ? `${err.code}: ${err.messageKey}` : 'Step back failed');
     }
   }
 
@@ -442,6 +525,16 @@ export function DriverPwaPage({ standalone = false }: { standalone?: boolean }) 
     return pair ? (isFr ? pair[0] : pair[1]) : next;
   };
 
+  const prevLabel = (prev: string) => {
+    const map: Record<string, [string, string]> = {
+      assigned: ['Non démarré', 'Not Started'],
+      en_route: ['En route', 'On the Way'],
+      working: ['En travail', 'Working'],
+    };
+    const pair = map[prev];
+    return pair ? (isFr ? pair[0] : pair[1]) : prev.replace('_', ' ');
+  };
+
   const nextButtonTone = (next: string) => {
     if (next === 'completed') return 'bg-emerald-600 hover:bg-emerald-700';
     if (next === 'working') return 'bg-amber-600 hover:bg-amber-700';
@@ -484,8 +577,12 @@ export function DriverPwaPage({ standalone = false }: { standalone?: boolean }) 
                   <ArrowLeft className="h-4 w-4" />
                 </button>
               )}
-              <div className="h-10 w-10 rounded-2xl bg-white text-zinc-900 font-extrabold text-sm flex items-center justify-center shrink-0">
-                {(user?.displayName ?? 'DR').slice(0, 2).toUpperCase()}
+              <div className="h-10 w-10 rounded-2xl bg-white text-zinc-900 font-extrabold text-sm flex items-center justify-center shrink-0 overflow-hidden ring-1 ring-white/25">
+                {avatarUrl ? (
+                  <img src={avatarUrl} alt={user?.displayName ?? 'Driver'} className="h-full w-full object-cover" />
+                ) : (
+                  (user?.displayName ?? 'DR').slice(0, 2).toUpperCase()
+                )}
               </div>
               <div className="min-w-0">
                 <div className="font-bold text-sm truncate">{user?.displayName ?? 'Driver'}</div>
@@ -682,34 +779,50 @@ export function DriverPwaPage({ standalone = false }: { standalone?: boolean }) 
 
                     {job.instructions && <p className="text-xs text-zinc-600 bg-amber-50/70 border border-amber-200 rounded-xl px-3 py-2">{job.instructions}</p>}
 
-                    {/* Oversized 56px Outdoor Touch Button */}
-                    {job.nextDriverStatus && (
+                    {/* Oversized 56px Outdoor Touch Button + Undo / Step Back */}
+                    {(job.nextDriverStatus || job.prevDriverStatus) && (
                       <div className="space-y-2 pt-1">
-                        <button
-                          type="button"
-                          onClick={() => setNoteOpenId(noteOpenId === job.id ? null : job.id)}
-                          className="text-[11px] font-semibold text-zinc-500 flex items-center gap-1 cursor-pointer"
-                        >
-                          <ChevronDown className={`h-3.5 w-3.5 transition-transform ${noteOpenId === job.id ? 'rotate-180' : ''}`} />
-                          {isFr ? 'Ajouter une note (optionnel)' : 'Add step note (optional)'}
-                        </button>
-                        {noteOpenId === job.id && (
-                          <input
-                            value={stepNote[job.id] ?? ''}
-                            onChange={(e) => setStepNote((prev) => ({ ...prev, [job.id]: e.target.value }))}
-                            placeholder={isFr ? 'Ex: Arrivé porte nord…' : 'e.g. Arrived at north gate…'}
-                            className={mobileInput}
-                          />
+                        {job.nextDriverStatus && (
+                          <>
+                            <button
+                              type="button"
+                              onClick={() => setNoteOpenId(noteOpenId === job.id ? null : job.id)}
+                              className="text-[11px] font-semibold text-zinc-500 flex items-center gap-1 cursor-pointer"
+                            >
+                              <ChevronDown className={`h-3.5 w-3.5 transition-transform ${noteOpenId === job.id ? 'rotate-180' : ''}`} />
+                              {isFr ? 'Ajouter une note (optionnel)' : 'Add step note (optional)'}
+                            </button>
+                            {noteOpenId === job.id && (
+                              <input
+                                value={stepNote[job.id] ?? ''}
+                                onChange={(e) => setStepNote((prev) => ({ ...prev, [job.id]: e.target.value }))}
+                                placeholder={isFr ? 'Ex: Arrivé porte nord…' : 'e.g. Arrived at north gate…'}
+                                className={mobileInput}
+                              />
+                            )}
+                            <motion.button
+                              type="button"
+                              whileTap={{ scale: 0.97 }}
+                              onClick={() => void advanceJob(job)}
+                              className={`w-full h-14 rounded-2xl ${nextButtonTone(job.nextDriverStatus)} hover:-translate-y-0.5 hover:shadow-lg text-white text-base font-bold flex items-center justify-center gap-2 cursor-pointer shadow-md transition-colors`}
+                            >
+                              <CheckCircle2 className="h-5 w-5" />
+                              {nextLabel(job.nextDriverStatus)}
+                            </motion.button>
+                          </>
                         )}
-                        <motion.button
-                          type="button"
-                          whileTap={{ scale: 0.97 }}
-                          onClick={() => void advanceJob(job)}
-                          className={`w-full h-14 rounded-2xl ${nextButtonTone(job.nextDriverStatus)} hover:-translate-y-0.5 hover:shadow-lg text-white text-base font-bold flex items-center justify-center gap-2 cursor-pointer shadow-md transition-colors`}
-                        >
-                          <CheckCircle2 className="h-5 w-5" />
-                          {nextLabel(job.nextDriverStatus)}
-                        </motion.button>
+                        {job.prevDriverStatus && (
+                          <button
+                            type="button"
+                            onClick={() => void revertJob(job)}
+                            className="w-full py-2.5 px-3 rounded-xl border border-slate-200 bg-slate-50 hover:bg-slate-100 text-slate-600 text-xs font-semibold flex items-center justify-center gap-1.5 cursor-pointer transition"
+                          >
+                            <Undo2 className="h-3.5 w-3.5" />
+                            <span>
+                              {isFr ? `Annuler · Revenir à « ${prevLabel(job.prevDriverStatus)} »` : `Undo · Go Back to ${prevLabel(job.prevDriverStatus)}`}
+                            </span>
+                          </button>
+                        )}
                       </div>
                     )}
                   </div>
@@ -1058,15 +1171,48 @@ export function DriverPwaPage({ standalone = false }: { standalone?: boolean }) 
           {tab === 'profile' && (
             <div className="space-y-3.5">
               <div className="rounded-3xl border border-zinc-200 bg-white p-5 space-y-4 shadow-sm">
-                <div className="flex items-center gap-3">
-                  <div className="h-14 w-14 rounded-2xl bg-[#0F172A] text-white font-extrabold text-lg flex items-center justify-center ring-2 ring-[#F59E0B]/40">
-                    {(user?.displayName ?? 'DR').slice(0, 2).toUpperCase()}
+                <div className="flex items-center gap-3.5">
+                  <div className="h-16 w-16 rounded-2xl bg-[#0F172A] text-white font-extrabold text-lg flex items-center justify-center ring-2 ring-[#F59E0B]/40 overflow-hidden shrink-0">
+                    {avatarUrl ? (
+                      <img src={avatarUrl} alt={user?.displayName ?? 'Driver'} className="h-full w-full object-cover" />
+                    ) : (
+                      (user?.displayName ?? 'DR').slice(0, 2).toUpperCase()
+                    )}
                   </div>
-                  <div>
-                    <div className="font-extrabold text-base text-zinc-900">{user?.displayName}</div>
-                    <div className="text-xs text-zinc-500 font-mono">{user?.email}</div>
-                    <div className="text-[11px] text-zinc-500 mt-0.5">{user?.activeCompany?.tradingName || user?.activeCompany?.legalName}</div>
+                  <div className="min-w-0">
+                    <div className="font-extrabold text-base text-zinc-900 truncate">{user?.displayName}</div>
+                    <div className="text-xs text-zinc-500 font-mono truncate">{user?.email}</div>
+                    <div className="text-[11px] text-zinc-500 mt-0.5 truncate">{user?.activeCompany?.tradingName || user?.activeCompany?.legalName}</div>
                   </div>
+                </div>
+                <div className="grid grid-cols-2 gap-2">
+                  <label className={`flex items-center justify-center gap-1.5 rounded-xl border border-zinc-200 bg-zinc-50 hover:bg-zinc-100 py-2.5 px-3 text-xs font-bold text-zinc-800 cursor-pointer ${avatarUploading ? 'opacity-60 pointer-events-none' : ''}`}>
+                    <Camera className="h-3.5 w-3.5 text-[#2563EB]" />
+                    <span>{avatarUploading ? (isFr ? 'Envoi…' : 'Uploading…') : isFr ? 'Caméra' : 'Take Photo'}</span>
+                    <input
+                      type="file"
+                      accept="image/*"
+                      capture="user"
+                      className="hidden"
+                      onChange={(e) => {
+                        void handleAvatarUpload(e.target.files?.[0] ?? null);
+                        e.target.value = '';
+                      }}
+                    />
+                  </label>
+                  <label className={`flex items-center justify-center gap-1.5 rounded-xl border border-zinc-200 bg-zinc-50 hover:bg-zinc-100 py-2.5 px-3 text-xs font-bold text-zinc-800 cursor-pointer ${avatarUploading ? 'opacity-60 pointer-events-none' : ''}`}>
+                    <ImageIcon className="h-3.5 w-3.5 text-[#2563EB]" />
+                    <span>{isFr ? 'Galerie' : 'Choose Photo'}</span>
+                    <input
+                      type="file"
+                      accept="image/*"
+                      className="hidden"
+                      onChange={(e) => {
+                        void handleAvatarUpload(e.target.files?.[0] ?? null);
+                        e.target.value = '';
+                      }}
+                    />
+                  </label>
                 </div>
                 <div className="pt-3 border-t border-zinc-100 space-y-2">
                   <button
