@@ -1,6 +1,7 @@
 import { useEffect, useState, type FormEvent } from 'react';
 import { SearchableSelect } from '../components/ui/WorkspacePrimitives.tsx';
 import { LocationSearchInput } from '../components/ui/LocationSearchInput.tsx';
+import { JobDetailsModal } from '../components/ui/JobDetailsModal.tsx';
 import {
   Plus,
   Truck,
@@ -83,9 +84,11 @@ export function DispatchPage() {
   const [drivers, setDrivers] = useState<Array<{ id: string; fullName: string; status?: string }>>([]);
   const [trucks, setTrucks] = useState<Array<{ id: string; unitNumber: string; plate: string; status: string }>>([]);
   const [statusFilter, setStatusFilter] = useState('');
+  const [jobTypeFilter, setJobTypeFilter] = useState('');
   const [searchQ, setSearchQ] = useState('');
   const [createOpen, setCreateOpen] = useState(false);
   const [editJob, setEditJob] = useState<JobItem | null>(null);
+  const [detailJob, setDetailJob] = useState<JobItem | null>(null);
   const [timelineJob, setTimelineJob] = useState<JobItem | null>(null);
   const [timeline, setTimeline] = useState<TimelineEntry[]>([]);
   const [overrideTarget, setOverrideTarget] = useState<JobItem | null>(null);
@@ -334,6 +337,7 @@ export function DispatchPage() {
 
   const filtered = jobs.filter((j) => {
     if (statusFilter && j.status !== statusFilter) return false;
+    if (jobTypeFilter && j.jobType !== jobTypeFilter) return false;
     if (!searchQ.trim()) return true;
     const q = searchQ.toLowerCase();
     return (
@@ -432,6 +436,16 @@ export function DispatchPage() {
           />
         </div>
         <select
+          value={jobTypeFilter}
+          onChange={(e) => setJobTypeFilter(e.target.value)}
+          className="px-2.5 py-1.5 rounded-lg border border-[var(--border)] bg-[var(--surface)]"
+        >
+          <option value="">{isFr ? 'Toutes catégories' : 'All categories'}</option>
+          {JOB_TYPES.map((t) => (
+            <option key={t} value={t}>{t}</option>
+          ))}
+        </select>
+        <select
           value={statusFilter}
           onChange={(e) => setStatusFilter(e.target.value)}
           className="px-2.5 py-1.5 rounded-lg border border-[var(--border)] bg-[var(--surface)]"
@@ -468,7 +482,11 @@ export function DispatchPage() {
         {filtered.map((job) => {
           const actions = staffActionsFor(job);
           return (
-            <div key={job.id} className="rounded-xl border border-[var(--border)] bg-[var(--surface)] p-3.5 space-y-2.5 text-xs shadow-2xs">
+            <div
+              key={job.id}
+              onClick={() => setDetailJob(job)}
+              className="rounded-xl border border-[var(--border)] bg-[var(--surface)] hover:border-[#2563EB]/60 p-3.5 space-y-2.5 text-xs shadow-2xs cursor-pointer transition"
+            >
               <div className="flex items-start justify-between gap-2">
                 <div className="min-w-0">
                   <div className="font-mono font-bold text-[var(--text)]">{job.jobNumber}</div>
@@ -503,7 +521,7 @@ export function DispatchPage() {
                 </div>
               </div>
 
-              <div className="flex flex-wrap items-center gap-1.5 pt-1 border-t border-[var(--border)]">
+              <div className="flex flex-wrap items-center gap-1.5 pt-1 border-t border-[var(--border)]" onClick={(e) => e.stopPropagation()}>
                 <button
                   type="button"
                   onClick={() => openEdit(job)}
@@ -589,7 +607,7 @@ export function DispatchPage() {
             {filtered.map((job) => {
               const actions = staffActionsFor(job);
               return (
-                <tr key={job.id} className="hover:bg-[var(--bg)]/50">
+                <tr key={job.id} onClick={() => setDetailJob(job)} className="hover:bg-[var(--bg)]/60 cursor-pointer">
                   <td className="p-3">
                     <div className="font-mono font-semibold">{job.jobNumber}</div>
                     <div className="font-medium">{job.title}</div>
@@ -629,7 +647,7 @@ export function DispatchPage() {
                     <StatusBadge status={(job.status ?? 'requested').toUpperCase()} locale={locale} />
                     <div className="text-[10px] text-[var(--text-muted)] mt-0.5">v{job.lockVersion ?? 0}</div>
                   </td>
-                  <td className="p-3 text-right space-x-1 whitespace-nowrap">
+                  <td className="p-3 text-right space-x-1 whitespace-nowrap" onClick={(e) => e.stopPropagation()}>
                     <button
                       type="button"
                       onClick={() => openEdit(job)}
@@ -1003,6 +1021,17 @@ export function DispatchPage() {
             </div>
           </form>
         </div>
+      )}
+
+      {/* Job Details & Live Tracking Popup Modal */}
+      {detailJob && (
+        <JobDetailsModal
+          jobId={detailJob.id}
+          accessToken={accessToken}
+          locale={locale}
+          onClose={() => setDetailJob(null)}
+          onEdit={() => openEdit(detailJob)}
+        />
       )}
 
       {/* Timeline Drawer */}

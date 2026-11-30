@@ -11,6 +11,7 @@ import {
   KpiStrip,
   PageHeader,
   primaryBtn,
+  SearchFilterBar,
   secondaryBtn,
 } from '../components/ui/WorkspacePrimitives.tsx';
 
@@ -308,6 +309,18 @@ export function DriversPage() {
     }
   }
 
+  const [driverQ, setDriverQ] = useState('');
+  const [driverCategory, setDriverCategory] = useState('');
+
+  const filteredDrivers = items.filter((d) => {
+    if (driverCategory === 'with_login' && !d.user?.email) return false;
+    if (driverCategory === 'no_login' && d.user?.email) return false;
+    if (driverCategory.startsWith('class_') && d.licenceClass !== driverCategory.replace('class_', '')) return false;
+    if (!driverQ.trim()) return true;
+    const s = driverQ.toLowerCase();
+    return `${d.employeeNo ?? ''} ${d.fullName} ${d.phoneE164 ?? ''} ${d.user?.email ?? ''} ${d.licenceClass ?? ''}`.toLowerCase().includes(s);
+  });
+
   return (
     <div className="space-y-5 max-w-7xl mx-auto">
       <PageHeader
@@ -394,6 +407,24 @@ export function DriversPage() {
         </form>
       </CollapsibleFormPanel>
 
+      <SearchFilterBar
+        query={driverQ}
+        onQueryChange={setDriverQ}
+        placeholder={isFr ? 'Rechercher nom, #, téléphone, courriel…' : 'Search name, #, phone, email…'}
+        category={driverCategory}
+        onCategoryChange={setDriverCategory}
+        categories={[
+          { value: '', label: isFr ? 'Toutes catégories' : 'All categories' },
+          { value: 'with_login', label: isFr ? 'Avec compte' : 'Has Portal Login' },
+          { value: 'no_login', label: isFr ? 'Sans compte' : 'No Login Yet' },
+          { value: 'class_1', label: isFr ? 'Classe 1' : 'Class 1' },
+          { value: 'class_2', label: isFr ? 'Classe 2' : 'Class 2' },
+          { value: 'class_3', label: isFr ? 'Classe 3' : 'Class 3' },
+          { value: 'class_5', label: isFr ? 'Classe 5' : 'Class 5' },
+        ]}
+        countLabel={`${filteredDrivers.length} ${isFr ? 'chauffeurs' : 'drivers'}`}
+      />
+
       <div className="rounded-2xl border border-[var(--border)] bg-[var(--surface)] overflow-x-auto shadow-2xs">
         <table className="w-full text-xs">
           <thead>
@@ -407,7 +438,7 @@ export function DriversPage() {
             </tr>
           </thead>
           <tbody className="divide-y divide-[var(--border)]">
-            {items.map((d) => (
+            {filteredDrivers.map((d) => (
               <tr key={d.id} className="hover:bg-[var(--bg)]/40">
                 <td className="p-3 font-mono">{d.employeeNo ?? '—'}</td>
                 <td className="p-3 font-semibold">{d.fullName}</td>
@@ -469,7 +500,12 @@ export function ClientsPage() {
     await load();
   }
 
-  const filtered = items.filter((c) => !q.trim() || c.name.toLowerCase().includes(q.toLowerCase()));
+  const [clientCategory, setClientCategory] = useState('');
+  const filtered = items.filter((c) => {
+    if (!q.trim()) return true;
+    const s = q.toLowerCase();
+    return `${c.name} ${c.billingNotes ?? ''}`.toLowerCase().includes(s);
+  });
 
   return (
     <div className="space-y-5 max-w-6xl mx-auto">
@@ -502,13 +538,21 @@ export function ClientsPage() {
         </form>
       </CollapsibleFormPanel>
 
+      <SearchFilterBar
+        query={q}
+        onQueryChange={setQ}
+        placeholder={isFr ? 'Rechercher un client, notes…' : 'Search clients, billing notes…'}
+        category={clientCategory}
+        onCategoryChange={setClientCategory}
+        categories={[
+          { value: '', label: isFr ? 'Tous les clients' : 'All clients' },
+          { value: 'with_jobs', label: isFr ? 'Avec travaux' : 'With Jobs' },
+          { value: 'no_jobs', label: isFr ? 'Sans travaux' : 'No Jobs Yet' },
+        ]}
+        countLabel={`${filtered.filter((c) => clientCategory === 'with_jobs' ? c._count.jobs > 0 : clientCategory === 'no_jobs' ? c._count.jobs === 0 : true).length} ${isFr ? 'clients' : 'clients'}`}
+      />
+
       <div className="rounded-2xl border border-[var(--border)] bg-[var(--surface)] overflow-hidden shadow-2xs">
-        <div className="p-3.5 border-b border-[var(--border)]">
-          <div className="relative max-w-sm">
-            <Search className="h-3.5 w-3.5 text-[var(--text-muted)] absolute left-3 top-2.5" />
-            <input value={q} onChange={(e) => setQ(e.target.value)} placeholder={isFr ? 'Rechercher un client…' : 'Search clients…'} className={`${fieldInput} pl-8`} />
-          </div>
-        </div>
         <div className="overflow-x-auto">
           <table className="w-full text-xs">
             <thead>
@@ -519,7 +563,9 @@ export function ClientsPage() {
               </tr>
             </thead>
             <tbody className="divide-y divide-[var(--border)]">
-              {filtered.map((c) => (
+              {filtered
+                .filter((c) => (clientCategory === 'with_jobs' ? c._count.jobs > 0 : clientCategory === 'no_jobs' ? c._count.jobs === 0 : true))
+                .map((c) => (
                 <tr key={c.id} className="hover:bg-[var(--bg)]/40">
                   <td className="p-3 font-semibold">{c.name}</td>
                   <td className="p-3 font-mono">{c._count.jobs}</td>

@@ -17,6 +17,7 @@ import {
   KpiStrip,
   PageHeader,
   primaryBtn,
+  SearchFilterBar,
   secondaryBtn,
 } from '../components/ui/WorkspacePrimitives.tsx';
 
@@ -56,6 +57,7 @@ export function ClientRequestsPage({ portal = false }: { portal?: boolean }) {
   const [clients, setClients] = useState<Array<{ id: string; name: string }>>([]);
   const [formOpen, setFormOpen] = useState(portal);
   const [statusFilter, setStatusFilter] = useState('');
+  const [reqSearchQ, setReqSearchQ] = useState('');
   const [error, setError] = useState('');
   const [toast, setToast] = useState('');
   const [form, setForm] = useState({
@@ -276,18 +278,26 @@ export function ClientRequestsPage({ portal = false }: { portal?: boolean }) {
       {toast && <div className="rounded-xl bg-emerald-50 border border-emerald-200 px-4 py-2.5 text-xs text-emerald-800">{toast}</div>}
       {error && <div className="rounded-xl bg-red-50 border border-red-200 px-4 py-2.5 text-xs text-red-700">{error}</div>}
 
-      <div className="flex items-center gap-2">
-        <select value={statusFilter} onChange={(e) => setStatusFilter(e.target.value)} className={`${fieldSelect} w-auto min-w-[160px]`}>
-          <option value="">{fr ? 'Tous les statuts' : 'All statuses'}</option>
-          <option value="new">new</option>
-          <option value="reviewed">reviewed</option>
-          <option value="converted">converted</option>
-          <option value="closed">closed</option>
-        </select>
-      </div>
+      <SearchFilterBar
+        query={reqSearchQ}
+        onQueryChange={setReqSearchQ}
+        placeholder={fr ? 'Rechercher client, lieu, service…' : 'Search client, location, service…'}
+        category={statusFilter}
+        onCategoryChange={setStatusFilter}
+        categories={[
+          { value: '', label: fr ? 'Tous les statuts' : 'All statuses' },
+          { value: 'new', label: 'new' },
+          { value: 'reviewed', label: 'reviewed' },
+          { value: 'converted', label: 'converted' },
+          { value: 'closed', label: 'closed' },
+        ]}
+        countLabel={`${filtered.filter((item) => !reqSearchQ.trim() || `${item.companyName} ${item.contactName} ${item.serviceType} ${item.location}`.toLowerCase().includes(reqSearchQ.toLowerCase())).length} ${fr ? 'demandes' : 'requests'}`}
+      />
 
       <div className="space-y-3">
-        {filtered.map((item) => {
+        {filtered
+          .filter((item) => !reqSearchQ.trim() || `${item.companyName} ${item.contactName} ${item.serviceType} ${item.location}`.toLowerCase().includes(reqSearchQ.toLowerCase()))
+          .map((item) => {
           const curNotes = notesById[item.id] ?? { availabilityNote: item.availabilityNote ?? '', dispatcherResponse: item.dispatcherResponse ?? '' };
           return (
             <article key={item.id} className="rounded-2xl border border-[var(--border)] bg-[var(--surface)] p-4 text-xs space-y-3 shadow-2xs">
@@ -349,6 +359,7 @@ export function BillsPage({ category }: { category: 'job' | 'gas' | 'other' }) {
   const [trucks, setTrucks] = useState<Array<{ id: string; unitNumber: string; plate: string }>>([]);
   const [formOpen, setFormOpen] = useState(false);
   const [searchQ, setSearchQ] = useState('');
+  const [billCatFilter, setBillCatFilter] = useState('');
   const [file, setFile] = useState<File | null>(null);
   const [error, setError] = useState('');
   const [docPreview, setDocPreview] = useState<{
@@ -493,6 +504,9 @@ export function BillsPage({ category }: { category: 'job' | 'gas' | 'other' }) {
   const totalLitres = items.reduce((s, b) => s + Number(b.litres ?? 0), 0);
   const withReceiptCount = items.filter((b) => Boolean(b.filePath)).length;
   const filtered = items.filter((b) => {
+    if (billCatFilter === 'with_doc' && !b.filePath) return false;
+    if (billCatFilter === 'no_doc' && b.filePath) return false;
+    if (billCatFilter && !['with_doc', 'no_doc'].includes(billCatFilter) && b.billType !== billCatFilter) return false;
     const q = searchQ.trim().toLowerCase();
     if (!q) return true;
     return `${b.billDate} ${b.billType} ${b.vendor ?? ''} ${b.billNumber ?? ''} ${b.amount ?? ''}`.toLowerCase().includes(q);
@@ -632,16 +646,22 @@ export function BillsPage({ category }: { category: 'job' | 'gas' | 'other' }) {
 
       {error && <p className="text-xs text-red-600">{error}</p>}
 
+      <SearchFilterBar
+        query={searchQ}
+        onQueryChange={setSearchQ}
+        placeholder={fr ? 'Rechercher par fournisseur, #, date, montant…' : 'Search vendor, bill #, date, amount…'}
+        category={billCatFilter}
+        onCategoryChange={setBillCatFilter}
+        categories={[
+          { value: '', label: fr ? 'Toutes catégories' : 'All categories' },
+          { value: 'with_doc', label: fr ? 'Avec document' : 'With Document' },
+          { value: 'no_doc', label: fr ? 'Sans document' : 'No Document' },
+          ...Array.from(new Set(items.map((b) => b.billType))).map((t) => ({ value: t, label: t })),
+        ]}
+        countLabel={`${filtered.length} ${fr ? 'dossiers' : 'records'}`}
+      />
+
       <div className="rounded-2xl border border-[var(--border)] bg-[var(--surface)] overflow-hidden shadow-2xs">
-        <div className="p-3.5 border-b border-[var(--border)] flex flex-wrap items-center justify-between gap-2">
-          <input
-            value={searchQ}
-            onChange={(e) => setSearchQ(e.target.value)}
-            placeholder={fr ? 'Rechercher par fournisseur, #, date…' : 'Search vendor, bill #, date…'}
-            className={`${fieldInput} w-full sm:w-64`}
-          />
-          <span className="text-xs text-[var(--text-muted)]">{filtered.length} {fr ? 'dossiers' : 'records'}</span>
-        </div>
         <div className="overflow-x-auto">
           <table className="w-full text-xs">
             <thead>
@@ -806,6 +826,8 @@ export function WeeklyTimesheetsPage() {
   const [items, setItems] = useState<WeeklySheetRow[]>([]);
   const [drivers, setDrivers] = useState<Array<{ id: string; fullName: string }>>([]);
   const [formOpen, setFormOpen] = useState(false);
+  const [tsQ, setTsQ] = useState('');
+  const [tsCategory, setTsCategory] = useState('');
   const [buildDriverId, setBuildDriverId] = useState('');
   const [buildDate, setBuildDate] = useState(() => new Date().toISOString().slice(0, 10));
   const [error, setError] = useState('');
@@ -884,8 +906,27 @@ export function WeeklyTimesheetsPage() {
       </CollapsibleFormPanel>
 
       {error && <p className="text-xs text-red-600">{error}</p>}
+      <SearchFilterBar
+        query={tsQ}
+        onQueryChange={setTsQ}
+        placeholder={fr ? 'Rechercher chauffeur, semaine…' : 'Search driver name, week dates…'}
+        category={tsCategory}
+        onCategoryChange={setTsCategory}
+        categories={[
+          { value: '', label: fr ? 'Tous les statuts' : 'All statuses' },
+          { value: 'draft', label: 'draft' },
+          { value: 'submitted', label: 'submitted' },
+          { value: 'under_review', label: 'under_review' },
+          { value: 'approved', label: 'approved' },
+          { value: 'paid', label: 'paid' },
+          { value: 'closed', label: 'closed' },
+        ]}
+        countLabel={`${items.filter((w) => (!tsCategory || (w.status ?? 'draft').toLowerCase() === tsCategory) && (!tsQ.trim() || `${w.driver.fullName} ${w.weekStart} ${w.weekEnd}`.toLowerCase().includes(tsQ.toLowerCase()))).length} ${fr ? 'feuilles' : 'sheets'}`}
+      />
       <div className="space-y-3">
-        {items.map((w) => {
+        {items
+          .filter((w) => (!tsCategory || (w.status ?? 'draft').toLowerCase() === tsCategory) && (!tsQ.trim() || `${w.driver.fullName} ${w.weekStart} ${w.weekEnd}`.toLowerCase().includes(tsQ.toLowerCase())))
+          .map((w) => {
           const st = (w.status ?? 'draft').toLowerCase();
           return (
             <div key={w.id} className="rounded-2xl border border-[var(--border)] bg-[var(--surface)] p-4 text-xs space-y-3 shadow-2xs">
@@ -949,6 +990,8 @@ export function SnowPage() {
   const fr = locale === 'fr-CA';
   const [items, setItems] = useState<SnowItem[]>([]);
   const [formOpen, setFormOpen] = useState(false);
+  const [snowQ, setSnowQ] = useState('');
+  const [snowCat, setSnowCat] = useState('');
   const [form, setForm] = useState({ propertyName: '', routeName: '', serviceType: 'plowing', snowDepth: '', weatherCondition: WEATHER_CONDITIONS[0]!, saltUsed: '', visitCount: 1, beforeNotes: '' });
 
   const load = () => accessToken && apiFetch<{ items: SnowItem[] }>('/api/v1/snow-operations', { token: accessToken }).then((r) => setItems(r.items));
@@ -1050,8 +1093,27 @@ export function SnowPage() {
         </form>
       </CollapsibleFormPanel>
 
+      <SearchFilterBar
+        query={snowQ}
+        onQueryChange={setSnowQ}
+        placeholder={fr ? 'Rechercher propriété, route, météo…' : 'Search property, route, weather…'}
+        category={snowCat}
+        onCategoryChange={setSnowCat}
+        categories={[
+          { value: '', label: fr ? 'Toutes catégories' : 'All categories' },
+          { value: 'open', label: fr ? 'Ouvert' : 'Open' },
+          { value: 'completed', label: fr ? 'Terminé' : 'Completed' },
+          { value: 'Plowing', label: 'Plowing' },
+          { value: 'Salting', label: 'Salting' },
+          { value: 'Hauling', label: 'Hauling' },
+        ]}
+        countLabel={`${items.filter((x) => (!snowCat || x.status === snowCat || x.serviceType === snowCat) && (!snowQ.trim() || `${x.propertyName} ${x.routeName ?? ''} ${x.serviceType} ${x.weatherCondition ?? ''}`.toLowerCase().includes(snowQ.toLowerCase()))).length}`}
+      />
+
       <div className="space-y-2.5">
-        {items.map((x) => (
+        {items
+          .filter((x) => (!snowCat || x.status === snowCat || x.serviceType === snowCat) && (!snowQ.trim() || `${x.propertyName} ${x.routeName ?? ''} ${x.serviceType} ${x.weatherCondition ?? ''}`.toLowerCase().includes(snowQ.toLowerCase())))
+          .map((x) => (
           <div key={x.id} className="rounded-2xl border border-[var(--border)] bg-[var(--surface)] p-4 text-xs flex flex-wrap items-center justify-between gap-2 shadow-2xs">
             <div>
               <strong className="text-sm">{x.propertyName}</strong> {x.routeName ? `· ${x.routeName}` : ''} · {x.serviceType}
@@ -1093,6 +1155,8 @@ export function MaintenancePage() {
   const [items, setItems] = useState<MaintenanceItem[]>([]);
   const [trucks, setTrucks] = useState<Array<{ id: string; unitNumber: string; plate: string }>>([]);
   const [formOpen, setFormOpen] = useState(false);
+  const [maintQ, setMaintQ] = useState('');
+  const [maintCat, setMaintCat] = useState('');
   const [form, setForm] = useState({ vehicleId: '', serviceType: MAINTENANCE_TYPES[0]!, provider: '', serviceDate: new Date().toISOString().slice(0, 10), unavailableStart: '', unavailableEnd: '', cost: '', notes: '' });
 
   const load = () => {
@@ -1204,8 +1268,25 @@ export function MaintenancePage() {
         </form>
       </CollapsibleFormPanel>
 
+      <SearchFilterBar
+        query={maintQ}
+        onQueryChange={setMaintQ}
+        placeholder={fr ? 'Rechercher véhicule, service, garage…' : 'Search vehicle, service type, provider…'}
+        category={maintCat}
+        onCategoryChange={setMaintCat}
+        categories={[
+          { value: '', label: fr ? 'Toutes catégories' : 'All categories' },
+          { value: 'open', label: fr ? 'Ouvert' : 'Open' },
+          { value: 'completed', label: fr ? 'Complété' : 'Completed' },
+          ...MAINTENANCE_TYPES.map((t) => ({ value: t, label: t })),
+        ]}
+        countLabel={`${items.filter((x) => (!maintCat || x.status === maintCat || x.serviceType === maintCat) && (!maintQ.trim() || `${truckLabel(x.vehicleId)} ${x.serviceType} ${x.provider ?? ''} ${x.serviceDate}`.toLowerCase().includes(maintQ.toLowerCase()))).length}`}
+      />
+
       <div className="space-y-2.5">
-        {items.map((x) => (
+        {items
+          .filter((x) => (!maintCat || x.status === maintCat || x.serviceType === maintCat) && (!maintQ.trim() || `${truckLabel(x.vehicleId)} ${x.serviceType} ${x.provider ?? ''} ${x.serviceDate}`.toLowerCase().includes(maintQ.toLowerCase())))
+          .map((x) => (
           <div key={x.id} className="rounded-2xl border border-[var(--border)] bg-[var(--surface)] p-4 text-xs flex flex-wrap items-center justify-between gap-2 shadow-2xs">
             <div>
               <strong className="text-sm">{truckLabel(x.vehicleId)}</strong> · {x.serviceType} ({x.serviceDate.slice(0, 10)})
@@ -1645,6 +1726,8 @@ export function LiveMapPage() {
 export function DocumentsPage() {
   const { accessToken, locale } = useAuthStore();
   const fr = locale === 'fr-CA';
+  const [docQ, setDocQ] = useState('');
+  const [docCat, setDocCat] = useState('');
   const [items, setItems] = useState<Array<{ id: string; originalName: string; documentType: string; mimeType: string; sizeBytes: number; uploadedAt: string }>>([]);
   const [formOpen, setFormOpen] = useState(false);
   const [docType, setDocType] = useState('OTHER');
@@ -1723,8 +1806,23 @@ export function DocumentsPage() {
         </form>
       </CollapsibleFormPanel>
 
+      <SearchFilterBar
+        query={docQ}
+        onQueryChange={setDocQ}
+        placeholder={fr ? 'Rechercher un nom de fichier, type…' : 'Search filename, document type…'}
+        category={docCat}
+        onCategoryChange={setDocCat}
+        categories={[
+          { value: '', label: fr ? 'Tous les types' : 'All document types' },
+          ...Array.from(new Set(items.map((d) => d.documentType))).map((t) => ({ value: t, label: t })),
+        ]}
+        countLabel={`${items.filter((d) => (!docCat || d.documentType === docCat) && (!docQ.trim() || `${d.originalName} ${d.documentType} ${d.uploadedAt}`.toLowerCase().includes(docQ.toLowerCase()))).length}`}
+      />
+
       <div className="rounded-2xl border border-[var(--border)] bg-[var(--surface)] divide-y divide-[var(--border)] text-xs shadow-2xs">
-        {items.map((d) => (
+        {items
+          .filter((d) => (!docCat || d.documentType === docCat) && (!docQ.trim() || `${d.originalName} ${d.documentType} ${d.uploadedAt}`.toLowerCase().includes(docQ.toLowerCase())))
+          .map((d) => (
           <div key={d.id} className="p-3.5 flex items-center justify-between gap-2 hover:bg-[var(--bg)]/40">
             <div>
               <div className="font-semibold">{d.originalName}</div>

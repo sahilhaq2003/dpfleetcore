@@ -300,6 +300,83 @@ operationsRouter.get('/jobs/:id/timeline', requireAuth, requireTenant, async (re
   try { const jobId = id.parse(req.params.id); const job = await prisma.job.findFirst({ where: { id: jobId, companyId: req.tenant!.companyId } }); if (!job) throw new AppError(404, 'JOB_NOT_FOUND', 'job.notFound'); if (req.principal!.veloceRole === 'driver' && job.assignedDriverId !== req.principal!.driverId) throw new AppError(403, 'FORBIDDEN', 'auth.forbidden'); res.json({ items: await prisma.jobStatusLog.findMany({ where: { jobId }, orderBy: { createdAt: 'asc' } }) }); } catch (error) { next(error); }
 });
 
+operationsRouter.get('/jobs/:id/details', requireAuth, requireTenant, async (req, res, next) => {
+  try {
+    const companyId = req.tenant!.companyId;
+    const jobId = id.parse(req.params.id);
+    const job = await prisma.job.findFirst({
+      where: { id: jobId, companyId },
+      include: { client: { select: { id: true, name: true, phone: true, email: true } } },
+    });
+    if (!job) throw new AppError(404, 'JOB_NOT_FOUND', 'job.notFound');
+    if (req.principal!.veloceRole === 'driver' && job.assignedDriverId !== req.principal!.driverId) {
+      throw new AppError(403, 'FORBIDDEN', 'auth.forbidden');
+    }
+
+    const pubStatus = toPublicJobStatus(job.status);
+    const isFinished = ['completed', 'approved', 'closed', 'cancelled'].includes(pubStatus);
+
+    const [logs, driver, vehicle, bills, latestPing] = await Promise.all([
+      prisma.jobStatusLog.findMany({ where: { jobId }, orderBy: { createdAt: 'asc' } }),
+      job.assignedDriverId
+        ? prisma.driver.findFirst({ where: { id: job.assignedDriverId, companyId }, select: { id: true, fullName: true, phoneE164: true, status: true } })
+        : Promise.resolve(null),
+      job.assignedVehicleId
+        ? prisma.truck.findFirst({ where: { id: job.assignedVehicleId, companyId }, select: { id: true, unitNumber: true, plate: true, status: true } })
+        : Promise.resolve(null),
+      prisma.bill.findMany({
+        where: { companyId, jobId },
+        orderBy: { createdAt: 'desc' },
+        select: { id: true, receiptCategory: true, billType: true, billNumber: true, billDate: true, vendor: true, amount: true, litres: true, filePath: true },
+      }),
+      !isFinished && job.assignedDriverId
+        ? prisma.gpsLocation.findFirst({
+            where: { companyId, driverId: job.assignedDriverId },
+            orderBy: { serverAt: 'desc' },
+          })
+        : Promise.resolve(null),
+    ]);
+
+    const userIds = Array.from(new Set(logs.map((l) => l.userId).filter((u): u is string => Boolean(u))));
+    const actors = userIds.length > 0
+      ? await prisma.user.findMany({ where: { id: { in: userIds } }, select: { id: true, displayName: true, email: true } })
+      : [];
+    const actorMap = new Map(actors.map((a) => [a.id, a]));
+
+    const liveLocation = !isFinished && latestPing
+      ? {
+          latitude: Number(latestPing.latitude),
+          longitude: Number(latestPing.longitude),
+          accuracyM: latestPing.accuracyM != null ? Number(latestPing.accuracyM) : null,
+          updatedAt: latestPing.serverAt.toISOString(),
+          isOnline: Date.now() - latestPing.serverAt.getTime() < 120_000,
+          googleMapsUrl: `https://www.google.com/maps/search/?api=1&query=${Number(latestPing.latitude)},${Number(latestPing.longitude)}`,
+        }
+      : null;
+
+    res.json({
+      job: {
+        ...job,
+        status: pubStatus,
+        destinationCoords: coordinatesFromGoogleMapsUrl(job.googleMapsUrl),
+        navigationUrl: mapsNavigationUrl(job.location ?? '', job.googleMapsUrl),
+      },
+      driver,
+      vehicle,
+      liveLocation,
+      timeline: logs.map((l) => ({
+        id: l.id,
+        oldStatus: l.oldStatus,
+        newStatus: l.newStatus,
+        notes: l.notes,
+        createdAt: l.createdAt,
+        actorName: l.userId ? (actorMap.get(l.userId)?.displayName ?? actorMap.get(l.userId)?.email ?? null) : null,
+      })),
+      bills,
+    });
+  } catch (error) { next(error); }
+});
+
 operationsRouter.delete('/jobs/:id', requireAuth, requireTenant, requireAbility('override_locked_jobs'), async (req, res, next) => {
   try { const jobId = id.parse(req.params.id); const reason = z.string().min(3).max(1000).parse(req.body?.reason); const job = await prisma.job.findFirst({ where: { id: jobId, companyId: req.tenant!.companyId } }); if (!job) throw new AppError(404, 'JOB_NOT_FOUND', 'job.notFound'); await prisma.job.delete({ where: { id: jobId } }); await writeAudit({ req, action: 'JOB_DELETED', entityType: 'Job', entityId: jobId, previousValue: job, reason }); res.status(204).end(); } catch (error) { next(error); }
 });

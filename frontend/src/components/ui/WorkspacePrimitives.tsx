@@ -109,6 +109,63 @@ export function KpiStrip({ items }: { items: Array<{ label: string; value: strin
   );
 }
 
+export function SearchFilterBar({
+  query,
+  onQueryChange,
+  placeholder = 'Search…',
+  category,
+  onCategoryChange,
+  categories,
+  countLabel,
+  extra,
+}: {
+  query: string;
+  onQueryChange: (v: string) => void;
+  placeholder?: string;
+  category: string;
+  onCategoryChange: (v: string) => void;
+  categories: Array<{ value: string; label: string }>;
+  countLabel?: string;
+  extra?: ReactNode;
+}) {
+  return (
+    <div className="rounded-2xl border border-[var(--border)] bg-[var(--surface)] p-3 flex flex-wrap items-center gap-2.5 text-xs shadow-2xs">
+      <div className="relative flex-1 min-w-[200px]">
+        <Search className="h-3.5 w-3.5 text-[var(--text-muted)] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+        <input
+          value={query}
+          onChange={(e) => onQueryChange(e.target.value)}
+          placeholder={placeholder}
+          className="w-full rounded-xl border border-[var(--border)] bg-[var(--bg)]/50 pl-8 pr-8 py-2 text-xs text-[var(--text)] placeholder:text-[var(--text-muted)] focus:bg-[var(--surface)] focus:outline-none focus:ring-2 focus:ring-[var(--primary)]/20 focus:border-[var(--primary)] transition"
+        />
+        {query && (
+          <button
+            type="button"
+            onClick={() => onQueryChange('')}
+            aria-label="Clear search"
+            className="absolute right-2.5 top-1/2 -translate-y-1/2 p-0.5 rounded text-[var(--text-muted)] hover:text-[var(--text)] cursor-pointer"
+          >
+            <X className="h-3.5 w-3.5" />
+          </button>
+        )}
+      </div>
+      <select
+        value={category}
+        onChange={(e) => onCategoryChange(e.target.value)}
+        className="rounded-xl border border-[var(--border)] bg-[var(--surface)] px-3 py-2 text-xs text-[var(--text)] focus:outline-none focus:ring-2 focus:ring-[var(--primary)]/20 focus:border-[var(--primary)] cursor-pointer min-w-[150px]"
+      >
+        {categories.map((c) => (
+          <option key={c.value || '__all__'} value={c.value}>
+            {c.label}
+          </option>
+        ))}
+      </select>
+      {extra}
+      {countLabel && <span className="text-[var(--text-muted)] ml-auto whitespace-nowrap">{countLabel}</span>}
+    </div>
+  );
+}
+
 export interface SearchableOption {
   value: string;
   label: string;
