@@ -1,5 +1,6 @@
-// DP FleetCore OTA Auto-Updating PWA Service Worker (v4 — Deduplicated Background Web Push)
-// Network-only: installed iOS/Android PWAs always get the latest deployment without re-installing.
+// DP FleetCore Resilient PWA Service Worker (v5 — Zero White-Screen + Controlled OTA Update + Web Push)
+const SHELL_CACHE = 'dpfleetcore-shell-v5';
+
 self.addEventListener('install', () => {
   self.skipWaiting();
 });
@@ -8,17 +9,69 @@ self.addEventListener('activate', (event) => {
   event.waitUntil(
     (async () => {
       const keys = await caches.keys();
-      await Promise.all(keys.map((k) => caches.delete(k)));
+      await Promise.all(keys.filter((k) => k !== SHELL_CACHE).map((k) => caches.delete(k)));
       await self.clients.claim();
     })(),
   );
 });
 
+self.addEventListener('message', (event) => {
+  if (event.data === 'CLEAR_AND_UPDATE') {
+    event.waitUntil(
+      (async () => {
+        const keys = await caches.keys();
+        await Promise.all(keys.map((k) => caches.delete(k)));
+        await self.skipWaiting();
+      })(),
+    );
+  }
+});
+
 self.addEventListener('fetch', (event) => {
-  if (event.request.method !== 'GET' || event.request.url.includes('/api/')) {
+  const req = event.request;
+  if (req.method !== 'GET') return;
+
+  const url = new URL(req.url);
+  // Never intercept API, Socket.IO, cross-origin requests, or version check
+  if (url.origin !== self.location.origin) return;
+  if (url.pathname.startsWith('/api/') || url.pathname.startsWith('/socket.io/') || url.pathname === '/version.json') {
     return;
   }
-  event.respondWith(fetch(event.request));
+
+  // Hashed static assets (/assets/*): cache-first so an open old app session NEVER hits a 404 white screen after a new deploy
+  if (url.pathname.startsWith('/assets/')) {
+    event.respondWith(
+      caches.open(SHELL_CACHE).then(async (cache) => {
+        const cached = await cache.match(req);
+        if (cached) return cached;
+        const fresh = await fetch(req);
+        if (fresh && fresh.ok) {
+          cache.put(req, fresh.clone()).catch(() => undefined);
+        }
+        return fresh;
+      }),
+    );
+    return;
+  }
+
+  // HTML navigations: network-first with cached shell fallback so waking the mobile app never shows a blank white screen
+  if (req.mode === 'navigate') {
+    event.respondWith(
+      caches.open(SHELL_CACHE).then(async (cache) => {
+        try {
+          const fresh = await fetch(req);
+          if (fresh && fresh.ok) {
+            cache.put('/', fresh.clone()).catch(() => undefined);
+          }
+          return fresh;
+        } catch {
+          const fallback = (await cache.match(req)) || (await cache.match('/'));
+          if (fallback) return fallback;
+          throw new Error('Offline');
+        }
+      }),
+    );
+  }
 });
 
 // Background Web Push handler (wakes mobile device even when screen is off or app is closed)
