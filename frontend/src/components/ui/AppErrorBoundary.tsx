@@ -6,13 +6,13 @@ interface State {
 }
 
 export class AppErrorBoundary extends Component<{ children: ReactNode }, State> {
-  state: State = { hasError: false };
+  override state: State = { hasError: false };
 
   static getDerivedStateFromError(): State {
     return { hasError: true };
   }
 
-  componentDidCatch() {
+  override componentDidCatch() {
     // Prevent blank white screens by offering a clean one-tap reload
   }
 
@@ -28,7 +28,7 @@ export class AppErrorBoundary extends Component<{ children: ReactNode }, State> 
     window.location.reload();
   }
 
-  render() {
+  override render() {
     if (!this.state.hasError) {
       return this.props.children;
     }
