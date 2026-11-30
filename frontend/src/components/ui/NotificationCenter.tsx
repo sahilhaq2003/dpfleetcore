@@ -181,7 +181,7 @@ export function NotificationCenter({
   async function dismissNotification(id: string) {
     setItems((prev) => {
       const next = prev.filter((item) => item.id !== id);
-      onUnreadCountChange?.(next.filter((item) => !item.readAt).length);
+      onUnreadChange?.(next.filter((item) => !item.readAt).length);
       return next;
     });
     if (!accessToken) return;
@@ -191,7 +191,7 @@ export function NotificationCenter({
   async function clearAllNotifications() {
     if (!accessToken || items.length === 0) return;
     setItems([]);
-    onUnreadCountChange?.(0);
+    onUnreadChange?.(0);
     await apiFetch('/api/v1/notifications', { method: 'DELETE', token: accessToken }).catch(() => undefined);
   }
 
