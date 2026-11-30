@@ -8,6 +8,7 @@ import { useAuthStore } from '../stores/authStore.ts';
 import { CURRENCIES, formatMoney } from '../utils/currency.ts';
 import { StatusBadge } from '../components/ui/StatusBadge.tsx';
 import { LocationSearchInput } from '../components/ui/LocationSearchInput.tsx';
+import { NotificationPreferencesCard } from '../components/ui/NotificationPreferencesCard.tsx';
 import { loadGoogleMaps } from '../utils/googleMaps.ts';
 import {
   CollapsibleFormPanel,
@@ -2111,6 +2112,8 @@ export function AppSettingsBrandingPage() {
           </div>
         </form>
       </CollapsibleFormPanel>
+
+      <NotificationPreferencesCard variant="admin" />
 
       <div className="rounded-2xl border border-[var(--border)] bg-[var(--surface)] p-5 space-y-4 text-xs shadow-2xs">
         <h2 className="text-sm font-bold flex items-center gap-1.5"><ShieldCheck className="h-4 w-4" /> {fr ? 'Configuration & Image de marque' : 'Branding & App Configuration'}</h2>

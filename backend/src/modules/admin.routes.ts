@@ -8,7 +8,15 @@ import { canManageUser, mayDeactivateSuperAdmin, VELOCE_ROLES, type VeloceRole }
 import { mapCompanyRoleToVeloceRole, requireAbility, requireAuth, requirePermission, requireTenant } from '../middleware/auth.ts';
 import { AppError } from '../middleware/errorHandler.ts';
 import { writeAudit } from '../services/audit.ts';
-import { dispatchNotification, notifyCompanyStaff, notifyDriverById } from '../services/notifications.ts';
+import {
+  dispatchNotification,
+  getUserPushSubscriptions,
+  getVapidKeys,
+  notifyCompanyStaff,
+  notifyDriverById,
+  removeUserPushSubscription,
+  saveUserPushSubscription,
+} from '../services/notifications.ts';
 
 export const adminRouter = Router();
 
@@ -335,6 +343,139 @@ adminRouter.post('/notifications/read-all', requireAuth, async (req, res, next) 
       data: { readAt: new Date() },
     });
     res.status(204).end();
+  } catch (err) {
+    next(err);
+  }
+});
+
+// ── Background Web Push & Notification Preferences (Admin + Driver) ───────
+adminRouter.get('/notifications/push/vapid-public-key', requireAuth, async (_req, res, next) => {
+  try {
+    const keys = await getVapidKeys();
+    res.json({ publicKey: keys.publicKey });
+  } catch (err) {
+    next(err);
+  }
+});
+
+adminRouter.post('/notifications/push/subscribe', requireAuth, async (req, res, next) => {
+  try {
+    const body = z
+      .object({
+        endpoint: z.string().url().max(1000),
+        keys: z.object({
+          p256dh: z.string().min(10).max(300),
+          auth: z.string().min(6).max(200),
+        }),
+      })
+      .parse(req.body);
+    const userId = req.principal!.userId;
+    const deviceCount = await saveUserPushSubscription(userId, {
+      endpoint: body.endpoint,
+      keys: body.keys,
+      userAgent: req.header('user-agent')?.slice(0, 200) ?? null,
+    });
+    await prisma.userPreference.upsert({
+      where: { userId },
+      update: { notifyPush: true },
+      create: { userId, notifyPush: true, notifyEmail: true, notifySms: false },
+    });
+    res.status(201).json({ ok: true, notifyPush: true, deviceCount });
+  } catch (err) {
+    next(err);
+  }
+});
+
+adminRouter.post('/notifications/push/unsubscribe', requireAuth, async (req, res, next) => {
+  try {
+    const body = z.object({ endpoint: z.string().optional(), disableAll: z.boolean().optional() }).parse(req.body ?? {});
+    const userId = req.principal!.userId;
+    const deviceCount = await removeUserPushSubscription(userId, body.disableAll ? undefined : body.endpoint);
+    if (body.disableAll || deviceCount === 0) {
+      await prisma.userPreference.upsert({
+        where: { userId },
+        update: { notifyPush: false },
+        create: { userId, notifyPush: false, notifyEmail: true, notifySms: false },
+      });
+    }
+    res.json({ ok: true, deviceCount });
+  } catch (err) {
+    next(err);
+  }
+});
+
+adminRouter.get('/notifications/preferences', requireAuth, async (req, res, next) => {
+  try {
+    const userId = req.principal!.userId;
+    const [pref, subs] = await Promise.all([
+      prisma.userPreference.findUnique({
+        where: { userId },
+        select: { notifyPush: true, notifyEmail: true, notifySms: true },
+      }),
+      getUserPushSubscriptions(userId),
+    ]);
+    res.json({
+      notifyPush: pref ? pref.notifyPush : true,
+      notifyEmail: pref ? pref.notifyEmail : true,
+      notifySms: pref ? pref.notifySms : false,
+      deviceCount: subs.length,
+    });
+  } catch (err) {
+    next(err);
+  }
+});
+
+adminRouter.patch('/notifications/preferences', requireAuth, async (req, res, next) => {
+  try {
+    const body = z
+      .object({
+        notifyPush: z.boolean().optional(),
+        notifyEmail: z.boolean().optional(),
+        notifySms: z.boolean().optional(),
+      })
+      .parse(req.body ?? {});
+    const userId = req.principal!.userId;
+    const pref = await prisma.userPreference.upsert({
+      where: { userId },
+      update: {
+        ...(body.notifyPush !== undefined ? { notifyPush: body.notifyPush } : {}),
+        ...(body.notifyEmail !== undefined ? { notifyEmail: body.notifyEmail } : {}),
+        ...(body.notifySms !== undefined ? { notifySms: body.notifySms } : {}),
+      },
+      create: {
+        userId,
+        notifyPush: body.notifyPush ?? true,
+        notifyEmail: body.notifyEmail ?? true,
+        notifySms: body.notifySms ?? false,
+      },
+    });
+    const subs = await getUserPushSubscriptions(userId);
+    res.json({
+      notifyPush: pref.notifyPush,
+      notifyEmail: pref.notifyEmail,
+      notifySms: pref.notifySms,
+      deviceCount: subs.length,
+    });
+  } catch (err) {
+    next(err);
+  }
+});
+
+adminRouter.post('/notifications/push/test', requireAuth, async (req, res, next) => {
+  try {
+    const userId = req.principal!.userId;
+    await dispatchNotification({
+      companyId: req.principal!.companyId ?? null,
+      userId,
+      eventType: 'PUSH_TEST',
+      entityType: 'User',
+      entityId: userId,
+      title: 'DP FleetCore Push Active',
+      body: 'Background & screen-off notifications are working on this device.',
+      priority: 'high',
+      category: 'system',
+    });
+    res.json({ ok: true });
   } catch (err) {
     next(err);
   }

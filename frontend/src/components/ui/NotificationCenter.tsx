@@ -22,6 +22,7 @@ import {
 import { apiFetch } from '../../services/api/client.ts';
 import { useLiveRefresh } from '../../hooks/useLiveRefresh.ts';
 import { useAuthStore } from '../../stores/authStore.ts';
+import { subscribeToWebPush } from '../../utils/pushNotifications.ts';
 
 export interface NotificationActionItem {
   id: string;
@@ -225,6 +226,14 @@ export function NotificationCenter({
 
   async function requestPushPermission() {
     if (typeof window === 'undefined' || !('Notification' in window)) return;
+    if (accessToken) {
+      const sub = await subscribeToWebPush(accessToken);
+      setPushPerm(Notification.permission);
+      if (sub.ok) {
+        void showBrowserNotification('DP FleetCore Notifications Enabled', 'Background & screen-off fleet alerts are now active.');
+        return;
+      }
+    }
     const perm = await Notification.requestPermission();
     setPushPerm(perm);
     if (perm === 'granted') {

@@ -36,6 +36,7 @@ import { currencySymbol, formatMoney } from '../utils/currency.ts';
 import { StatusBadge } from '../components/ui/StatusBadge.tsx';
 import { JobMapPreview } from '../components/ui/JobMapPreview.tsx';
 import { NotificationCenter } from '../components/ui/NotificationCenter.tsx';
+import { NotificationPreferencesCard } from '../components/ui/NotificationPreferencesCard.tsx';
 import { buildGoogleMapsDirectionsUrl } from '../utils/googleMaps.ts';
 
 type DriverTab = 'jobs' | 'bills' | 'timesheet' | 'profile';
@@ -1327,6 +1328,9 @@ export function DriverPwaPage({ standalone = false }: { standalone?: boolean }) 
                   </button>
                 </div>
               </div>
+
+              <NotificationPreferencesCard variant="driver" />
+
               {!isInstalled && (
                 <div className="rounded-3xl border border-[#2563EB]/25 bg-gradient-to-br from-[#0F172A] to-[#1E293B] text-white p-4 space-y-3 shadow-md">
                   <div className="flex items-center gap-3">

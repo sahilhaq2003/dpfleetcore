@@ -1,10 +1,138 @@
 import type { Prisma } from '@prisma/client';
 import type { Server as SocketIOServer } from 'socket.io';
+import webpush from 'web-push';
 import { ulid } from 'ulid';
 import { prisma } from '../config/prisma.ts';
 import { env } from '../config/env.ts';
 import { verifyAccessToken } from '../utils/jwt.ts';
 import { sendEmail } from './email.ts';
+
+export interface StoredPushSubscription {
+  endpoint: string;
+  keys: {
+    p256dh: string;
+    auth: string;
+  };
+  userAgent?: string | null;
+  createdAt?: string;
+}
+
+let cachedVapidKeys: { publicKey: string; privateKey: string } | null = null;
+
+export async function getVapidKeys(): Promise<{ publicKey: string; privateKey: string }> {
+  if (cachedVapidKeys) return cachedVapidKeys;
+
+  const existing = await prisma.appSetting.findFirst({
+    where: { companyId: null, key: 'web_push_vapid_keys' },
+  });
+  if (existing?.value && typeof existing.value === 'object') {
+    const val = existing.value as { publicKey?: string; privateKey?: string };
+    if (val.publicKey && val.privateKey) {
+      cachedVapidKeys = { publicKey: val.publicKey, privateKey: val.privateKey };
+      webpush.setVapidDetails('mailto:info@dpfleetcore.com', cachedVapidKeys.publicKey, cachedVapidKeys.privateKey);
+      return cachedVapidKeys;
+    }
+  }
+
+  const generated = webpush.generateVAPIDKeys();
+  cachedVapidKeys = { publicKey: generated.publicKey, privateKey: generated.privateKey };
+  await prisma.appSetting
+    .create({
+      data: {
+        id: ulid(),
+        companyId: null,
+        key: 'web_push_vapid_keys',
+        value: cachedVapidKeys as unknown as Prisma.InputJsonValue,
+      },
+    })
+    .catch(() => undefined);
+  webpush.setVapidDetails('mailto:info@dpfleetcore.com', cachedVapidKeys.publicKey, cachedVapidKeys.privateKey);
+  return cachedVapidKeys;
+}
+
+export async function getUserPushSubscriptions(userId: string): Promise<StoredPushSubscription[]> {
+  const row = await prisma.appSetting.findFirst({
+    where: { companyId: null, key: `push_subs:${userId}` },
+  });
+  if (!row?.value || !Array.isArray(row.value)) return [];
+  return (row.value as unknown as StoredPushSubscription[]).filter(
+    (s) => Boolean(s?.endpoint && s?.keys?.p256dh && s?.keys?.auth),
+  );
+}
+
+export async function saveUserPushSubscription(userId: string, sub: StoredPushSubscription): Promise<number> {
+  const key = `push_subs:${userId}`;
+  const current = await getUserPushSubscriptions(userId);
+  const filtered = current.filter((s) => s.endpoint !== sub.endpoint);
+  const next = [...filtered, { ...sub, createdAt: new Date().toISOString() }].slice(-8);
+  const existing = await prisma.appSetting.findFirst({ where: { companyId: null, key }, select: { id: true } });
+  if (existing) {
+    await prisma.appSetting.update({
+      where: { id: existing.id },
+      data: { value: next as unknown as Prisma.InputJsonValue },
+    });
+  } else {
+    await prisma.appSetting.create({
+      data: { id: ulid(), companyId: null, key, value: next as unknown as Prisma.InputJsonValue },
+    });
+  }
+  return next.length;
+}
+
+export async function removeUserPushSubscription(userId: string, endpoint?: string): Promise<number> {
+  const key = `push_subs:${userId}`;
+  const existing = await prisma.appSetting.findFirst({ where: { companyId: null, key }, select: { id: true, value: true } });
+  if (!existing) return 0;
+  const current = Array.isArray(existing.value) ? (existing.value as unknown as StoredPushSubscription[]) : [];
+  const next = endpoint ? current.filter((s) => s.endpoint !== endpoint) : [];
+  await prisma.appSetting.update({
+    where: { id: existing.id },
+    data: { value: next as unknown as Prisma.InputJsonValue },
+  });
+  return next.length;
+}
+
+async function sendWebPushToUser(
+  userId: string,
+  payload: { title: string; body: string; priority: NotificationPriority; url?: string; tag?: string },
+): Promise<boolean> {
+  const subs = await getUserPushSubscriptions(userId);
+  if (subs.length === 0) return false;
+  await getVapidKeys();
+  const bodyStr = JSON.stringify({
+    title: payload.title,
+    body: payload.body,
+    priority: payload.priority,
+    url: payload.url || '/',
+    tag: payload.tag || 'dpfleetcore-alert',
+  });
+  let delivered = false;
+  const expiredEndpoints: string[] = [];
+  await Promise.all(
+    subs.map(async (sub) => {
+      try {
+        await webpush.sendNotification(
+          { endpoint: sub.endpoint, keys: sub.keys },
+          bodyStr,
+          {
+            TTL: 86400,
+            urgency: payload.priority === 'urgent' || payload.priority === 'high' ? 'high' : 'normal',
+          },
+        );
+        delivered = true;
+      } catch (err: unknown) {
+        const statusCode = (err as { statusCode?: number })?.statusCode;
+        if (statusCode === 404 || statusCode === 410) {
+          expiredEndpoints.push(sub.endpoint);
+        }
+      }
+    }),
+  );
+  for (const ep of expiredEndpoints) {
+    await removeUserPushSubscription(userId, ep).catch(() => undefined);
+  }
+  return delivered;
+}
 
 export type NotificationPriority = 'low' | 'normal' | 'high' | 'urgent';
 
@@ -94,6 +222,16 @@ export async function dispatchNotification(input: DispatchNotificationInput) {
     })
     .catch(() => undefined);
 
+  // Load user notification preferences (defaults to ON if no row yet)
+  const prefs = await prisma.userPreference
+    .findUnique({
+      where: { userId: input.userId },
+      select: { notifyPush: true, notifyEmail: true },
+    })
+    .catch(() => null);
+  const allowPush = prefs ? prefs.notifyPush : true;
+  const allowEmail = prefs ? prefs.notifyEmail : true;
+
   // Real-time Socket.IO push to recipient room
   if (ioServer) {
     ioServer.to(`user:${input.userId}`).emit('notification:new', {
@@ -108,8 +246,20 @@ export async function dispatchNotification(input: DispatchNotificationInput) {
     });
   }
 
+  // True Background Web Push (delivers even when mobile screen is OFF or PWA is closed)
+  if (allowPush || priority === 'urgent') {
+    const firstNavUrl = input.actions?.find((a) => a.kind === 'navigate' && a.to)?.to ?? '/';
+    void sendWebPushToUser(input.userId, {
+      title: input.title,
+      body: input.body,
+      priority,
+      url: firstNavUrl,
+      tag: `${input.eventType}:${input.entityId}`,
+    }).catch(() => undefined);
+  }
+
   // Optional email delivery for high/urgent or explicitly requested events
-  if (input.sendEmailAlert || priority === 'urgent') {
+  if ((input.sendEmailAlert && allowEmail) || priority === 'urgent') {
     void (async () => {
       try {
         const user = await prisma.user.findUnique({

@@ -1,4 +1,4 @@
-// DP FleetCore OTA Auto-Updating PWA Service Worker (v2)
+// DP FleetCore OTA Auto-Updating PWA Service Worker (v3 — Background Web Push)
 // Network-only: installed iOS/Android PWAs always get the latest deployment without re-installing.
 self.addEventListener('install', () => {
   self.skipWaiting();
@@ -21,6 +21,31 @@ self.addEventListener('fetch', (event) => {
   event.respondWith(fetch(event.request));
 });
 
+// Background Web Push handler (wakes mobile device even when screen is off or app is closed)
+self.addEventListener('push', (event) => {
+  let data = { title: 'DP FleetCore', body: 'New fleet alert received.', priority: 'normal', url: '/', tag: 'dpfleetcore-alert' };
+  if (event.data) {
+    try {
+      const parsed = event.data.json();
+      data = { ...data, ...parsed };
+    } catch {
+      const txt = event.data.text();
+      if (txt) data.body = txt;
+    }
+  }
+  const options = {
+    body: data.body,
+    icon: '/icon-192.png',
+    badge: '/icon-192.png',
+    tag: data.tag || 'dpfleetcore-alert',
+    renotify: true,
+    vibrate: data.priority === 'urgent' ? [300, 100, 300, 100, 300] : [200, 100, 200],
+    requireInteraction: data.priority === 'urgent',
+    data: { url: data.url || '/' },
+  };
+  event.waitUntil(self.registration.showNotification(data.title, options));
+});
+
 self.addEventListener('notificationclick', (event) => {
   event.notification.close();
   const targetUrl = (event.notification.data && event.notification.data.url) || '/';
@@ -29,7 +54,10 @@ self.addEventListener('notificationclick', (event) => {
       for (const client of clients) {
         if ('focus' in client) {
           client.focus();
-          return;
+          if ('navigate' in client && targetUrl && targetUrl !== '/') {
+            return client.navigate(targetUrl).catch(() => client);
+          }
+          return client;
         }
       }
       if (self.clients.openWindow) {
