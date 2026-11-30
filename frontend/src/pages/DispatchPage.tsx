@@ -120,7 +120,7 @@ export function DispatchPage() {
   async function load() {
     if (!accessToken) return;
     const [jRes, cRes, dRes, tRes] = await Promise.all([
-      apiFetch<{ items: JobItem[] }>(`/api/v1/jobs${statusFilter ? `?status=${statusFilter}` : ''}`, { token: accessToken }),
+      apiFetch<{ items: JobItem[] }>('/api/v1/jobs', { token: accessToken }),
       apiFetch<{ items: Array<{ id: string; name: string }> }>('/api/v1/clients', { token: accessToken }),
       apiFetch<{ items: Array<{ id: string; fullName: string; status?: string }> }>('/api/v1/drivers', { token: accessToken }),
       apiFetch<{ items: Array<{ id: string; unitNumber: string; plate: string; status: string }> }>('/api/v1/trucks', { token: accessToken }),
@@ -135,7 +135,7 @@ export function DispatchPage() {
 
   useEffect(() => {
     void load();
-  }, [accessToken, statusFilter]);
+  }, [accessToken]);
 
   useLiveRefresh(load, 10_000, Boolean(accessToken));
 
@@ -281,6 +281,7 @@ export function DispatchPage() {
   }
 
   const filtered = jobs.filter((j) => {
+    if (statusFilter && j.status !== statusFilter) return false;
     if (!searchQ.trim()) return true;
     const q = searchQ.toLowerCase();
     return (
@@ -291,6 +292,43 @@ export function DispatchPage() {
       (j.assignedDriver?.fullName ?? '').toLowerCase().includes(q)
     );
   });
+
+  const activeScheduleJobs = jobs.filter(
+    (j) => !['cancelled', 'closed'].includes(j.status) && j.id !== editJob?.id,
+  );
+  const timesOverlap = (aStart: string, aEnd: string, bStart: string, bEnd: string) =>
+    Boolean(aStart && aEnd && bStart && bEnd) && aStart < bEnd && bStart < aEnd;
+  const conflictsForDriver = (dId: string) =>
+    activeScheduleJobs.filter(
+      (j) =>
+        j.assignedDriverId === dId &&
+        j.serviceDate.slice(0, 10) === jobDate &&
+        j.startTime &&
+        j.endTime &&
+        timesOverlap(startTime, endTime, j.startTime, j.endTime),
+    );
+  const conflictsForVehicle = (vId: string) =>
+    activeScheduleJobs.filter(
+      (j) =>
+        j.assignedVehicleId === vId &&
+        j.serviceDate.slice(0, 10) === jobDate &&
+        j.startTime &&
+        j.endTime &&
+        timesOverlap(startTime, endTime, j.startTime, j.endTime),
+    );
+  const selectedDriverBookings = assignedDriverId
+    ? activeScheduleJobs
+        .filter((j) => j.assignedDriverId === assignedDriverId)
+        .sort((a, b) => `${a.serviceDate}${a.startTime ?? ''}`.localeCompare(`${b.serviceDate}${b.startTime ?? ''}`))
+    : [];
+  const selectedVehicleBookings = assignedVehicleId
+    ? activeScheduleJobs
+        .filter((j) => j.assignedVehicleId === assignedVehicleId)
+        .sort((a, b) => `${a.serviceDate}${a.startTime ?? ''}`.localeCompare(`${b.serviceDate}${b.startTime ?? ''}`))
+    : [];
+  const selectedDriverConflicts = assignedDriverId ? conflictsForDriver(assignedDriverId) : [];
+  const selectedVehicleConflicts = assignedVehicleId ? conflictsForVehicle(assignedVehicleId) : [];
+  const hasScheduleConflict = selectedDriverConflicts.length > 0 || selectedVehicleConflicts.length > 0;
 
   function staffActionsFor(job: JobItem): Array<{ label: string; to: string; tone?: string }> {
     const out: Array<{ label: string; to: string; tone?: string }> = [];
@@ -711,19 +749,27 @@ export function DispatchPage() {
                   placeholder={isFr ? '— Aucun —' : '— None —'}
                   searchPlaceholder={isFr ? 'Rechercher un chauffeur...' : 'Search driver name...'}
                   emptyLabel={isFr ? 'Aucun chauffeur trouvé' : 'No drivers found'}
-                  options={drivers.map((d) => ({
-                    value: d.id,
-                    label: d.fullName,
-                    badge: d.status ? d.status.replace(/_/g, ' ') : undefined,
-                    badgeTone:
-                      d.status?.toLowerCase() === 'available'
-                        ? 'green'
-                        : d.status?.toLowerCase() === 'assigned'
-                          ? 'blue'
-                          : d.status?.toLowerCase() === 'suspended'
-                            ? 'red'
-                            : 'amber',
-                  }))}
+                  options={drivers.map((d) => {
+                    const c = conflictsForDriver(d.id)[0];
+                    return {
+                      value: d.id,
+                      label: d.fullName,
+                      badge: c
+                        ? `${isFr ? 'Conflit' : 'Conflict'} ${c.startTime}–${c.endTime}`
+                        : d.status
+                          ? d.status.replace(/_/g, ' ')
+                          : undefined,
+                      badgeTone: c
+                        ? 'red'
+                        : d.status?.toLowerCase() === 'available'
+                          ? 'green'
+                          : d.status?.toLowerCase() === 'assigned'
+                            ? 'blue'
+                            : d.status?.toLowerCase() === 'suspended'
+                              ? 'red'
+                              : 'amber',
+                    };
+                  })}
                 />
               </div>
               <div>
@@ -734,23 +780,118 @@ export function DispatchPage() {
                   placeholder={isFr ? '— Aucun —' : '— None —'}
                   searchPlaceholder={isFr ? 'Rechercher unité, plaque, statut...' : 'Search unit, plate, status...'}
                   emptyLabel={isFr ? 'Aucun véhicule trouvé' : 'No vehicles found'}
-                  options={trucks.map((t) => ({
-                    value: t.id,
-                    label: t.unitNumber,
-                    sublabel: t.plate,
-                    badge: t.status.replace(/_/g, ' '),
-                    badgeTone:
-                      t.status === 'AVAILABLE'
-                        ? 'green'
-                        : t.status === 'ASSIGNED'
-                          ? 'blue'
-                          : t.status === 'IN_GARAGE'
-                            ? 'amber'
-                            : 'red',
-                    searchText: `${t.unitNumber} ${t.plate} ${t.status}`,
-                  }))}
+                  options={trucks.map((t) => {
+                    const c = conflictsForVehicle(t.id)[0];
+                    return {
+                      value: t.id,
+                      label: t.unitNumber,
+                      sublabel: t.plate,
+                      badge: c ? `${isFr ? 'Conflit' : 'Conflict'} ${c.startTime}–${c.endTime}` : t.status.replace(/_/g, ' '),
+                      badgeTone: c
+                        ? 'red'
+                        : t.status === 'AVAILABLE'
+                          ? 'green'
+                          : t.status === 'ASSIGNED'
+                            ? 'blue'
+                            : t.status === 'IN_GARAGE'
+                              ? 'amber'
+                              : 'red',
+                      searchText: `${t.unitNumber} ${t.plate} ${t.status}`,
+                    };
+                  })}
                 />
               </div>
+
+              {/* Live Driver & Vehicle Schedule Conflict / Booked Dates & Times Preview */}
+              {(selectedDriverBookings.length > 0 || selectedVehicleBookings.length > 0) && (
+                <div
+                  className={`sm:col-span-2 rounded-xl border p-3 space-y-2 text-[11px] ${
+                    hasScheduleConflict
+                      ? 'border-red-300 bg-red-50/90 text-red-900 dark:border-red-800 dark:bg-red-950/40 dark:text-red-200'
+                      : 'border-amber-200 bg-amber-50/70 text-slate-800 dark:border-amber-800/60 dark:bg-amber-950/25 dark:text-slate-200'
+                  }`}
+                >
+                  <div className="flex items-center gap-1.5 font-bold">
+                    <AlertTriangle className={`h-3.5 w-3.5 shrink-0 ${hasScheduleConflict ? 'text-red-600' : 'text-amber-600'}`} />
+                    <span>
+                      {hasScheduleConflict
+                        ? isFr
+                          ? 'Conflit d’horaire détecté sur la date / heure sélectionnée'
+                          : 'Schedule conflict on selected date & time'
+                        : isFr
+                          ? 'Horaires déjà réservés (aucun conflit avec votre créneau)'
+                          : 'Existing booked dates & times (no overlap with selected slot)'}
+                    </span>
+                  </div>
+
+                  {selectedDriverBookings.length > 0 && (
+                    <div className="space-y-1">
+                      <div className="font-semibold flex items-center gap-1 text-[10px] uppercase tracking-wide opacity-80">
+                        <UserCheck className="h-3 w-3" />
+                        <span>
+                          {isFr ? 'Chauffeur :' : 'Driver:'}{' '}
+                          {drivers.find((d) => d.id === assignedDriverId)?.fullName ?? ''}
+                        </span>
+                      </div>
+                      <div className="flex flex-wrap gap-1.5">
+                        {selectedDriverBookings.slice(0, 6).map((b) => {
+                          const isConflict = selectedDriverConflicts.some((c) => c.id === b.id);
+                          return (
+                            <span
+                              key={`drv-${b.id}`}
+                              className={`inline-flex items-center gap-1 rounded-lg px-2 py-1 font-mono text-[10px] border ${
+                                isConflict
+                                  ? 'bg-red-600 text-white border-red-700 font-bold'
+                                  : 'bg-white/90 text-slate-700 border-slate-200 dark:bg-slate-900 dark:text-slate-200 dark:border-slate-700'
+                              }`}
+                            >
+                              <span>{b.serviceDate.slice(0, 10)}</span>
+                              <span>·</span>
+                              <span>{b.startTime ?? '--:--'}–{b.endTime ?? '--:--'}</span>
+                              <span className="opacity-80">({b.jobNumber})</span>
+                            </span>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  )}
+
+                  {selectedVehicleBookings.length > 0 && (
+                    <div className="space-y-1">
+                      <div className="font-semibold flex items-center gap-1 text-[10px] uppercase tracking-wide opacity-80">
+                        <Truck className="h-3 w-3" />
+                        <span>
+                          {isFr ? 'Véhicule :' : 'Vehicle:'}{' '}
+                          {(() => {
+                            const v = trucks.find((t) => t.id === assignedVehicleId);
+                            return v ? `${v.unitNumber} (${v.plate})` : '';
+                          })()}
+                        </span>
+                      </div>
+                      <div className="flex flex-wrap gap-1.5">
+                        {selectedVehicleBookings.slice(0, 6).map((b) => {
+                          const isConflict = selectedVehicleConflicts.some((c) => c.id === b.id);
+                          return (
+                            <span
+                              key={`veh-${b.id}`}
+                              className={`inline-flex items-center gap-1 rounded-lg px-2 py-1 font-mono text-[10px] border ${
+                                isConflict
+                                  ? 'bg-red-600 text-white border-red-700 font-bold'
+                                  : 'bg-white/90 text-slate-700 border-slate-200 dark:bg-slate-900 dark:text-slate-200 dark:border-slate-700'
+                              }`}
+                            >
+                              <span>{b.serviceDate.slice(0, 10)}</span>
+                              <span>·</span>
+                              <span>{b.startTime ?? '--:--'}–{b.endTime ?? '--:--'}</span>
+                              <span className="opacity-80">({b.jobNumber})</span>
+                            </span>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  )}
+                </div>
+              )}
               <div className="sm:col-span-2">
                 <label className="block mb-1 font-medium">{isFr ? 'Instructions' : 'Instructions'}</label>
                 <textarea rows={2} value={instructions} onChange={(e) => setInstructions(e.target.value)} className="w-full px-2.5 py-1.5 rounded border border-[var(--border)] bg-transparent" />

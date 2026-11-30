@@ -116,7 +116,14 @@ async function assertResourcesAvailable(companyId: string, input: { jobId?: stri
     select: { id: true, jobNumber: true, startTime: true, endTime: true, assignedDriverId: true, assignedVehicleId: true },
   });
   const overlap = conflicts.find((other) => other.startTime && other.endTime && intervalsOverlap(input.startTime, input.endTime, other.startTime, other.endTime));
-  if (overlap) throw new AppError(409, 'SCHEDULE_CONFLICT', 'job.scheduleConflict', { jobNumber: overlap.jobNumber });
+  if (overlap) {
+    throw new AppError(409, 'SCHEDULE_CONFLICT', 'job.scheduleConflict', {
+      jobNumber: overlap.jobNumber,
+      date: input.jobDate,
+      startTime: overlap.startTime,
+      endTime: overlap.endTime,
+    });
+  }
 }
 
 operationsRouter.get('/jobs', requireAuth, requireTenant, async (req, res, next) => {
