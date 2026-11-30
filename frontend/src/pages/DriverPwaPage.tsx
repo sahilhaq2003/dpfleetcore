@@ -28,6 +28,7 @@ import {
   Undo2,
   Bell,
   AlertTriangle,
+  ArrowUpDown,
 } from 'lucide-react';
 import { apiFetch, ApiClientError } from '../services/api/client.ts';
 import { useLiveRefresh } from '../hooks/useLiveRefresh.ts';
@@ -120,7 +121,8 @@ export function DriverPwaPage({ standalone = false }: { standalone?: boolean }) 
   const isFr = locale === 'fr-CA';
 
   const [tab, setTab] = useState<DriverTab>('jobs');
-  const [jobScope, setJobScope] = useState<'active' | 'today' | 'all'>('active');
+  const [jobScope, setJobScope] = useState<'active' | 'completed' | 'all'>('active');
+  const [activeSort, setActiveSort] = useState<'soonest' | 'latest' | 'status' | 'client'>('soonest');
   const [jobSearch, setJobSearch] = useState('');
   const [jobs, setJobs] = useState<DriverJob[]>([]);
   const [bills, setBills] = useState<BillRow[]>([]);
@@ -615,24 +617,54 @@ export function DriverPwaPage({ standalone = false }: { standalone?: boolean }) 
     return 'bg-[#2563EB] hover:bg-[#1D4ED8]';
   };
 
-  const todayStr = new Date().toISOString().slice(0, 10);
-  const filteredJobs = jobs.filter((j) => {
-    if (jobScope === 'active' && ['closed', 'cancelled'].includes(j.status)) return false;
-    if (jobScope === 'today' && !j.serviceDate.startsWith(todayStr)) return false;
-    if (jobSearch.trim()) {
-      const q = jobSearch.toLowerCase();
-      return (
-        j.jobNumber.toLowerCase().includes(q) ||
-        (j.title ?? '').toLowerCase().includes(q) ||
-        (j.clientNameSnapshot ?? '').toLowerCase().includes(q) ||
-        (j.location ?? '').toLowerCase().includes(q)
-      );
-    }
-    return true;
-  });
+  const isCompletedStatus = (status: string) => ['completed', 'approved', 'closed'].includes(status);
+  const isActiveStatus = (status: string) => !['completed', 'approved', 'closed', 'cancelled'].includes(status);
+
+  const statusOrder: Record<string, number> = {
+    working: 0,
+    arrived: 1,
+    en_route: 2,
+    accepted: 3,
+    assigned: 4,
+    scheduled: 5,
+    requested: 6,
+  };
+
+  const filteredJobs = jobs
+    .filter((j) => {
+      if (jobScope === 'active' && !isActiveStatus(j.status)) return false;
+      if (jobScope === 'completed' && !isCompletedStatus(j.status)) return false;
+      if (jobSearch.trim()) {
+        const q = jobSearch.toLowerCase();
+        return (
+          j.jobNumber.toLowerCase().includes(q) ||
+          (j.title ?? '').toLowerCase().includes(q) ||
+          (j.clientNameSnapshot ?? '').toLowerCase().includes(q) ||
+          (j.location ?? '').toLowerCase().includes(q)
+        );
+      }
+      return true;
+    })
+    .sort((a, b) => {
+      const aKey = `${a.serviceDate.slice(0, 10)} ${a.startTime ?? '00:00'}`;
+      const bKey = `${b.serviceDate.slice(0, 10)} ${b.startTime ?? '00:00'}`;
+      if (jobScope === 'active') {
+        if (activeSort === 'soonest') return aKey.localeCompare(bKey);
+        if (activeSort === 'latest') return bKey.localeCompare(aKey);
+        if (activeSort === 'status') {
+          const diff = (statusOrder[a.status] ?? 99) - (statusOrder[b.status] ?? 99);
+          return diff !== 0 ? diff : aKey.localeCompare(bKey);
+        }
+        if (activeSort === 'client') {
+          return (a.clientNameSnapshot ?? '').localeCompare(b.clientNameSnapshot ?? '');
+        }
+      }
+      return bKey.localeCompare(aKey);
+    });
 
   const billableJobs = jobs.filter((j) => ['accepted', 'en_route', 'arrived', 'working', 'completed'].includes(j.status));
-  const activeCount = jobs.filter((j) => !['closed', 'cancelled'].includes(j.status)).length;
+  const activeCount = jobs.filter((j) => isActiveStatus(j.status)).length;
+  const completedCount = jobs.filter((j) => isCompletedStatus(j.status)).length;
   const currentWeekHours = sheets[0] ? (sheets[0].totalNetWorkSec / 3600).toFixed(1) : '0.0';
 
   return (
@@ -744,30 +776,65 @@ export function DriverPwaPage({ standalone = false }: { standalone?: boolean }) 
           {/* TAB 1: JOBS */}
           {tab === 'jobs' && (
             <div className="space-y-3.5">
-              {/* Filter Pills + Search */}
+              {/* Filter Pills: Active / Completed / All */}
               <div className="flex items-center gap-1.5 bg-white p-1 rounded-2xl border border-zinc-200">
-                {(['active', 'today', 'all'] as const).map((sc) => (
+                {(
+                  [
+                    { id: 'active', label: isFr ? 'Actifs' : 'Active', count: activeCount },
+                    { id: 'completed', label: isFr ? 'Terminés' : 'Completed', count: completedCount },
+                    { id: 'all', label: isFr ? 'Tous' : 'All', count: jobs.length },
+                  ] as const
+                ).map((sc) => (
                   <button
-                    key={sc}
+                    key={sc.id}
                     type="button"
-                    onClick={() => setJobScope(sc)}
-                    className={`flex-1 py-2 rounded-xl text-xs font-semibold cursor-pointer transition ${
-                      jobScope === sc ? 'bg-[#0F172A] text-white shadow-xs' : 'text-slate-600'
+                    onClick={() => setJobScope(sc.id)}
+                    className={`flex-1 py-2 px-1.5 rounded-xl text-xs font-semibold cursor-pointer transition inline-flex items-center justify-center gap-1.5 ${
+                      jobScope === sc.id ? 'bg-[#0F172A] text-white shadow-xs' : 'text-slate-600'
                     }`}
                   >
-                    {sc === 'active' ? (isFr ? 'Actifs' : 'Active') : sc === 'today' ? (isFr ? 'Aujourd’hui' : 'Today') : isFr ? 'Tous' : 'All'}
+                    <span>{sc.label}</span>
+                    <span
+                      className={`px-1.5 py-0.5 rounded-full text-[10px] font-bold leading-none ${
+                        jobScope === sc.id ? 'bg-white/20 text-white' : 'bg-slate-100 text-slate-600'
+                      }`}
+                    >
+                      {sc.count}
+                    </span>
                   </button>
                 ))}
               </div>
 
-              <div className="relative">
-                <Search className="h-4 w-4 text-zinc-400 absolute left-3.5 top-3.5" />
-                <input
-                  value={jobSearch}
-                  onChange={(e) => setJobSearch(e.target.value)}
-                  placeholder={isFr ? 'Rechercher un travail ou lieu…' : 'Search job, client, or site…'}
-                  className={`${mobileInput} pl-10 bg-white`}
-                />
+              <div className="space-y-2">
+                <div className="relative">
+                  <Search className="h-4 w-4 text-zinc-400 absolute left-3.5 top-3.5" />
+                  <input
+                    value={jobSearch}
+                    onChange={(e) => setJobSearch(e.target.value)}
+                    placeholder={isFr ? 'Rechercher un travail ou lieu…' : 'Search job, client, or site…'}
+                    className={`${mobileInput} pl-10 bg-white`}
+                  />
+                </div>
+
+                {jobScope === 'active' && (
+                  <div className="flex items-center justify-between gap-2 bg-white rounded-2xl border border-zinc-200 px-3 py-2">
+                    <div className="flex items-center gap-1.5 text-xs font-semibold text-slate-600 shrink-0">
+                      <ArrowUpDown className="h-3.5 w-3.5 text-[#2563EB]" />
+                      <span>{isFr ? 'Trier par' : 'Sort by'}</span>
+                    </div>
+                    <select
+                      aria-label={isFr ? 'Trier les travaux actifs' : 'Sort active jobs'}
+                      value={activeSort}
+                      onChange={(e) => setActiveSort(e.target.value as 'soonest' | 'latest' | 'status' | 'client')}
+                      className="text-xs font-semibold text-slate-900 bg-slate-50 border border-slate-200 rounded-xl px-2.5 py-1.5 focus:outline-none focus:ring-2 focus:ring-[#2563EB]/20 focus:border-[#2563EB]"
+                    >
+                      <option value="soonest">{isFr ? 'Plus proche (Date/Heure)' : 'Soonest (Date & Time)'}</option>
+                      <option value="latest">{isFr ? 'Plus récent d’abord' : 'Latest First'}</option>
+                      <option value="status">{isFr ? 'En cours d’abord' : 'In Progress First'}</option>
+                      <option value="client">{isFr ? 'Client (A → Z)' : 'Client (A → Z)'}</option>
+                    </select>
+                  </div>
+                )}
               </div>
 
               {filteredJobs.map((job) => {
