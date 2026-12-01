@@ -402,7 +402,7 @@ function PublicFooter() {
             </li>
             <li>
               <a href="tel:+94772553464" className="inline-flex items-center gap-2 hover:text-white transition-colors">
-                <Phone className="h-4 w-4 shrink-0 text-slate-500" /> +94 77 255 3464
+                <Phone className="h-4 w-4 shrink-0 text-slate-500" /> +94 772 553 464
               </a>
             </li>
             <li className="inline-flex items-center gap-2">
@@ -440,7 +440,14 @@ function PublicFooter() {
           <a href="https://dulanprogiciel.com/" target="_blank" rel="noopener noreferrer" className="font-semibold text-slate-300 hover:text-white">DULAN PROGICIEL</a>.{' '}
           {isFr ? 'Tous droits réservés.' : 'All rights reserved.'}
         </span>
-        <span>{isFr ? 'Disponible en français et en anglais' : 'Available in French and English'}</span>
+        <div className="flex flex-wrap items-center gap-x-5 gap-y-2">
+          <a href="mailto:info@dulanprogiciel.com" className="inline-flex items-center gap-1.5 hover:text-white transition-colors">
+            <Mail className="h-3.5 w-3.5 text-slate-500" /> info@dulanprogiciel.com
+          </a>
+          <a href="tel:+94772553464" className="inline-flex items-center gap-1.5 hover:text-white transition-colors">
+            <Phone className="h-3.5 w-3.5 text-slate-500" /> +94 772 553 464
+          </a>
+        </div>
       </div>
     </footer>
   );
