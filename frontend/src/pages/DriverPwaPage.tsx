@@ -471,6 +471,26 @@ export function DriverPwaPage({ standalone = false }: { standalone?: boolean }) 
 
   async function advanceJob(job: DriverJob) {
     if (!accessToken || !job.nextDriverStatus) return;
+    if (job.nextDriverStatus === 'en_route') {
+      const jobName = job.title ?? job.clientNameSnapshot ?? job.jobNumber;
+      const startsAt = `${job.serviceDate.slice(0, 10)}${job.startTime ? ` · ${job.startTime}` : ''}`;
+      const ok = await appConfirm({
+        title: isFr ? 'Commencer à conduire vers ce travail ?' : 'Start driving to this job?',
+        message: [
+          `${job.jobNumber} — ${jobName}`,
+          job.location ? `📍 ${job.location}` : null,
+          `🕒 ${startsAt}`,
+          '',
+          isFr
+            ? 'Votre temps de trajet commencera maintenant et le répartiteur verra que vous êtes en route.'
+            : 'Your travel time starts now and dispatch will see that you are on the way.',
+        ].filter((line) => line !== null).join('\n'),
+        tone: 'primary',
+        confirmLabel: isFr ? 'Oui, commencer' : 'Yes, start driving',
+        cancelLabel: isFr ? 'Pas encore' : 'Not yet',
+      });
+      if (!ok) return;
+    }
     setError(null);
     try {
       await apiFetch(`/api/v1/jobs/${job.id}/status`, {
