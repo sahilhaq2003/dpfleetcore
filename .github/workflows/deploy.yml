@@ -21,8 +21,9 @@ jobs:
           host: 162.0.237.197
           username: dpfleetcore-api
           key: ${{ secrets.SSH_PRIVATE_KEY }}
-          script_stop: true
+          command_timeout: 20m
           script: |
+            set -e
             export PATH="$HOME/.nvm/versions/node/v24.22.3/bin:$PATH"
             cd /home/dpfleetcore-api/htdocs/api.dpfleetcore.com
             git fetch origin main
@@ -33,8 +34,14 @@ jobs:
             npx prisma db push
             pm2 reload dpfleetcore-api --update-env || pm2 start ./node_modules/.bin/tsx --name dpfleetcore-api -- src/server.ts
             pm2 save
-            sleep 2
-            curl -sf http://127.0.0.1:5000/api/v1/health
+            for i in $(seq 1 30); do
+              if curl -sf http://127.0.0.1:5000/api/v1/health; then echo; echo "API healthy after $((i * 2))s"; exit 0; fi
+              sleep 2
+            done
+            echo "API did not become healthy within 60s"
+            pm2 describe dpfleetcore-api | head -n 30 || true
+            pm2 logs dpfleetcore-api --lines 80 --nostream || true
+            exit 1
 
   deploy-frontend:
     name: Deploy Frontend (www.dpfleetcore.com)
@@ -65,5 +72,10 @@ jobs:
             npm run build
             pm2 reload dpfleetcore-web --update-env || pm2 start serve-dist.mjs --name dpfleetcore-web --cwd /home/dpfleetcore/htdocs/www.dpfleetcore.com/frontend
             pm2 save
-            sleep 1
-            curl -sfI http://127.0.0.1:3000 | head -n 3
+            for i in $(seq 1 15); do
+              if curl -sf -o /dev/null http://127.0.0.1:3000; then echo "Web healthy"; exit 0; fi
+              sleep 2
+            done
+            echo "Web server did not respond within 30s"
+            pm2 logs dpfleetcore-web --lines 60 --nostream || true
+            exit 1
