@@ -876,6 +876,7 @@ export function BillsPage({ category }: { category: 'job' | 'gas' | 'other' }) {
 // ── 3. Weekly Timesheets Staff Review (§7) ─────────────────────────────────
 interface WeeklySheetRow {
   id: string;
+  driverId: string;
   weekStart: string;
   weekEnd: string;
   status: string;
@@ -897,6 +898,22 @@ export function WeeklyTimesheetsPage() {
   const [formOpen, setFormOpen] = useState(false);
   const [tsQ, setTsQ] = useState('');
   const [tsCategory, setTsCategory] = useState('');
+  const [tsDriver, setTsDriver] = useState('');
+  const [tsFrom, setTsFrom] = useState('');
+  const [tsTo, setTsTo] = useState('');
+  const [tsPaid, setTsPaid] = useState<'' | 'paid' | 'unpaid'>('');
+  const sheetVisible = (w: WeeklySheetRow) => {
+    const st = (w.status ?? 'draft').toLowerCase();
+    if (tsCategory && st !== tsCategory) return false;
+    if (tsQ.trim() && !`${w.driver.fullName} ${w.weekStart} ${w.weekEnd}`.toLowerCase().includes(tsQ.toLowerCase())) return false;
+    if (tsDriver && w.driverId !== tsDriver) return false;
+    if (tsFrom && w.weekEnd.slice(0, 10) < tsFrom) return false;
+    if (tsTo && w.weekStart.slice(0, 10) > tsTo) return false;
+    if (tsPaid === 'paid' && !['paid', 'closed'].includes(st)) return false;
+    if (tsPaid === 'unpaid' && ['paid', 'closed'].includes(st)) return false;
+    return true;
+  };
+  const visibleSheets = items.filter(sheetVisible).sort((a, b) => a.driver.fullName.localeCompare(b.driver.fullName) || b.weekStart.localeCompare(a.weekStart));
   const [buildDriverId, setBuildDriverId] = useState('');
   const [buildDate, setBuildDate] = useState(() => new Date().toISOString().slice(0, 10));
   const [error, setError] = useState('');
@@ -1000,18 +1017,39 @@ export function WeeklyTimesheetsPage() {
           { value: 'paid', label: 'paid' },
           { value: 'closed', label: 'closed' },
         ]}
-        countLabel={`${items.filter((w) => (!tsCategory || (w.status ?? 'draft').toLowerCase() === tsCategory) && (!tsQ.trim() || `${w.driver.fullName} ${w.weekStart} ${w.weekEnd}`.toLowerCase().includes(tsQ.toLowerCase()))).length} ${fr ? 'feuilles' : 'sheets'}`}
+        countLabel={`${visibleSheets.length} ${fr ? 'feuilles' : 'sheets'}`}
       />
+      <div className="grid sm:grid-cols-4 gap-2 rounded-2xl border border-[var(--border)] bg-[var(--surface)] p-3 text-xs">
+        <select className="px-2.5 py-1.5 rounded-lg border border-[var(--border)] bg-[var(--surface)]" value={tsDriver} onChange={(e) => setTsDriver(e.target.value)} aria-label={fr ? 'Chauffeur' : 'Driver'}>
+          <option value="">{fr ? 'Tous les chauffeurs' : 'All drivers'}</option>
+          {drivers.map((driver) => <option key={driver.id} value={driver.id}>{driver.fullName}</option>)}
+        </select>
+        <select className="px-2.5 py-1.5 rounded-lg border border-[var(--border)] bg-[var(--surface)]" value={tsPaid} onChange={(e) => setTsPaid(e.target.value as '' | 'paid' | 'unpaid')} aria-label={fr ? 'Paiement' : 'Payment'}>
+          <option value="">{fr ? 'Payées et non payées' : 'Paid & unpaid'}</option>
+          <option value="paid">{fr ? 'Payées' : 'Paid'}</option>
+          <option value="unpaid">{fr ? 'Non payées' : 'Not paid'}</option>
+        </select>
+        <input type="date" className="px-2.5 py-1.5 rounded-lg border border-[var(--border)] bg-[var(--surface)]" value={tsFrom} onChange={(e) => setTsFrom(e.target.value)} aria-label={fr ? 'Du' : 'From date'} />
+        <input type="date" className="px-2.5 py-1.5 rounded-lg border border-[var(--border)] bg-[var(--surface)]" value={tsTo} onChange={(e) => setTsTo(e.target.value)} aria-label={fr ? 'Au' : 'To date'} />
+      </div>
       {initialLoading ? (
         <DataLoadingCard label={fr ? 'Chargement des feuilles de temps…' : 'Loading weekly timesheets…'} />
       ) : (
       <div className="space-y-3">
-        {items
-          .filter((w) => (!tsCategory || (w.status ?? 'draft').toLowerCase() === tsCategory) && (!tsQ.trim() || `${w.driver.fullName} ${w.weekStart} ${w.weekEnd}`.toLowerCase().includes(tsQ.toLowerCase())))
-          .map((w) => {
+        {visibleSheets
+          .map((w, idx, arr) => {
           const st = (w.status ?? 'draft').toLowerCase();
+          const firstOfDriver = idx === 0 || arr[idx - 1]!.driverId !== w.driverId;
+          const driverSheets = firstOfDriver ? arr.filter((x) => x.driverId === w.driverId) : [];
           return (
-            <div key={w.id} className="rounded-2xl border border-[var(--border)] bg-[var(--surface)] p-4 text-xs space-y-3 shadow-2xs">
+            <Fragment key={w.id}>
+            {firstOfDriver && (
+              <div className="flex items-center justify-between rounded-xl bg-blue-50/70 dark:bg-blue-950/20 px-3 py-2 text-xs font-bold text-blue-800 dark:text-blue-300">
+                <span>{w.driver.fullName} · {driverSheets.length} {fr ? 'semaine(s)' : 'week(s)'}</span>
+                <span className="font-mono">{fr ? 'Payées' : 'Paid'}: {driverSheets.filter((x) => ['paid', 'closed'].includes((x.status ?? '').toLowerCase())).length}</span>
+              </div>
+            )}
+            <div className="rounded-2xl border border-[var(--border)] bg-[var(--surface)] p-4 text-xs space-y-3 shadow-2xs">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div>
                   <strong className="text-sm">{w.driver.fullName}</strong> · <span className="font-mono">{w.weekStart.slice(0, 10)} → {w.weekEnd.slice(0, 10)}</span>
@@ -1053,6 +1091,7 @@ export function WeeklyTimesheetsPage() {
                 ))}
               </div>
             </div>
+            </Fragment>
           );
         })}
       </div>
@@ -1835,6 +1874,7 @@ export function DocumentsPage() {
   const fr = locale === 'fr-CA';
   const [docQ, setDocQ] = useState('');
   const [docCat, setDocCat] = useState('');
+  const [docOwner, setDocOwner] = useState('');
   const [items, setItems] = useState<Array<{ id: string; originalName: string; documentType: string; mimeType: string; sizeBytes: number; uploadedAt: string; driverId: string | null; truckId: string | null; driver: { id: string; fullName: string } | null; truck: { id: string; unitNumber: string; plate: string } | null }>>([]);
   const [drivers, setDrivers] = useState<Array<{ id: string; fullName: string }>>([]);
   const [trucks, setTrucks] = useState<Array<{ id: string; unitNumber: string; plate: string }>>([]);
@@ -1871,6 +1911,17 @@ export function DocumentsPage() {
     setFormOpen(false);
     void load();
   }
+
+  const ownerKey = (d: (typeof items)[number]) => (d.driverId ? `driver:${d.driverId}` : d.truckId ? `truck:${d.truckId}` : 'general');
+  const ownerLabel = (d: (typeof items)[number]) => (d.driver ? `${fr ? 'Chauffeur' : 'Driver'} · ${d.driver.fullName}` : d.truck ? `${fr ? 'Camion' : 'Truck'} · ${d.truck.unitNumber} (${d.truck.plate})` : (fr ? 'Documents généraux' : 'General documents'));
+  const visibleDocs = items.filter((d) => (!docCat || d.documentType === docCat) && (!docQ.trim() || `${d.originalName} ${d.documentType} ${d.uploadedAt}`.toLowerCase().includes(docQ.toLowerCase()))).filter((d) => !docOwner || (docOwner === 'general' ? ownerKey(d) === 'general' : docOwner === 'driver' ? Boolean(d.driverId) : docOwner === 'truck' ? Boolean(d.truckId) : ownerKey(d) === docOwner));
+  const docGroups = Array.from(visibleDocs.reduce((groups, d) => {
+    const key = ownerKey(d);
+    const group = groups.get(key) ?? { label: ownerLabel(d), docs: [] as typeof items };
+    group.docs.push(d);
+    groups.set(key, group);
+    return groups;
+  }, new Map<string, { label: string; docs: typeof items }>()).values()).sort((a, b) => a.label.localeCompare(b.label));
 
   async function download(id: string) {
     if (!accessToken) return;
@@ -1946,16 +1997,27 @@ export function DocumentsPage() {
           { value: '', label: fr ? 'Tous les types' : 'All document types' },
           ...Array.from(new Set(items.map((d) => d.documentType))).map((t) => ({ value: t, label: t })),
         ]}
-        countLabel={`${items.filter((d) => (!docCat || d.documentType === docCat) && (!docQ.trim() || `${d.originalName} ${d.documentType} ${d.uploadedAt}`.toLowerCase().includes(docQ.toLowerCase()))).length}`}
+        countLabel={`${visibleDocs.length}`}
       />
 
+      <div className="rounded-2xl border border-[var(--border)] bg-[var(--surface)] p-3 text-xs">
+        <select className={fieldSelect} value={docOwner} onChange={(e) => setDocOwner(e.target.value)} aria-label={fr ? 'Classé sous' : 'Organized under'}>
+          <option value="">{fr ? 'Tous (chauffeurs, camions, généraux)' : 'All (drivers, trucks, general)'}</option>
+          <option value="general">{fr ? 'Documents généraux' : 'General documents'}</option>
+          <option value="driver">{fr ? 'Tous les chauffeurs' : 'All drivers'}</option>
+          {drivers.map((driver) => <option key={driver.id} value={`driver:${driver.id}`}>{fr ? 'Chauffeur' : 'Driver'} · {driver.fullName}</option>)}
+          <option value="truck">{fr ? 'Tous les camions' : 'All trucks'}</option>
+          {trucks.map((truck) => <option key={truck.id} value={`truck:${truck.id}`}>{fr ? 'Camion' : 'Truck'} · {truck.unitNumber} ({truck.plate})</option>)}
+        </select>
+      </div>
       {initialLoading ? (
         <DataLoadingCard label={fr ? 'Chargement des documents…' : 'Loading documents…'} />
       ) : (
       <div className="rounded-2xl border border-[var(--border)] bg-[var(--surface)] divide-y divide-[var(--border)] text-xs shadow-2xs">
-        {items
-          .filter((d) => (!docCat || d.documentType === docCat) && (!docQ.trim() || `${d.originalName} ${d.documentType} ${d.uploadedAt}`.toLowerCase().includes(docQ.toLowerCase())))
-          .map((d) => (
+        {docGroups.map((group) => (
+          <Fragment key={group.label}>
+          <div className="px-3.5 py-2 bg-blue-50/70 dark:bg-blue-950/20 font-bold text-blue-800 dark:text-blue-300">{group.label} · {group.docs.length}</div>
+          {group.docs.map((d) => (
           <div key={d.id} className="p-3.5 flex items-center justify-between gap-2 hover:bg-[var(--bg)]/40">
             <div>
               <div className="font-semibold">{d.originalName}</div>
@@ -1965,6 +2027,8 @@ export function DocumentsPage() {
               <Download className="h-3.5 w-3.5" />{fr ? 'Ouvrir' : 'View'}
             </button>
           </div>
+          ))}
+          </Fragment>
         ))}
         {items.length === 0 && <div className="p-8 text-center text-[var(--text-muted)]">{fr ? 'Aucun document.' : 'No documents uploaded yet.'}</div>}
       </div>

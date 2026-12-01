@@ -711,11 +711,15 @@ export function ClientsPage() {
   }
 
   const [clientCategory, setClientCategory] = useState('');
+  const [clientNotesFilter, setClientNotesFilter] = useState<'' | 'with' | 'without'>('');
+  const [clientSort, setClientSort] = useState<'name_asc' | 'name_desc' | 'jobs_desc' | 'jobs_asc'>('name_asc');
   const filtered = items.filter((c) => {
+    if (clientNotesFilter === 'with' && !c.billingNotes?.trim()) return false;
+    if (clientNotesFilter === 'without' && c.billingNotes?.trim()) return false;
     if (!q.trim()) return true;
     const s = q.toLowerCase();
     return `${c.name} ${c.billingNotes ?? ''}`.toLowerCase().includes(s);
-  });
+  }).sort((a, b) => clientSort === 'name_desc' ? b.name.localeCompare(a.name) : clientSort === 'jobs_desc' ? b._count.jobs - a._count.jobs : clientSort === 'jobs_asc' ? a._count.jobs - b._count.jobs : a.name.localeCompare(b.name));
 
   return (
     <div className="space-y-5 max-w-6xl mx-auto">
@@ -762,6 +766,19 @@ export function ClientsPage() {
         countLabel={`${filtered.filter((c) => clientCategory === 'with_jobs' ? c._count.jobs > 0 : clientCategory === 'no_jobs' ? c._count.jobs === 0 : true).length} ${isFr ? 'clients' : 'clients'}`}
       />
 
+      <div className="grid sm:grid-cols-2 gap-2 rounded-2xl border border-[var(--border)] bg-[var(--surface)] p-3 text-xs">
+        <select className="px-2.5 py-1.5 rounded-lg border border-[var(--border)] bg-[var(--surface)]" value={clientNotesFilter} onChange={(e) => setClientNotesFilter(e.target.value as '' | 'with' | 'without')} aria-label={isFr ? 'Notes de facturation' : 'Billing notes'}>
+          <option value="">{isFr ? 'Toutes les notes de facturation' : 'All billing notes'}</option>
+          <option value="with">{isFr ? 'Avec notes de facturation' : 'With billing notes'}</option>
+          <option value="without">{isFr ? 'Sans notes de facturation' : 'Without billing notes'}</option>
+        </select>
+        <select className="px-2.5 py-1.5 rounded-lg border border-[var(--border)] bg-[var(--surface)]" value={clientSort} onChange={(e) => setClientSort(e.target.value as typeof clientSort)} aria-label={isFr ? 'Trier' : 'Sort'}>
+          <option value="name_asc">{isFr ? 'Nom A → Z' : 'Name A → Z'}</option>
+          <option value="name_desc">{isFr ? 'Nom Z → A' : 'Name Z → A'}</option>
+          <option value="jobs_desc">{isFr ? 'Plus de travaux' : 'Most jobs'}</option>
+          <option value="jobs_asc">{isFr ? 'Moins de travaux' : 'Fewest jobs'}</option>
+        </select>
+      </div>
       {initialLoading ? (
         <DataLoadingCard label={isFr ? 'Chargement des clients…' : 'Loading clients…'} />
       ) : (
