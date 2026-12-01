@@ -2,7 +2,7 @@ import { appPrompt } from '../components/ui/AppDialog';
 import { Fragment, useEffect, useRef, useState, type FormEvent } from 'react';
 import maplibregl from 'maplibre-gl';
 import 'maplibre-gl/dist/maplibre-gl.css';
-import { Download, Printer, ExternalLink, Upload, CheckCircle2, FileText, ShieldCheck, Users, LogOut, Globe, Truck, Eye, X, Loader2 } from 'lucide-react';
+import { Download, Printer, ExternalLink, Upload, CheckCircle2, FileText, ShieldCheck, Users, LogOut, Globe, Truck, Eye, X, Loader2, Route as RouteIcon, MapPin as MapPinIcon } from 'lucide-react';
 import { apiFetch, ApiClientError } from '../services/api/client.ts';
 import { useLiveRefresh } from '../hooks/useLiveRefresh.ts';
 import { useAuthStore } from '../stores/authStore.ts';
@@ -1513,6 +1513,7 @@ interface MapItem {
   location: string | null;
   driver?: { fullName: string; phoneE164: string | null } | null;
   vehicle?: { unitNumber: string; plate: string } | null;
+  vehicleId?: string | null;
   navigationUrl: string;
   coordinates: { latitude: number; longitude: number } | null;
 }
@@ -1609,6 +1610,17 @@ export function LiveMapPage() {
   const [items, setItems] = useState<MapItem[]>([]);
   const [liveDrivers, setLiveDrivers] = useState<LiveDriverPin[]>([]);
   const [yardVehicles, setYardVehicles] = useState<Array<{ id: string; unitNumber: string; plate: string; status: string }>>([]);
+  // Selected vehicle → road route from its live GPS position to its current job (?vehicle=<truckId> deep link)
+  const [selectedVehicleId, setSelectedVehicleId] = useState<string>(() => {
+    try { return new URLSearchParams(window.location.search).get('vehicle') ?? ''; } catch { return ''; }
+  });
+  const [routeInfo, setRouteInfo] = useState<{ distance: string; duration: string } | null>(null);
+  const [routeNote, setRouteNote] = useState<string | null>(null);
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const routeRenderer = useRef<any>(null);
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const routeFallbackLine = useRef<any>(null);
+  const lastRouteKey = useRef('');
 
   async function loadMap() {
     if (!accessToken) return;
@@ -1700,6 +1712,7 @@ export function LiveMapPage() {
         marker.addListener('click', () => {
           gMarkers.current.forEach((e) => e.info.close());
           info.open(gMap.current, marker);
+          if (d.truckId) setSelectedVehicleId(d.truckId);
         });
         gMarkers.current.push({ id: `driver:${d.driverId}`, marker, info });
       }
@@ -1765,6 +1778,102 @@ export function LiveMapPage() {
     }
   }, [items, liveDrivers, mapEngine]);
 
+  // Vehicles that can be selected: trucks on active jobs, trucks sharing GPS, and yard trucks.
+  const vehicleOptions = (() => {
+    const map = new Map<string, string>();
+    for (const job of items) if (job.vehicleId && job.vehicle) map.set(job.vehicleId, `${job.vehicle.unitNumber} (${job.vehicle.plate})`);
+    for (const d of liveDrivers) if (d.truckId && d.truckUnit) map.set(d.truckId, `${d.truckUnit}${d.truckPlate ? ` (${d.truckPlate})` : ''}`);
+    for (const v of yardVehicles) if (!map.has(v.id)) map.set(v.id, `${v.unitNumber} (${v.plate})`);
+    return [...map.entries()].map(([id, label]) => ({ id, label })).sort((a, b) => a.label.localeCompare(b.label));
+  })();
+  const JOB_PRIORITY = ['working', 'on_break', 'en_route', 'arrived', 'accepted', 'assigned'];
+  const selectedJob = selectedVehicleId
+    ? items
+      .filter((job) => job.vehicleId === selectedVehicleId)
+      .sort((a, b) => (JOB_PRIORITY.indexOf(a.status) + 99) % 99 - (JOB_PRIORITY.indexOf(b.status) + 99) % 99)[0] ?? null
+    : null;
+  const selectedLive = selectedVehicleId ? liveDrivers.find((d) => d.truckId === selectedVehicleId) ?? null : null;
+  const selectedLabel = vehicleOptions.find((v) => v.id === selectedVehicleId)?.label ?? '';
+
+  function clearRoute() {
+    routeRenderer.current?.setMap(null);
+    routeRenderer.current = null;
+    routeFallbackLine.current?.setMap(null);
+    routeFallbackLine.current = null;
+    lastRouteKey.current = '';
+    setRouteInfo(null);
+  }
+
+  useEffect(() => {
+    if (!selectedVehicleId) { clearRoute(); setRouteNote(null); return; }
+    if (mapEngine !== 'google' || !gMap.current || !window.google?.maps) {
+      setRouteNote(fr ? 'Le tracé routier nécessite Google Maps.' : 'Road routes need Google Maps.');
+      return;
+    }
+    if (!selectedJob) {
+      clearRoute();
+      setRouteNote(fr ? 'Aucun travail actif pour ce véhicule.' : 'No active job for this vehicle.');
+      if (selectedLive) { gMap.current.panTo({ lat: selectedLive.latitude, lng: selectedLive.longitude }); gMap.current.setZoom(14); }
+      return;
+    }
+    const destination = selectedJob.coordinates
+      ? { lat: selectedJob.coordinates.latitude, lng: selectedJob.coordinates.longitude }
+      : selectedJob.location;
+    if (!destination) { clearRoute(); setRouteNote(fr ? 'Adresse du chantier manquante.' : 'Job site address is missing.'); return; }
+    if (!selectedLive) {
+      clearRoute();
+      setRouteNote(fr ? 'Pas de GPS en direct pour ce camion — chantier affiché seulement.' : 'No live GPS for this truck yet — showing the job site only.');
+      if (selectedJob.coordinates) { gMap.current.panTo(destination); gMap.current.setZoom(14); }
+      return;
+    }
+    // Re-route only when the vehicle, job, or truck position (~100 m) changes — not on every 8s refresh.
+    const key = `${selectedVehicleId}|${selectedJob.id}|${selectedLive.latitude.toFixed(3)},${selectedLive.longitude.toFixed(3)}`;
+    if (key === lastRouteKey.current) return;
+    lastRouteKey.current = key;
+    const g = window.google.maps;
+    const origin = { lat: selectedLive.latitude, lng: selectedLive.longitude };
+    setRouteNote(null);
+    new g.DirectionsService().route(
+      { origin, destination, travelMode: g.TravelMode.DRIVING },
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      (result: any, status: string) => {
+        if (lastRouteKey.current !== key) return;
+        routeFallbackLine.current?.setMap(null);
+        routeFallbackLine.current = null;
+        if (status === 'OK' && result) {
+          if (!routeRenderer.current) {
+            routeRenderer.current = new g.DirectionsRenderer({
+              map: gMap.current,
+              suppressMarkers: true,
+              polylineOptions: { strokeColor: '#2563EB', strokeOpacity: 0.9, strokeWeight: 6 },
+            });
+          }
+          routeRenderer.current.setDirections(result);
+          const leg = result.routes?.[0]?.legs?.[0];
+          setRouteInfo(leg ? { distance: leg.distance?.text ?? '', duration: leg.duration?.text ?? '' } : null);
+          return;
+        }
+        // Directions unavailable (e.g. API not enabled): draw a straight dashed line so the admin still sees the link.
+        routeRenderer.current?.setMap(null);
+        routeRenderer.current = null;
+        setRouteInfo(null);
+        setRouteNote(fr ? 'Itinéraire routier indisponible — ligne directe affichée.' : 'Road directions unavailable — showing a straight line.');
+        if (typeof destination !== 'string') {
+          routeFallbackLine.current = new g.Polyline({
+            map: gMap.current,
+            path: [origin, destination],
+            strokeOpacity: 0,
+            icons: [{ icon: { path: 'M 0,-1 0,1', strokeOpacity: 0.9, strokeColor: '#2563EB', scale: 3 }, offset: '0', repeat: '14px' }],
+          });
+          const bounds = new g.LatLngBounds();
+          bounds.extend(origin);
+          bounds.extend(destination);
+          gMap.current.fitBounds(bounds, 60);
+        }
+      },
+    );
+  }, [selectedVehicleId, selectedJob?.id, selectedLive?.latitude, selectedLive?.longitude, mapEngine]);
+
   function focusDriverOnMap(d: LiveDriverPin) {
     if (mapEngine === 'google' && gMap.current) {
       gMap.current.panTo({ lat: d.latitude, lng: d.longitude });
@@ -1806,6 +1915,55 @@ export function LiveMapPage() {
             : `${onlineDriverCount} live driver(s) sharing GPS · click any truck or job card to focus on the map.`
         }
       />
+      <div className="rounded-2xl border border-[var(--border)] bg-[var(--surface)] p-3.5 shadow-2xs flex flex-col lg:flex-row lg:items-center gap-3 text-xs">
+        <div className="flex items-center gap-2 lg:w-80 shrink-0">
+          <RouteIcon className="h-4 w-4 text-[#2563EB] shrink-0" />
+          <select
+            value={selectedVehicleId}
+            onChange={(e) => setSelectedVehicleId(e.target.value)}
+            className={fieldSelect}
+            aria-label={fr ? 'Choisir un véhicule' : 'Select a vehicle'}
+          >
+            <option value="">{fr ? 'Choisir un véhicule pour voir son trajet…' : 'Select a vehicle to see its route…'}</option>
+            {vehicleOptions.map((v) => <option key={v.id} value={v.id}>{v.label}</option>)}
+          </select>
+        </div>
+        {selectedVehicleId ? (
+          <div className="flex-1 min-w-0 flex flex-wrap items-center gap-x-4 gap-y-1.5">
+            <span className="font-bold">{selectedLabel}</span>
+            {selectedJob ? (
+              <>
+                <span className="font-mono text-[#2563EB]">{selectedJob.jobNumber}</span>
+                <span className="px-2 py-0.5 rounded-full bg-blue-50 text-blue-700 font-semibold uppercase text-[10px]">{selectedJob.status.replace('_', ' ')}</span>
+                <span className="inline-flex items-center gap-1 text-[var(--text-muted)] min-w-0"><MapPinIcon className="h-3.5 w-3.5 shrink-0" /><span className="truncate max-w-[22rem]">{selectedJob.location ?? '—'}</span></span>
+                {routeInfo && (
+                  <span className="font-semibold">
+                    🛣️ {routeInfo.distance} · ⏱ {routeInfo.duration}
+                  </span>
+                )}
+                {selectedLive && (
+                  <a
+                    href={`https://www.google.com/maps/dir/?api=1&origin=${selectedLive.latitude},${selectedLive.longitude}&destination=${encodeURIComponent(selectedJob.coordinates ? `${selectedJob.coordinates.latitude},${selectedJob.coordinates.longitude}` : (selectedJob.location ?? ''))}&travelmode=driving`}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="inline-flex items-center gap-1 font-semibold text-[var(--primary)] hover:underline"
+                  >
+                    <ExternalLink className="h-3.5 w-3.5" />{fr ? 'Ouvrir dans Google Maps' : 'Open in Google Maps'}
+                  </a>
+                )}
+              </>
+            ) : null}
+            {routeNote && <span className="text-amber-700">{routeNote}</span>}
+            <button type="button" onClick={() => setSelectedVehicleId('')} className="ml-auto inline-flex items-center gap-1 text-[var(--text-muted)] hover:text-[var(--text)] cursor-pointer">
+              <X className="h-3.5 w-3.5" />{fr ? 'Effacer' : 'Clear'}
+            </button>
+          </div>
+        ) : (
+          <span className="text-[var(--text-muted)]">
+            {fr ? 'Ou cliquez sur un camion sur la carte.' : 'Or click a truck on the map.'}
+          </span>
+        )}
+      </div>
       <div className="relative">
         <div ref={container} className="h-[52vh] rounded-2xl border border-[var(--border)] overflow-hidden shadow-2xs" />
         <div className="pointer-events-none absolute bottom-3 left-3 flex flex-wrap items-center gap-2 rounded-xl bg-white/95 dark:bg-slate-900/95 px-3 py-1.5 text-[11px] font-semibold shadow-md border border-[var(--border)]">

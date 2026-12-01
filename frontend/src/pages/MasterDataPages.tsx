@@ -1,5 +1,6 @@
 import { useEffect, useState, type FormEvent } from 'react';
-import { Wrench, CheckCircle2, AlertTriangle, Search, KeyRound, Pencil, Trash2 } from 'lucide-react';
+import { Wrench, CheckCircle2, AlertTriangle, Search, KeyRound, Pencil, Trash2, Route as RouteIcon } from 'lucide-react';
+import { Link } from 'react-router';
 import { apiFetch } from '../services/api/client.ts';
 import { useAuthStore } from '../stores/authStore.ts';
 import { StatusBadge } from '../components/ui/StatusBadge.tsx';
@@ -242,6 +243,14 @@ export function TrucksPage() {
                   <td className="p-3 text-[var(--text-muted)]">{[t.make, t.model, t.year].filter(Boolean).join(' ') || '—'}</td>
                   <td className="p-3"><StatusBadge status={t.status} locale={locale} /></td>
                   <td className="p-3 text-right space-x-1.5 whitespace-nowrap">
+                    <Link
+                      to={`../map?vehicle=${encodeURIComponent(t.id)}`}
+                      relative="path"
+                      title={isFr ? 'Voir le trajet du travail en cours sur la carte' : 'Show this truck’s current job route on the map'}
+                      className="px-2.5 py-1 rounded-lg border border-blue-200 text-[#2563EB] hover:bg-blue-50"
+                    >
+                      <RouteIcon className="h-3 w-3 inline mr-1" />{isFr ? 'Suivre' : 'Track'}
+                    </Link>
                     {t.status !== 'IN_GARAGE' && (
                       <button type="button" onClick={() => void truckAction(t.id, 'enter-garage')} className="px-2.5 py-1 rounded-lg border border-[var(--border)] hover:bg-[var(--bg)] cursor-pointer">
                         <Wrench className="h-3 w-3 inline mr-1" />Garage
