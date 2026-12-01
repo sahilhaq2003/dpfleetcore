@@ -38,3 +38,4 @@ Nothing below is company policy. Each item is stored as a `system_settings` row 
 - Client filters = billing-notes presence + sort (name/jobs). Clients have no date/status fields to filter on.
 - Client Requests and Snow are hidden from routes and nav. Their code and APIs are kept so they can be turned back on.
 - Timesheet "paid" filter treats `paid` and `closed` as paid.
+- Client activity: 'Active' = a job in the last 90 days.

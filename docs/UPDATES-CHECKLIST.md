@@ -13,7 +13,7 @@ Format: `U-xx | title | source | files | acceptance`
 - [x] U-07 | Weekly timesheet proof photo/PDF upload | p20 | operations.routes.ts, DriverPwaPage.tsx | POST /weekly-timesheets/:id/proof stores document
 
 ## Admin bills
-- [x] U-08 | Job/Gas/Other bills grouped by driver with driver/job/truck columns, per-driver totals (records, litres, amount) | p12-16 | operations.routes.ts, OperationsPages.tsx | driver header + totals
+- [x] U-08 | Job/Gas/Other bills grouped by driver with driver/job/truck columns, per-driver totals (records, litres, amount) | p12-16 | operations.routes.ts, OperationsPages.tsx | driver header + totals (+ per-driver totals and day-by-day breakdown)
 - [x] U-09 | Bills filters (driver, job, date, status) | p12-13 | OperationsPages.tsx | filters narrow list
 - [x] U-10 | Sidebar Job Bills badge counts new bills | p14-15 | AppShell.tsx | badge = bills submitted in last 7 days
 
@@ -21,12 +21,12 @@ Format: `U-xx | title | source | files | acceptance`
 - [x] U-11 | Admin timesheets grouped by driver + filters (date, paid/unpaid) | p20 | OperationsPages.tsx | grouping + filters
 - [x] U-12 | Maintenance "Other" service type requires description | p21-22 | operations.routes.ts, OperationsPages.tsx | Other w/o description → 400
 - [x] U-13 | Open maintenance makes truck unavailable for the window (fleet + dispatch) | p23 | masterData.routes.ts, operations.routes.ts | fleet shows IN_GARAGE; job conflict 409
-- [x] U-14 | Clients tab filters | p24 | OperationsPages/Clients page | filters work
+- [x] U-14 | Clients tab filters | p24 | OperationsPages/Clients page | filters work (+ job date range, active/dormant, last job column)
 
 ## Navigation / Documents / Reports
 - [x] U-15 | Disable (hide) Client Requests and Snow | p25-26 | App.tsx, AppShell.tsx | not in nav/routes; code kept
 - [x] U-16 | Documents organised by Driver/Truck + custom document type | p26 | office.routes.ts, documents page | upload with driverId/truckId/custom type; grouped list
-- [x] U-17 | Reports: show period, better print layout, selectable sections | p27-28 | Reports page | period header; checkboxes hide sections in print
+- [x] U-17 | Reports: show period, better print layout, selectable sections | p27-28 | Reports page | period header; checkboxes hide sections in print (+ maintenance, timesheets, documents sections; select/clear all)
 
 ## Results (2026-12-01)
 - U-04: domain test `U-04 driver break / resume` passes (backend `npm test`: 66 tests, 64 pass; the 2 failures were already there at HEAD, see IMPLEMENTATION_STATUS).

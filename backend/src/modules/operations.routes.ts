@@ -1318,7 +1318,28 @@ operationsRouter.get('/reports/analytics', requireAuth, requireTenant, requireAb
     const from = typeof req.query.from === 'string' && req.query.from ? req.query.from : undefined;
     const to = typeof req.query.to === 'string' && req.query.to ? req.query.to : undefined;
     const q = typeof req.query.q === 'string' && req.query.q ? req.query.q.trim() : undefined;
-    res.json(await queryAnalytics(req.tenant!.companyId, from, to, q));
+    const companyId = req.tenant!.companyId;
+    const isDate = (value: string | undefined): value is string => Boolean(value && /^d{4}-d{2}-d{2}$/.test(value));
+    const fromDate = isDate(from) ? new Date(`${from}T00:00:00.000Z`) : undefined;
+    const toDate = isDate(to) ? new Date(`${to}T23:59:59.999Z`) : undefined;
+    const range = fromDate || toDate ? { ...(fromDate ? { gte: fromDate } : {}), ...(toDate ? { lte: toDate } : {}) } : undefined;
+    const [analytics, maintenance, timesheets, documents, trucks, drivers] = await Promise.all([
+      queryAnalytics(companyId, from, to, q),
+      prisma.maintenanceRecord.findMany({ where: { companyId, ...(range ? { serviceDate: range } : {}) }, orderBy: { serviceDate: 'desc' }, take: 500 }),
+      prisma.timesheet.findMany({ where: { companyId, ...(fromDate ? { weekEnd: { gte: fromDate } } : {}), ...(toDate ? { weekStart: { lte: toDate } } : {}) }, include: { driver: { select: { fullName: true } } }, orderBy: { weekStart: 'desc' }, take: 500 }),
+      prisma.document.groupBy({ by: ['documentType'], where: { companyId, ...(range ? { uploadedAt: range } : {}) }, _count: { _all: true } }),
+      prisma.truck.findMany({ where: { companyId }, select: { id: true, unitNumber: true, plate: true } }),
+      prisma.driver.count({ where: { companyId } }),
+    ]);
+    const truckLabel = new Map(trucks.map((t) => [t.id, `${t.unitNumber} (${t.plate})`]));
+    res.json({
+      ...analytics,
+      period: { from: from ?? null, to: to ?? null, generatedAt: new Date().toISOString() },
+      maintenanceDetails: maintenance.map((m) => ({ id: m.id, serviceDate: m.serviceDate.toISOString().slice(0, 10), vehicle: truckLabel.get(m.vehicleId) ?? '—', serviceType: m.serviceType === 'Other' && m.serviceDescription ? `Other: ${m.serviceDescription}` : m.serviceType, provider: m.provider ?? '—', cost: Number(m.cost ?? 0), status: m.status })),
+      timesheetDetails: timesheets.map((t) => ({ id: t.id, driver: t.driver.fullName, weekStart: t.weekStart.toISOString().slice(0, 10), weekEnd: t.weekEnd?.toISOString().slice(0, 10) ?? '', status: t.status.toLowerCase(), workHours: Number((t.totalNetWorkSec / 3600).toFixed(2)), travelHours: Number((t.totalTravelSec / 3600).toFixed(2)) })),
+      documentsByType: documents.map((d) => ({ documentType: d.documentType, count: d._count._all })),
+      fleetSummary: { trucks: trucks.length, drivers },
+    });
   } catch (error) { next(error); }
 });
 

@@ -2101,6 +2101,9 @@ interface AnalyticsData {
   vehicleUtilization: Array<{ vehicle: string; jobs: number; workHours: number }>;
   jobDetails: Array<{ id: string; jobNumber: string; serviceDate: string; client: string; title: string; jobType: string; status: string; driver: string; vehicle: string; workHours: number }>;
   billDetails: Array<{ id: string; billDate: string; category: string; billType: string; billNumber: string; vendor: string; amount: number; litres: number; status: string }>;
+  maintenanceDetails?: Array<{ id: string; serviceDate: string; vehicle: string; serviceType: string; provider: string; cost: number; status: string }>;
+  timesheetDetails?: Array<{ id: string; driver: string; weekStart: string; weekEnd: string; status: string; workHours: number; travelHours: number }>;
+  documentsByType?: Array<{ documentType: string; count: number }>;
 }
 
 export function ReportsAnalyticsPage() {
@@ -2110,7 +2113,11 @@ export function ReportsAnalyticsPage() {
   const [to, setTo] = useState('');
   const [q, setQ] = useState('');
   const [data, setData] = useState<AnalyticsData | null>(null);
-  const [reportSections, setReportSections] = useState({ kpis: true, jobTypes: true, driverHours: true, vehicles: true, jobDetails: true, billDetails: true });
+  const [reportSections, setReportSections] = useState({ kpis: true, jobTypes: true, driverHours: true, vehicles: true, jobDetails: true, billDetails: true, maintenance: true, timesheets: true, documents: true });
+  const reportSectionLabels: Record<keyof typeof reportSections, string> = fr
+    ? { kpis: 'Résumé KPI', jobTypes: 'Travaux par type', driverHours: 'Heures chauffeurs', vehicles: 'Utilisation véhicules', jobDetails: 'Détail des travaux', billDetails: 'Détail des factures', maintenance: 'Entretien', timesheets: 'Feuilles de temps', documents: 'Documents' }
+    : { kpis: 'KPI summary', jobTypes: 'Jobs by type', driverHours: 'Driver hours', vehicles: 'Vehicle utilization', jobDetails: 'Job details', billDetails: 'Bill details', maintenance: 'Maintenance', timesheets: 'Weekly timesheets', documents: 'Documents' };
+  const setAllReportSections = (value: boolean) => setReportSections((current) => Object.fromEntries(Object.keys(current).map((key) => [key, value])) as typeof current);
   const [appliedRange, setAppliedRange] = useState({ from: '', to: '' });
   const reportPeriod = appliedRange.from || appliedRange.to ? `${appliedRange.from || '…'} → ${appliedRange.to || '…'}` : (fr ? 'Toutes les dates' : 'All dates');
 
@@ -2172,7 +2179,9 @@ export function ReportsAnalyticsPage() {
       <div className="rounded-2xl border border-[var(--border)] bg-[var(--surface)] p-4 print:hidden">
         <div className="text-xs font-bold mb-2">{fr ? 'Sections incluses dans le rapport' : 'Report sections to include'}</div>
         <div className="flex flex-wrap gap-x-5 gap-y-2 text-xs">
-          {Object.entries({ kpis: 'KPI summary', jobTypes: 'Jobs by type', driverHours: 'Driver hours', vehicles: 'Vehicle utilization', jobDetails: 'Job details', billDetails: 'Bill details' }).map(([key, label]) => <label key={key} className="inline-flex items-center gap-2"><input type="checkbox" checked={reportSections[key as keyof typeof reportSections]} onChange={(e) => setReportSections((current) => ({ ...current, [key]: e.target.checked }))} />{label}</label>)}
+          <button type="button" onClick={() => setAllReportSections(true)} className="font-semibold underline cursor-pointer">{fr ? 'Tout cocher' : 'Select all'}</button>
+          <button type="button" onClick={() => setAllReportSections(false)} className="font-semibold underline cursor-pointer">{fr ? 'Tout décocher' : 'Clear all'}</button>
+          {Object.entries(reportSectionLabels).map(([key, label]) => <label key={key} className="inline-flex items-center gap-2"><input type="checkbox" checked={reportSections[key as keyof typeof reportSections]} onChange={(e) => setReportSections((current) => ({ ...current, [key]: e.target.checked }))} />{label}</label>)}
         </div>
       </div>
 
@@ -2210,6 +2219,20 @@ export function ReportsAnalyticsPage() {
           </div>
           {reportSections.jobDetails && <div className="rounded-2xl border border-[var(--border)] bg-[var(--surface)] overflow-x-auto text-xs"><h2 className="font-bold text-sm p-4 border-b border-[var(--border)]">{fr ? 'Détail des travaux' : 'Job Details'}</h2><table className="w-full"><thead><tr className="text-left bg-[var(--bg)]"><th className="p-2">Date</th><th className="p-2">Job</th><th className="p-2">Client</th><th className="p-2">Driver</th><th className="p-2">Vehicle</th><th className="p-2">Status</th><th className="p-2">Hours</th></tr></thead><tbody>{data.jobDetails.map((row) => <tr key={row.id} className="border-t border-[var(--border)]"><td className="p-2">{row.serviceDate.slice(0, 10)}</td><td className="p-2 font-mono">{row.jobNumber}</td><td className="p-2">{row.client}</td><td className="p-2">{row.driver}</td><td className="p-2">{row.vehicle}</td><td className="p-2">{row.status}</td><td className="p-2">{row.workHours}</td></tr>)}</tbody></table></div>}
           {reportSections.billDetails && <div className="rounded-2xl border border-[var(--border)] bg-[var(--surface)] overflow-x-auto text-xs"><h2 className="font-bold text-sm p-4 border-b border-[var(--border)]">{fr ? 'Détail des factures' : 'Bill Details'}</h2><table className="w-full"><thead><tr className="text-left bg-[var(--bg)]"><th className="p-2">Date</th><th className="p-2">Category</th><th className="p-2">Type</th><th className="p-2">Vendor</th><th className="p-2">Amount</th><th className="p-2">Litres</th><th className="p-2">Status</th></tr></thead><tbody>{data.billDetails.map((row) => <tr key={row.id} className="border-t border-[var(--border)]"><td className="p-2">{row.billDate.slice(0, 10)}</td><td className="p-2">{row.category}</td><td className="p-2">{row.billType}</td><td className="p-2">{row.vendor}</td><td className="p-2">{formatMoney(row.amount, 'CAD')}</td><td className="p-2">{row.litres}</td><td className="p-2">{row.status}</td></tr>)}</tbody></table></div>}
+          {reportSections.maintenance && <div className="rounded-2xl border border-[var(--border)] bg-[var(--surface)] overflow-x-auto text-xs print-avoid-break"><h2 className="font-bold text-sm p-4 border-b border-[var(--border)]">{fr ? 'Entretien' : 'Maintenance'} · {data.maintenanceDetails?.length ?? 0}</h2>
+            <table className="w-full"><thead><tr><th className="p-2 text-left font-semibold text-[var(--text-muted)]">{fr ? 'Date' : 'Date'}</th><th className="p-2 text-left font-semibold text-[var(--text-muted)]">{fr ? 'Véhicule' : 'Vehicle'}</th><th className="p-2 text-left font-semibold text-[var(--text-muted)]">{fr ? 'Service' : 'Service'}</th><th className="p-2 text-left font-semibold text-[var(--text-muted)]">{fr ? 'Fournisseur' : 'Provider'}</th><th className="p-2 text-left font-semibold text-[var(--text-muted)]">{fr ? 'Coût' : 'Cost'}</th><th className="p-2 text-left font-semibold text-[var(--text-muted)]">{fr ? 'Statut' : 'Status'}</th></tr></thead>
+            <tbody>{(data.maintenanceDetails ?? []).map((m) => <tr key={m.id} className="border-t border-[var(--border)]"><td className="p-2 font-mono">{m.serviceDate}</td><td className="p-2">{m.vehicle}</td><td className="p-2">{m.serviceType}</td><td className="p-2">{m.provider}</td><td className="p-2 font-mono">${m.cost.toFixed(2)}</td><td className="p-2">{m.status}</td></tr>)}</tbody></table>
+            <div className="p-3 text-right font-mono font-bold">{fr ? 'Total' : 'Total'}: ${(data.maintenanceDetails ?? []).reduce((sum, m) => sum + m.cost, 0).toFixed(2)}</div>
+          </div>}
+          {reportSections.timesheets && <div className="rounded-2xl border border-[var(--border)] bg-[var(--surface)] overflow-x-auto text-xs print-avoid-break"><h2 className="font-bold text-sm p-4 border-b border-[var(--border)]">{fr ? 'Feuilles de temps hebdomadaires' : 'Weekly Timesheets'} · {data.timesheetDetails?.length ?? 0}</h2>
+            <table className="w-full"><thead><tr><th className="p-2 text-left font-semibold text-[var(--text-muted)]">{fr ? 'Chauffeur' : 'Driver'}</th><th className="p-2 text-left font-semibold text-[var(--text-muted)]">{fr ? 'Semaine' : 'Week'}</th><th className="p-2 text-left font-semibold text-[var(--text-muted)]">{fr ? 'Travail (h)' : 'Work (h)'}</th><th className="p-2 text-left font-semibold text-[var(--text-muted)]">{fr ? 'Trajet (h)' : 'Travel (h)'}</th><th className="p-2 text-left font-semibold text-[var(--text-muted)]">{fr ? 'Statut' : 'Status'}</th></tr></thead>
+            <tbody>{(data.timesheetDetails ?? []).map((t) => <tr key={t.id} className="border-t border-[var(--border)]"><td className="p-2">{t.driver}</td><td className="p-2 font-mono">{t.weekStart} → {t.weekEnd}</td><td className="p-2 font-mono">{t.workHours.toFixed(2)}</td><td className="p-2 font-mono">{t.travelHours.toFixed(2)}</td><td className="p-2">{t.status}</td></tr>)}</tbody></table>
+          </div>}
+          {reportSections.documents && <div className="rounded-2xl border border-[var(--border)] bg-[var(--surface)] p-4 space-y-2 text-xs print-avoid-break">
+            <h2 className="font-bold text-sm">{fr ? 'Documents téléversés' : 'Documents Uploaded'}</h2>
+            {(data.documentsByType ?? []).length === 0 && <div className="text-[var(--text-muted)]">{fr ? 'Aucun document pour cette période.' : 'No documents in this period.'}</div>}
+            {(data.documentsByType ?? []).map((d) => <div key={d.documentType} className="flex justify-between py-1 border-b border-[var(--border)]/50 last:border-0"><span>{d.documentType}</span><strong className="font-mono">{d.count}</strong></div>)}
+          </div>}
         </>
       )}
     </div>
