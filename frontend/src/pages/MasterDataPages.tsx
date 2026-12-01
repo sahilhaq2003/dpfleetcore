@@ -650,7 +650,10 @@ export function DriversPage() {
 export function ClientsPage() {
   const { accessToken, locale } = useAuthStore();
   const isFr = locale === 'fr-CA';
-  const [items, setItems] = useState<Array<{ id: string; name: string; billingNotes: string | null; _count: { jobs: number } }>>([]);
+  const [items, setItems] = useState<Array<{ id: string; name: string; billingNotes: string | null; _count: { jobs: number }; lastJobDate?: string | null; jobsInRange?: number | null }>>([]);
+  const [clientJobsFrom, setClientJobsFrom] = useState('');
+  const [clientJobsTo, setClientJobsTo] = useState('');
+  const [clientActivity, setClientActivity] = useState<'' | 'active' | 'dormant'>('');
   const [formOpen, setFormOpen] = useState(false);
   const [initialLoading, setInitialLoading] = useState(true);
   const [editClientId, setEditClientId] = useState<string | null>(null);
@@ -662,11 +665,14 @@ export function ClientsPage() {
 
   async function load() {
     if (!accessToken) return;
-    const res = await apiFetch<{ items: typeof items }>('/api/v1/clients', { token: accessToken });
+    const params = new URLSearchParams();
+    if (clientJobsFrom) params.set('jobsFrom', clientJobsFrom);
+    if (clientJobsTo) params.set('jobsTo', clientJobsTo);
+    const res = await apiFetch<{ items: typeof items }>(`/api/v1/clients${params.size ? `?${params.toString()}` : ''}`, { token: accessToken });
     setItems(res.items);
     setInitialLoading(false);
   }
-  useEffect(() => { void load(); }, [accessToken]);
+  useEffect(() => { void load(); }, [accessToken, clientJobsFrom, clientJobsTo]);
 
   function openNewClient() {
     setEditClientId(null);
@@ -715,6 +721,10 @@ export function ClientsPage() {
   const [clientSort, setClientSort] = useState<'name_asc' | 'name_desc' | 'jobs_desc' | 'jobs_asc'>('name_asc');
   const filtered = items.filter((c) => {
     if (clientNotesFilter === 'with' && !c.billingNotes?.trim()) return false;
+    if ((clientJobsFrom || clientJobsTo) && !c.jobsInRange) return false;
+    const activeCutoff = new Date(Date.now() - 90 * 24 * 3_600_000).toISOString().slice(0, 10);
+    if (clientActivity === 'active' && !(c.lastJobDate && c.lastJobDate >= activeCutoff)) return false;
+    if (clientActivity === 'dormant' && c.lastJobDate && c.lastJobDate >= activeCutoff) return false;
     if (clientNotesFilter === 'without' && c.billingNotes?.trim()) return false;
     if (!q.trim()) return true;
     const s = q.toLowerCase();
@@ -766,13 +776,20 @@ export function ClientsPage() {
         countLabel={`${filtered.filter((c) => clientCategory === 'with_jobs' ? c._count.jobs > 0 : clientCategory === 'no_jobs' ? c._count.jobs === 0 : true).length} ${isFr ? 'clients' : 'clients'}`}
       />
 
-      <div className="grid sm:grid-cols-2 gap-2 rounded-2xl border border-[var(--border)] bg-[var(--surface)] p-3 text-xs">
-        <select className="px-2.5 py-1.5 rounded-lg border border-[var(--border)] bg-[var(--surface)]" value={clientNotesFilter} onChange={(e) => setClientNotesFilter(e.target.value as '' | 'with' | 'without')} aria-label={isFr ? 'Notes de facturation' : 'Billing notes'}>
+      <div className="grid sm:grid-cols-5 gap-2 rounded-2xl border border-[var(--border)] bg-[var(--surface)] p-3 text-xs">
+        <label className="flex flex-col gap-1"><span className="text-[10px] font-semibold text-[var(--text-muted)]">{isFr ? 'Travaux du' : 'Jobs from'}</span><input type="date" className="px-2.5 py-1.5 rounded-lg border border-[var(--border)] bg-[var(--surface)]" value={clientJobsFrom} onChange={(e) => setClientJobsFrom(e.target.value)} /></label>
+        <label className="flex flex-col gap-1"><span className="text-[10px] font-semibold text-[var(--text-muted)]">{isFr ? 'Travaux au' : 'Jobs to'}</span><input type="date" className="px-2.5 py-1.5 rounded-lg border border-[var(--border)] bg-[var(--surface)]" value={clientJobsTo} onChange={(e) => setClientJobsTo(e.target.value)} /></label>
+        <select className="self-end px-2.5 py-1.5 rounded-lg border border-[var(--border)] bg-[var(--surface)]" value={clientActivity} onChange={(e) => setClientActivity(e.target.value as '' | 'active' | 'dormant')} aria-label={isFr ? 'Activité' : 'Activity'}>
+          <option value="">{isFr ? 'Toute activité' : 'Any activity'}</option>
+          <option value="active">{isFr ? 'Actifs (travail ≤ 90 jours)' : 'Active (job in last 90 days)'}</option>
+          <option value="dormant">{isFr ? 'Inactifs (> 90 jours)' : 'Dormant (no job in 90 days)'}</option>
+        </select>
+        <select className="self-end px-2.5 py-1.5 rounded-lg border border-[var(--border)] bg-[var(--surface)]" value={clientNotesFilter} onChange={(e) => setClientNotesFilter(e.target.value as '' | 'with' | 'without')} aria-label={isFr ? 'Notes de facturation' : 'Billing notes'}>
           <option value="">{isFr ? 'Toutes les notes de facturation' : 'All billing notes'}</option>
           <option value="with">{isFr ? 'Avec notes de facturation' : 'With billing notes'}</option>
           <option value="without">{isFr ? 'Sans notes de facturation' : 'Without billing notes'}</option>
         </select>
-        <select className="px-2.5 py-1.5 rounded-lg border border-[var(--border)] bg-[var(--surface)]" value={clientSort} onChange={(e) => setClientSort(e.target.value as typeof clientSort)} aria-label={isFr ? 'Trier' : 'Sort'}>
+        <select className="self-end px-2.5 py-1.5 rounded-lg border border-[var(--border)] bg-[var(--surface)]" value={clientSort} onChange={(e) => setClientSort(e.target.value as typeof clientSort)} aria-label={isFr ? 'Trier' : 'Sort'}>
           <option value="name_asc">{isFr ? 'Nom A → Z' : 'Name A → Z'}</option>
           <option value="name_desc">{isFr ? 'Nom Z → A' : 'Name Z → A'}</option>
           <option value="jobs_desc">{isFr ? 'Plus de travaux' : 'Most jobs'}</option>
@@ -789,6 +806,7 @@ export function ClientsPage() {
               <tr className="border-b border-[var(--border)] bg-[var(--bg)]/50 text-left text-[var(--text-muted)]">
                 <th className="p-3 font-semibold">{isFr ? 'Nom' : 'Name'}</th>
                 <th className="p-3 font-semibold">{isFr ? 'Travaux' : 'Jobs'}</th>
+                <th className="p-3 font-semibold">{isFr ? 'Dernier travail' : 'Last job'}</th>
                 <th className="p-3 font-semibold">{isFr ? 'Notes de facturation' : 'Billing Notes'}</th>
                 <th className="p-3 text-right font-semibold">Actions</th>
               </tr>
@@ -799,7 +817,8 @@ export function ClientsPage() {
                 .map((c) => (
                 <tr key={c.id} className="hover:bg-[var(--bg)]/40">
                   <td className="p-3 font-semibold">{c.name}</td>
-                  <td className="p-3 font-mono">{c._count.jobs}</td>
+                  <td className="p-3 font-mono">{c._count.jobs}{c.jobsInRange != null ? <span className="text-[10px] text-[var(--text-muted)]"> ({c.jobsInRange} {isFr ? 'période' : 'in range'})</span> : null}</td>
+                  <td className="p-3 font-mono">{c.lastJobDate ?? '—'}</td>
                   <td className="p-3 text-[var(--text-muted)]">{c.billingNotes ?? '—'}</td>
                   <td className="p-3 text-right space-x-1.5 whitespace-nowrap">
                     <button

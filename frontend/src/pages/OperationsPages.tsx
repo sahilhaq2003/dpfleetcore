@@ -546,7 +546,27 @@ export function BillsPage({ category }: { category: 'job' | 'gas' | 'other' }) {
     group.push(bill);
     groups.set(key, group);
     return groups;
-  }, new Map<string, BillItem[]>()).entries());
+  }, new Map<string, BillItem[]>()).entries())
+    .map(([name, bills]) => [name, [...bills].sort((a, b) => b.billDate.localeCompare(a.billDate))] as [string, BillItem[]])
+    .sort((a, b) => a[0].localeCompare(b[0]));
+  const [dayBreakdownOpen, setDayBreakdownOpen] = useState<Record<string, boolean>>({});
+  const billTotals = (bills: BillItem[]) => ({
+    count: bills.length,
+    amount: bills.reduce((sum, b) => sum + Number(b.amount ?? 0), 0),
+    litres: bills.reduce((sum, b) => sum + Number(b.litres ?? 0), 0),
+    quantity: bills.reduce((sum, b) => sum + Number(b.quantityValue ?? 0), 0),
+  });
+  const billsByDay = (bills: BillItem[]) => Array.from(bills.reduce((days, b) => {
+    const day = b.billDate.slice(0, 10);
+    days.set(day, [...(days.get(day) ?? []), b]);
+    return days;
+  }, new Map<string, BillItem[]>()).entries()).map(([day, dayBills]) => ({ day, ...billTotals(dayBills) }));
+  const totalsLabel = (t: ReturnType<typeof billTotals>) => [
+    `${t.count} ${fr ? 'facture(s)' : 'bill(s)'}`,
+    t.amount > 0 ? formatMoney(String(t.amount.toFixed(2)), currency) : null,
+    t.litres > 0 ? `${t.litres.toFixed(1)} L` : null,
+    t.quantity > 0 ? `${t.quantity.toFixed(2)} ${fr ? 'qté' : 'qty'}` : null,
+  ].filter(Boolean).join(' · ');
 
   return (
     <div className="space-y-5 max-w-7xl mx-auto">
@@ -735,7 +755,30 @@ export function BillsPage({ category }: { category: 'job' | 'gas' | 'other' }) {
               {groupedBills.map(([driverName, driverBills]) => (
                 <Fragment key={driverName}>
                 <tr className="bg-blue-50/70 dark:bg-blue-950/20">
-                  <td colSpan={8} className="px-3 py-2 font-bold text-blue-800 dark:text-blue-300">{driverName} · {driverBills.length} {fr ? 'facture(s)' : 'bill(s)'}</td>
+                  <td colSpan={8} className="px-3 py-2 text-blue-800 dark:text-blue-300">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <span><strong>{driverName}</strong> <span className="font-mono">· {totalsLabel(billTotals(driverBills))}</span></span>
+                      <button type="button" onClick={() => setDayBreakdownOpen((open) => ({ ...open, [driverName]: !open[driverName] }))} className="text-[11px] font-semibold underline cursor-pointer">
+                        {dayBreakdownOpen[driverName] ? (fr ? 'Masquer le détail par jour' : 'Hide day-by-day') : (fr ? 'Détail jour par jour' : 'Day-by-day totals')}
+                      </button>
+                    </div>
+                    {dayBreakdownOpen[driverName] && (
+                      <table className="mt-2 w-full max-w-xl text-[11px] font-mono">
+                        <thead><tr className="text-left text-[var(--text-muted)]"><th className="py-1 pr-3">{fr ? 'Jour' : 'Day'}</th><th className="py-1 pr-3">{fr ? 'Factures' : 'Bills'}</th><th className="py-1 pr-3">{fr ? 'Montant' : 'Amount'}</th><th className="py-1 pr-3">{fr ? 'Litres' : 'Litres'}</th><th className="py-1">{fr ? 'Qté' : 'Qty'}</th></tr></thead>
+                        <tbody>
+                          {billsByDay(driverBills).map((d) => (
+                            <tr key={d.day} className="border-t border-blue-200/60 dark:border-blue-900/40">
+                              <td className="py-1 pr-3">{d.day}</td>
+                              <td className="py-1 pr-3">{d.count}</td>
+                              <td className="py-1 pr-3">{d.amount > 0 ? formatMoney(String(d.amount.toFixed(2)), currency) : '—'}</td>
+                              <td className="py-1 pr-3">{d.litres > 0 ? `${d.litres.toFixed(1)} L` : '—'}</td>
+                              <td className="py-1">{d.quantity > 0 ? d.quantity.toFixed(2) : '—'}</td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    )}
+                  </td>
                 </tr>
                 {driverBills.map((item) => (
                 <tr key={item.id} className="hover:bg-[var(--bg)]/40">

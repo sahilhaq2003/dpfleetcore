@@ -34,7 +34,25 @@ masterDataRouter.get('/clients', requireAuth, requireTenant, async (req, res, ne
       include: { _count: { select: { jobs: true, rates: true } } },
       orderBy: { name: 'asc' },
     });
-    res.json({ items });
+    const isDate = (value: unknown): value is string => typeof value === 'string' && /^d{4}-d{2}-d{2}$/.test(value);
+    const jobsFrom = isDate(req.query.jobsFrom) ? new Date(`${req.query.jobsFrom}T00:00:00.000Z`) : null;
+    const jobsTo = isDate(req.query.jobsTo) ? new Date(`${req.query.jobsTo}T00:00:00.000Z`) : null;
+    const clientIds = items.map((item) => item.id);
+    const [lastJobs, rangeJobs] = await Promise.all([
+      prisma.job.groupBy({ by: ['clientId'], where: { companyId, clientId: { in: clientIds } }, _max: { serviceDate: true } }),
+      jobsFrom || jobsTo
+        ? prisma.job.groupBy({ by: ['clientId'], where: { companyId, clientId: { in: clientIds }, serviceDate: { ...(jobsFrom ? { gte: jobsFrom } : {}), ...(jobsTo ? { lte: jobsTo } : {}) } }, _count: { _all: true } })
+        : Promise.resolve(null),
+    ]);
+    const lastJobByClient = new Map(lastJobs.map((row) => [row.clientId, row._max.serviceDate]));
+    const rangeByClient = rangeJobs ? new Map(rangeJobs.map((row) => [row.clientId, row._count._all])) : null;
+    res.json({
+      items: items.map((item) => ({
+        ...item,
+        lastJobDate: lastJobByClient.get(item.id)?.toISOString().slice(0, 10) ?? null,
+        jobsInRange: rangeByClient ? rangeByClient.get(item.id) ?? 0 : null,
+      })),
+    });
   } catch (err) {
     next(err);
   }
