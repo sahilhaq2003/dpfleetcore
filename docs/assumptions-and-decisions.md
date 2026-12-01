@@ -39,4 +39,4 @@ Nothing below is company policy. Each item is stored as a `system_settings` row 
 - Client Requests and Snow are hidden from routes and nav. Their code and APIs are kept so they can be turned back on.
 - Timesheet "paid" filter treats `paid` and `closed` as paid.
 - Client activity: 'Active' = a job in the last 90 days.
-- Dispatch delete = soft delete into a 30-day Recycle Bin (admins with override_locked_jobs). Deleted jobs are hidden from all job reads by a Prisma query extension, restorable, and purged every 6h once older than 30 days.
+- Dispatch delete = soft delete into a 30-day Recycle Bin (admin + super_admin via new `delete_jobs` ability; sidebar "Recycle Bin" link). Deleted jobs are hidden from all job reads by a Prisma query extension, restorable, and purged every 6h once older than 30 days.

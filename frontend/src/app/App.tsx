@@ -58,6 +58,7 @@ function CompanyWorkspaceRoutes() {
             <Routes>
               <Route path="dashboard" element={<DashboardPage />} />
               <Route path="dispatch" element={<DispatchPage />} />
+              <Route path="recycle-bin" element={<DispatchPage />} />
               <Route path="trucks" element={<TrucksPage />} />
               <Route path="drivers" element={<DriversPage />} />
               <Route path="clients" element={<ClientsPage />} />

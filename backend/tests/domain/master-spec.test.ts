@@ -74,3 +74,12 @@ describe('U-04 driver break / resume', () => {
     assert.equal(assignmentsLocked('on_break'), true);
   });
 });
+
+describe('job recycle bin permission', () => {
+  test('admin and super_admin can delete/restore jobs; dispatcher and driver cannot', () => {
+    assert.equal(hasAbility('admin', 'delete_jobs'), true);
+    assert.equal(hasAbility('super_admin', 'delete_jobs'), true);
+    assert.equal(hasAbility('dispatcher', 'delete_jobs'), false);
+    assert.equal(hasAbility('driver', 'delete_jobs'), false);
+  });
+});

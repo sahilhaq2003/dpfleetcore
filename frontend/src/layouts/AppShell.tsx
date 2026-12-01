@@ -26,6 +26,7 @@ import {
   Download,
   Menu,
   MapPin,
+  Trash2,
 } from 'lucide-react';
 import { apiFetch } from '../services/api/client.ts';
 import { useLiveRefresh } from '../hooks/useLiveRefresh.ts';
@@ -148,6 +149,7 @@ export function AppShell({ children }: { children: ReactNode }) {
     { to: `${base}/bills/gas`, icon: Fuel, fr: 'Factures carburant', en: 'Gas Bills', ability: 'dispatch', badge: counts?.recentGasBills, badgeTone: 'bg-amber-500/20 text-amber-600' },
     { to: `${base}/bills/other`, icon: FileCheck2, fr: 'Autres factures', en: 'Other Bills', ability: 'dispatch', badge: counts?.recentOtherBills, badgeTone: 'bg-amber-500/20 text-amber-600' },
     { to: `${base}/timesheets`, icon: Clock, fr: 'Feuilles de temps', en: 'Timesheets', ability: 'approve_timesheets', badge: counts?.pendingTimesheets, badgeTone: 'bg-blue-500/20 text-blue-600' },
+    { to: `${base}/recycle-bin`, icon: Trash2, fr: 'Corbeille', en: 'Recycle Bin', ability: 'delete_jobs' },
     { to: `${base}/maintenance`, icon: Wrench, fr: 'Entretien', en: 'Maintenance', ability: 'dispatch', badge: counts?.openWorkOrders, badgeTone: 'bg-amber-500/20 text-amber-600' },
     { to: `${base}/documents`, icon: FileCheck2, fr: 'Documents', en: 'Documents', ability: 'upload_documents' },
     { to: `${base}/map`, icon: Smartphone, fr: 'Carte en direct', en: 'Live Map', ability: 'live_map' },

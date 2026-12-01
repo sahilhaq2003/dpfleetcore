@@ -1,4 +1,5 @@
 import { useEffect, useState, type FormEvent } from 'react';
+import { useLocation } from 'react-router';
 import { SearchableSelect } from '../components/ui/WorkspacePrimitives.tsx';
 import { LocationSearchInput } from '../components/ui/LocationSearchInput.tsx';
 import { JobDetailsModal } from '../components/ui/JobDetailsModal.tsx';
@@ -80,6 +81,7 @@ export function DispatchPage() {
   const { accessToken, user, locale } = useAuthStore();
   const isFr = locale === 'fr-CA';
   const canOverride = Boolean(user?.abilities?.includes('override_locked_jobs'));
+  const canDeleteJobs = Boolean(user?.abilities?.includes('delete_jobs'));
 
   const [jobs, setJobs] = useState<JobItem[]>([]);
   const [clients, setClients] = useState<Array<{ id: string; name: string }>>([]);
@@ -149,6 +151,14 @@ export function DispatchPage() {
   useEffect(() => {
     void load();
   }, [accessToken]);
+
+  const { pathname } = useLocation();
+  const recycleRoute = pathname.endsWith('/recycle-bin');
+  useEffect(() => {
+    if (!recycleRoute || !canDeleteJobs) return;
+    setRecycleOpen(true);
+    void loadRecycleBin();
+  }, [recycleRoute, canDeleteJobs, accessToken]);
 
   useLiveRefresh(load, 10_000, Boolean(accessToken));
 
@@ -320,7 +330,7 @@ export function DispatchPage() {
   }
 
   async function loadRecycleBin() {
-    if (!accessToken || !canOverride) return;
+    if (!accessToken || !canDeleteJobs) return;
     setRecycleLoading(true);
     try {
       const res = await apiFetch<{ items: typeof recycleItems }>('/api/v1/jobs-recycle-bin', { token: accessToken });
@@ -359,7 +369,7 @@ export function DispatchPage() {
   }
 
   async function handleDeleteJob(job: JobItem) {
-    if (!accessToken || !canOverride) return;
+    if (!accessToken || !canDeleteJobs) return;
     const reason = window.prompt(
       isFr
         ? `Déplacer ${job.jobNumber} vers la corbeille ? Il pourra être restauré pendant 30 jours.\nRaison (optionnelle) :`
@@ -535,7 +545,7 @@ export function DispatchPage() {
           {trucks.map((truck) => <option key={truck.id} value={truck.id}>{truck.unitNumber} ({truck.plate})</option>)}
         </select>
         <span className="text-[var(--text-muted)] ml-auto">{filtered.length} {isFr ? 'travaux' : 'jobs'}</span>
-        {canOverride && (
+        {canDeleteJobs && (
           <button
             type="button"
             onClick={() => { const next = !recycleOpen; setRecycleOpen(next); if (next) void loadRecycleBin(); }}
@@ -547,7 +557,7 @@ export function DispatchPage() {
         )}
       </div>
 
-      {recycleOpen && canOverride && (
+      {recycleOpen && canDeleteJobs && (
         <div className="rounded-2xl border border-red-200 dark:border-red-900/50 bg-[var(--surface)] p-4 text-xs space-y-3 shadow-2xs">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div>
@@ -700,6 +710,10 @@ export function DispatchPage() {
                       >
                         <ShieldAlert className="h-3.5 w-3.5" />
                       </button>
+                    </>
+                  )}
+                  {canDeleteJobs && (
+                    <>
                       <button
                         type="button"
                         onClick={() => void handleDeleteJob(job)}
@@ -825,6 +839,10 @@ export function DispatchPage() {
                         >
                           <ShieldAlert className="h-3.5 w-3.5" />
                         </button>
+                      </>
+                    )}
+                    {canDeleteJobs && (
+                      <>
                         <button
                           type="button"
                           onClick={() => void handleDeleteJob(job)}

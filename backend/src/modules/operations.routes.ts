@@ -513,7 +513,7 @@ operationsRouter.get('/jobs/:id/details', requireAuth, requireTenant, async (req
 });
 
 // ── Job recycle bin: soft delete, restore, permanent delete (auto purge after 30 days) ──
-operationsRouter.delete('/jobs/:id', requireAuth, requireTenant, requireAbility('override_locked_jobs'), async (req, res, next) => {
+operationsRouter.delete('/jobs/:id', requireAuth, requireTenant, requireAbility('delete_jobs'), async (req, res, next) => {
   try {
     const jobId = id.parse(req.params.id);
     const reason = z.string().trim().max(1000).optional().parse(req.body?.reason) || null;
@@ -525,7 +525,7 @@ operationsRouter.delete('/jobs/:id', requireAuth, requireTenant, requireAbility(
   } catch (error) { next(error); }
 });
 
-operationsRouter.get('/jobs-recycle-bin', requireAuth, requireTenant, requireAbility('override_locked_jobs'), async (req, res, next) => {
+operationsRouter.get('/jobs-recycle-bin', requireAuth, requireTenant, requireAbility('delete_jobs'), async (req, res, next) => {
   try {
     const items = await prisma.job.findMany({
       where: { companyId: req.tenant!.companyId, deletedAt: { not: null, gte: recycleCutoff() } },
@@ -540,7 +540,7 @@ operationsRouter.get('/jobs-recycle-bin', requireAuth, requireTenant, requireAbi
   } catch (error) { next(error); }
 });
 
-operationsRouter.post('/jobs/:id/restore', requireAuth, requireTenant, requireAbility('override_locked_jobs'), async (req, res, next) => {
+operationsRouter.post('/jobs/:id/restore', requireAuth, requireTenant, requireAbility('delete_jobs'), async (req, res, next) => {
   try {
     const jobId = id.parse(req.params.id);
     const job = await prisma.job.findFirst({ where: { id: jobId, companyId: req.tenant!.companyId, deletedAt: { not: null } } });
@@ -551,7 +551,7 @@ operationsRouter.post('/jobs/:id/restore', requireAuth, requireTenant, requireAb
   } catch (error) { next(error); }
 });
 
-operationsRouter.delete('/jobs/:id/permanent', requireAuth, requireTenant, requireAbility('override_locked_jobs'), async (req, res, next) => {
+operationsRouter.delete('/jobs/:id/permanent', requireAuth, requireTenant, requireAbility('delete_jobs'), async (req, res, next) => {
   try {
     const jobId = id.parse(req.params.id);
     const job = await prisma.job.findFirst({ where: { id: jobId, companyId: req.tenant!.companyId, deletedAt: { not: null } } });

@@ -14,15 +14,15 @@ export const ABILITIES = [
   'dashboard', 'dispatch', 'manage_client_requests', 'view_reports', 'live_map',
   'upload_documents', 'upload_own_documents', 'approve_timesheets', 'submit_timesheets',
   'driver_portal', 'client_portal', 'manage_users', 'settings', 'override_locked_jobs',
-  'override_financial_records',
+  'override_financial_records', 'delete_jobs',
 ] as const;
 export type Ability = (typeof ABILITIES)[number];
 
 const STAFF_BASE: readonly Ability[] = ['dashboard', 'dispatch', 'manage_client_requests', 'view_reports', 'live_map', 'upload_documents', 'approve_timesheets'];
 
 export const ROLE_ABILITIES: Readonly<Record<VeloceRole, readonly Ability[]>> = {
-  super_admin: [...STAFF_BASE, 'manage_users', 'settings', 'override_locked_jobs', 'override_financial_records'],
-  admin: [...STAFF_BASE, 'manage_users', 'settings'],
+  super_admin: [...STAFF_BASE, 'manage_users', 'settings', 'override_locked_jobs', 'override_financial_records', 'delete_jobs'],
+  admin: [...STAFF_BASE, 'manage_users', 'settings', 'delete_jobs'],
   dispatcher: [...STAFF_BASE],
   driver: ['dashboard', 'upload_own_documents', 'submit_timesheets', 'driver_portal'],
   client: ['dashboard', 'client_portal'],
