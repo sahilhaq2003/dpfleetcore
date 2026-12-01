@@ -7,6 +7,7 @@ import { prisma } from '../config/prisma.ts';
 import { env } from '../config/env.ts';
 import { verifyAccessToken } from '../utils/jwt.ts';
 import { sendEmail } from './email.ts';
+import { isStartReminderDue, jobStartUtcMs } from '../domain/dispatch/startReminder.ts';
 
 const require = createRequire(import.meta.url);
 const webpush = require('web-push') as typeof WebPushLib;
@@ -413,13 +414,16 @@ export function startNotificationScheduler(): void {
 
   const checkUpcomingTrips = async () => {
     try {
-      const now = new Date();
-      const todayStr = now.toISOString().slice(0, 10);
-      const dayStart = new Date(`${todayStr}T00:00:00.000Z`);
-      const dayEnd = new Date(`${todayStr}T23:59:59.999Z`);
+      // Each job's start time is local to the job's own time zone, so compare real instants (UTC),
+      // never the server clock's hours. Look at yesterday→tomorrow (UTC dates) to cover every zone.
+      const nowMs = Date.now();
+      const dayMs = 86_400_000;
       const upcomingJobs = await prisma.job.findMany({
         where: {
-          serviceDate: { gte: dayStart, lte: dayEnd },
+          serviceDate: {
+            gte: new Date(`${new Date(nowMs - dayMs).toISOString().slice(0, 10)}T00:00:00.000Z`),
+            lte: new Date(`${new Date(nowMs + dayMs).toISOString().slice(0, 10)}T00:00:00.000Z`),
+          },
           status: { in: ['ASSIGNED', 'ACCEPTED'] },
           assignedDriverId: { not: null },
           startTime: { not: null },
@@ -429,22 +433,20 @@ export function startNotificationScheduler(): void {
           companyId: true,
           jobNumber: true,
           title: true,
+          serviceDate: true,
           startTime: true,
+          timeZone: true,
           location: true,
           assignedDriverId: true,
         },
-        take: 100,
+        take: 500,
       });
 
-      const nowMinutes = now.getHours() * 60 + now.getMinutes();
       for (const job of upcomingJobs) {
         if (!job.startTime || !job.assignedDriverId || !job.companyId) continue;
-        const parts = job.startTime.split(':').map(Number);
-        const hh = parts[0];
-        const mm = parts[1];
-        if (hh === undefined || mm === undefined || !Number.isFinite(hh) || !Number.isFinite(mm)) continue;
-        const diff = hh * 60 + mm - nowMinutes;
-        if (diff < 5 || diff > 60) continue;
+        const startMs = jobStartUtcMs(job.serviceDate.toISOString().slice(0, 10), job.startTime, job.timeZone || 'America/Toronto');
+        if (startMs === null || !isStartReminderDue(startMs, nowMs)) continue;
+        const minutesLeft = Math.max(1, Math.round((startMs - nowMs) / 60_000));
 
         const alreadySent = await prisma.notification.findFirst({
           where: {
@@ -460,8 +462,8 @@ export function startNotificationScheduler(): void {
           eventType: 'JOB_STARTING_SOON',
           entityType: 'Job',
           entityId: job.id,
-          title: `Trip Starting Soon · ${job.jobNumber}`,
-          body: `${job.title || job.jobNumber} starts at ${job.startTime}${job.location ? ` (${job.location})` : ''}.`,
+          title: `Job starts in ${minutesLeft} min · ${job.jobNumber}`,
+          body: `${job.title || job.jobNumber} starts at ${job.startTime}${job.location ? ` · ${job.location}` : ''}. Tap Start Driving when you leave.`,
           priority: 'high',
           category: 'dispatch',
           actions: [
@@ -482,9 +484,11 @@ export function startNotificationScheduler(): void {
     }
   };
 
+  // Check every minute so the reminder lands close to JOB_START_REMINDER_LEAD_MIN before the start.
+  void checkUpcomingTrips();
   setInterval(() => {
     void checkUpcomingTrips();
-  }, 5 * 60_000);
+  }, 60_000);
 
   // Automatically remove notifications older than 7 days on startup and every hour
   void pruneExpiredNotifications();
