@@ -1833,45 +1833,104 @@ export function LiveMapPage() {
     const g = window.google.maps;
     const origin = { lat: selectedLive.latitude, lng: selectedLive.longitude };
     setRouteNote(null);
-    new g.DirectionsService().route(
-      { origin, destination, travelMode: g.TravelMode.DRIVING },
+
+    const formatKm = (meters: number) => `${(meters / 1000).toFixed(meters < 10_000 ? 1 : 0)} km`;
+    const formatMinutes = (ms: number) => {
+      const min = Math.max(1, Math.round(ms / 60_000));
+      return min < 60 ? `${min} min` : `${Math.floor(min / 60)} h ${String(min % 60).padStart(2, '0')}`;
+    };
+    const resetDrawnRoute = () => {
+      routeRenderer.current?.setMap(null);
+      routeRenderer.current = null;
+      routeFallbackLine.current?.setMap?.(null);
+      routeFallbackLine.current = null;
+    };
+
+    // 1) Routes API (Maps JS "routes" library, Route.computeRoutes) — the current Google API.
+    const viaRoutesApi = async (): Promise<boolean> => {
+      if (typeof g.importLibrary !== 'function') return false;
+      const { Route } = await g.importLibrary('routes');
+      if (!Route?.computeRoutes) return false;
+      const { routes } = await Route.computeRoutes({
+        origin,
+        destination,
+        travelMode: 'DRIVING',
+        fields: ['path', 'distanceMeters', 'durationMillis', 'localizedValues', 'viewport'],
+      });
+      const route = routes?.[0];
+      if (!route || lastRouteKey.current !== key) return Boolean(route);
+      resetDrawnRoute();
+      const polylines = route.createPolylines({
+        polylineOptions: { strokeColor: '#2563EB', strokeOpacity: 0.9, strokeWeight: 6 },
+      });
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
-      (result: any, status: string) => {
-        if (lastRouteKey.current !== key) return;
-        routeFallbackLine.current?.setMap(null);
-        routeFallbackLine.current = null;
-        if (status === 'OK' && result) {
-          if (!routeRenderer.current) {
+      polylines.forEach((line: any) => line.setMap(gMap.current));
+      // Keep a single handle that removes every polyline of this route.
+      routeFallbackLine.current = { setMap: (m: unknown) => polylines.forEach((line: { setMap: (x: unknown) => void }) => line.setMap(m)) };
+      if (route.viewport) gMap.current.fitBounds(route.viewport, 60);
+      else {
+        const bounds = new g.LatLngBounds();
+        bounds.extend(origin);
+        if (typeof destination !== 'string') bounds.extend(destination);
+        gMap.current.fitBounds(bounds, 60);
+      }
+      setRouteInfo({
+        distance: route.localizedValues?.distance ?? (route.distanceMeters != null ? formatKm(route.distanceMeters) : ''),
+        duration: route.localizedValues?.duration ?? (route.durationMillis != null ? formatMinutes(route.durationMillis) : ''),
+      });
+      return true;
+    };
+
+    // 2) Legacy Directions service — only works on projects that still have "Directions API (Legacy)".
+    const viaLegacyDirections = () => new Promise<boolean>((resolve) => {
+      try {
+        new g.DirectionsService().route(
+          { origin, destination, travelMode: g.TravelMode.DRIVING },
+          // eslint-disable-next-line @typescript-eslint/no-explicit-any
+          (result: any, status: string) => {
+            if (status !== 'OK' || !result) { resolve(false); return; }
+            if (lastRouteKey.current !== key) { resolve(true); return; }
+            resetDrawnRoute();
             routeRenderer.current = new g.DirectionsRenderer({
               map: gMap.current,
               suppressMarkers: true,
               polylineOptions: { strokeColor: '#2563EB', strokeOpacity: 0.9, strokeWeight: 6 },
             });
-          }
-          routeRenderer.current.setDirections(result);
-          const leg = result.routes?.[0]?.legs?.[0];
-          setRouteInfo(leg ? { distance: leg.distance?.text ?? '', duration: leg.duration?.text ?? '' } : null);
-          return;
-        }
-        // Directions unavailable (e.g. API not enabled): draw a straight dashed line so the admin still sees the link.
-        routeRenderer.current?.setMap(null);
-        routeRenderer.current = null;
-        setRouteInfo(null);
-        setRouteNote(fr ? 'Itinéraire routier indisponible — ligne directe affichée.' : 'Road directions unavailable — showing a straight line.');
-        if (typeof destination !== 'string') {
-          routeFallbackLine.current = new g.Polyline({
-            map: gMap.current,
-            path: [origin, destination],
-            strokeOpacity: 0,
-            icons: [{ icon: { path: 'M 0,-1 0,1', strokeOpacity: 0.9, strokeColor: '#2563EB', scale: 3 }, offset: '0', repeat: '14px' }],
-          });
-          const bounds = new g.LatLngBounds();
-          bounds.extend(origin);
-          bounds.extend(destination);
-          gMap.current.fitBounds(bounds, 60);
-        }
-      },
-    );
+            routeRenderer.current.setDirections(result);
+            const leg = result.routes?.[0]?.legs?.[0];
+            setRouteInfo(leg ? { distance: leg.distance?.text ?? '', duration: leg.duration?.text ?? '' } : null);
+            resolve(true);
+          },
+        );
+      } catch {
+        resolve(false);
+      }
+    });
+
+    // 3) Last resort: dashed straight line so the admin still sees truck → job site.
+    const drawStraightLine = () => {
+      resetDrawnRoute();
+      setRouteInfo(null);
+      setRouteNote(fr ? 'Itinéraire routier indisponible — ligne directe affichée.' : 'Road directions unavailable — showing a straight line.');
+      if (typeof destination === 'string') return;
+      routeFallbackLine.current = new g.Polyline({
+        map: gMap.current,
+        path: [origin, destination],
+        strokeOpacity: 0,
+        icons: [{ icon: { path: 'M 0,-1 0,1', strokeOpacity: 0.9, strokeColor: '#2563EB', scale: 3 }, offset: '0', repeat: '14px' }],
+      });
+      const bounds = new g.LatLngBounds();
+      bounds.extend(origin);
+      bounds.extend(destination);
+      gMap.current.fitBounds(bounds, 60);
+    };
+
+    void (async () => {
+      let drawn = false;
+      try { drawn = await viaRoutesApi(); } catch (err) { console.warn('[live-map] Routes API route failed', err); }
+      if (!drawn) drawn = await viaLegacyDirections();
+      if (!drawn && lastRouteKey.current === key) drawStraightLine();
+    })();
   }, [selectedVehicleId, selectedJob?.id, selectedLive?.latitude, selectedLive?.longitude, mapEngine]);
 
   function focusDriverOnMap(d: LiveDriverPin) {
