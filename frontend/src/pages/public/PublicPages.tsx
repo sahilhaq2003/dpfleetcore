@@ -30,6 +30,143 @@ import { apiFetch, ApiClientError } from '../../services/api/client.ts';
 import { useAuthStore, type AuthUser } from '../../stores/authStore.ts';
 import { InteractiveProductSimulation } from './InteractiveProductSimulation.tsx';
 
+// ── Shared public-site content (single source of truth for Landing / Why / Modules / How it works) ──
+// Plain business language that matches what the product does today. Keep FR and EN in sync.
+const PUBLIC_FEATURES = [
+  {
+    icon: CalendarRange,
+    en: 'Dispatch Board', fr: 'Tableau de répartition',
+    descEn: 'Plan every job by date, client, driver and truck — including overnight shifts. Double-bookings and trucks in the garage are blocked automatically, and deleted jobs can be restored for 30 days.',
+    descFr: 'Planifiez chaque travail par date, client, chauffeur et camion — y compris les quarts de nuit. Les doubles réservations et les camions au garage sont bloqués automatiquement, et les travaux supprimés se restaurent pendant 30 jours.',
+  },
+  {
+    icon: Smartphone,
+    en: 'Driver Mobile App', fr: 'Application mobile chauffeur',
+    descEn: 'Works on any phone, no app store needed. Drivers see their jobs, open directions in one tap, and move through On the way → Working → Done, with breaks timed automatically.',
+    descFr: 'Fonctionne sur tout téléphone, sans magasin d’applications. Le chauffeur voit ses travaux, ouvre l’itinéraire en un geste et passe de En route → Au travail → Terminé, avec des pauses chronométrées automatiquement.',
+  },
+  {
+    icon: FileCheck2,
+    en: 'Bills & Receipts', fr: 'Factures et reçus',
+    descEn: 'Job, fuel and toll (pont / péage) bills captured by photo or PDF, filed under each driver and job, with day-by-day totals, litres and amounts. Any edit after submission is flagged.',
+    descFr: 'Factures de travail, de carburant et de pont / péage saisies par photo ou PDF, classées par chauffeur et par travail, avec totaux par jour, litres et montants. Toute modification après envoi est signalée.',
+  },
+  {
+    icon: Clock,
+    en: 'Weekly Timesheets', fr: 'Feuilles de temps hebdomadaires',
+    descEn: 'Built from completed jobs using a transparent (End − Start) − Break formula. Drivers can attach a photo of their paper sheet; the office reviews, approves and marks each week paid.',
+    descFr: 'Générées à partir des travaux complétés selon la formule claire (Fin − Début) − Pause. Le chauffeur peut joindre une photo de sa feuille papier; le bureau révise, approuve et marque la semaine payée.',
+  },
+  {
+    icon: Wrench,
+    en: 'Fleet & Maintenance', fr: 'Flotte et entretien',
+    descEn: 'A complete truck register — 10 and 12-wheelers, semi 3 and 4-axle, flow boy. Booking a maintenance window puts the truck in the garage and keeps it off the schedule until the work is done.',
+    descFr: 'Un registre complet des camions — 10 et 12 roues, semi 3 et 4 essieux, flow boy. Une période d’entretien met le camion au garage et le retire de la répartition jusqu’à la fin des travaux.',
+  },
+  {
+    icon: MapPin,
+    en: 'Live Map', fr: 'Carte en direct',
+    descEn: 'See where your trucks are and which job sites are active, updated in real time from the drivers’ phones.',
+    descFr: 'Voyez où sont vos camions et quels chantiers sont actifs, mis à jour en temps réel depuis le téléphone des chauffeurs.',
+  },
+  {
+    icon: ShieldCheck,
+    en: 'Secure Documents', fr: 'Documents sécurisés',
+    descEn: 'Licences, permits, invoices and inspection reports filed by driver or by truck, with your own document types. Files are never exposed through public links.',
+    descFr: 'Permis, licences, factures et rapports d’inspection classés par chauffeur ou par camion, avec vos propres types de documents. Aucun fichier n’est accessible par lien public.',
+  },
+  {
+    icon: BarChart3,
+    en: 'Reports & Exports', fr: 'Rapports et exportations',
+    descEn: 'Pick a period and the sections you need — jobs, driver hours, truck usage, bills, maintenance, timesheets — then print a clean report or export to CSV for your accountant.',
+    descFr: 'Choisissez une période et les sections voulues — travaux, heures des chauffeurs, utilisation des camions, factures, entretien, feuilles de temps — puis imprimez un rapport clair ou exportez en CSV pour votre comptable.',
+  },
+  {
+    icon: Globe,
+    en: 'Bilingual, Private & Audited', fr: 'Bilingue, privé et audité',
+    descEn: 'French and English throughout. Each company works in its own private workspace with roles for owners, office staff, dispatchers and drivers — and every important change is recorded.',
+    descFr: 'Français et anglais partout. Chaque entreprise travaille dans son propre espace privé avec des rôles pour propriétaires, bureau, répartiteurs et chauffeurs — et chaque changement important est consigné.',
+  },
+] as const;
+
+const PUBLIC_ROLES = [
+  {
+    roleEn: 'Dispatchers', roleFr: 'Répartiteurs',
+    titleEn: 'Build the schedule with confidence', titleFr: 'Bâtissez l’horaire en toute confiance',
+    pointsEn: ['Filter jobs by date, truck, driver and client', 'Automatic warnings for double-bookings and trucks in maintenance', 'Truck type filled in from the vehicle — no re-typing'],
+    pointsFr: ['Filtrez les travaux par date, camion, chauffeur et client', 'Alertes automatiques pour doubles réservations et camions en entretien', 'Type de camion rempli selon le véhicule — rien à ressaisir'],
+  },
+  {
+    roleEn: 'Office & Payroll', roleFr: 'Bureau et paie',
+    titleEn: 'Every bill accounted for, every week', titleFr: 'Chaque facture comptabilisée, chaque semaine',
+    pointsEn: ['Bills organised by driver with daily totals', 'Weekly timesheets with paper-sheet photo proof', 'Paid / not-paid filters and accountant-ready CSV'],
+    pointsFr: ['Factures classées par chauffeur avec totaux quotidiens', 'Feuilles hebdomadaires avec photo de la feuille papier', 'Filtres payé / non payé et CSV prêt pour le comptable'],
+  },
+  {
+    roleEn: 'Drivers', roleFr: 'Chauffeurs',
+    titleEn: 'Simple enough to use from the cab', titleFr: 'Assez simple pour la cabine',
+    pointsEn: ['Three clear steps plus a Break button', 'One-tap Google Maps directions', 'Snap receipts and send the week from the phone'],
+    pointsFr: ['Trois étapes claires et un bouton Pause', 'Itinéraire Google Maps en un geste', 'Photographiez les reçus et envoyez la semaine du téléphone'],
+  },
+  {
+    roleEn: 'Owners & Management', roleFr: 'Propriétaires et direction',
+    titleEn: 'The full picture, whenever you need it', titleFr: 'Une vue complète, en tout temps',
+    pointsEn: ['Live map of trucks and job sites', 'Period reports you can print or export', 'Audit trail and a 30-day recycle bin for jobs'],
+    pointsFr: ['Carte en direct des camions et chantiers', 'Rapports par période à imprimer ou exporter', 'Journal d’audit et corbeille de 30 jours pour les travaux'],
+  },
+] as const;
+
+const PUBLIC_BEFORE = {
+  en: [
+    'Jobs planned on whiteboards, texts and phone calls',
+    'Fuel receipts and toll slips lost before billing day',
+    'Hours argued over at the end of every week',
+    'Trucks booked twice — or sent out while in the garage',
+    'Separate tools for dispatch, drivers and the office',
+  ],
+  fr: [
+    'Travaux planifiés sur tableau blanc, textos et appels',
+    'Reçus de carburant et de péage perdus avant la facturation',
+    'Heures contestées à la fin de chaque semaine',
+    'Camions réservés deux fois — ou envoyés pendant une réparation',
+    'Des outils séparés pour la répartition, les chauffeurs et le bureau',
+  ],
+};
+
+const PUBLIC_AFTER = {
+  en: [
+    'One dispatch board with automatic conflict checks',
+    'Every receipt photographed and filed under the right driver and job',
+    'Timesheets calculated from real job times, breaks included',
+    'Maintenance windows keep trucks off the schedule automatically',
+    'Dispatch, driver app, bills, payroll and reports in one place',
+  ],
+  fr: [
+    'Un seul tableau de répartition avec vérification automatique des conflits',
+    'Chaque reçu photographié et classé sous le bon chauffeur et le bon travail',
+    'Feuilles de temps calculées à partir des heures réelles, pauses comprises',
+    'Les périodes d’entretien retirent automatiquement les camions de l’horaire',
+    'Répartition, application chauffeur, factures, paie et rapports au même endroit',
+  ],
+};
+
+const PUBLIC_STEPS = {
+  en: [
+    { title: 'Request access', desc: 'Tell us about your company and fleet in a short online form.' },
+    { title: 'Verification & approval', desc: 'Confirm your email; our team reviews your request and approves your workspace.' },
+    { title: 'Activate your account', desc: 'Use your one-time activation link to set a secure password.' },
+    { title: 'Add your fleet & team', desc: 'Enter your trucks, clients and staff. Drivers get a mobile login right away.' },
+    { title: 'Go live', desc: 'Dispatch jobs, collect bills and timesheets, and track your fleet from day one.' },
+  ],
+  fr: [
+    { title: 'Demandez l’accès', desc: 'Présentez votre entreprise et votre flotte dans un court formulaire en ligne.' },
+    { title: 'Vérification et approbation', desc: 'Confirmez votre courriel; notre équipe examine la demande et approuve votre espace.' },
+    { title: 'Activez votre compte', desc: 'Utilisez votre lien d’activation unique pour créer un mot de passe sécurisé.' },
+    { title: 'Ajoutez flotte et équipe', desc: 'Entrez vos camions, clients et employés. Les chauffeurs reçoivent un accès mobile immédiat.' },
+    { title: 'Démarrez', desc: 'Répartissez les travaux, recueillez factures et feuilles de temps, et suivez votre flotte dès le premier jour.' },
+  ],
+};
+
 function PublicHeader({ floating = false }: { floating?: boolean }) {
   const { locale, setLocale } = useAuthStore();
   const { pathname } = useLocation();
@@ -178,7 +315,7 @@ export function PublicLayout() {
   }, [pathname]);
 
   return (
-    <div className="min-h-screen bg-[#0F172A]">
+    <div className="public-site min-h-screen bg-[#0F172A]">
       <PublicHeader floating />
       <AnimatePresence mode="wait">
         <motion.div
@@ -198,20 +335,49 @@ export function PublicLayout() {
 function PublicFooter() {
   const { locale } = useAuthStore();
   const isFr = locale === 'fr-CA';
+  const columns = [
+    {
+      title: isFr ? 'Produit' : 'Product',
+      links: [
+        { to: '/modules', label: isFr ? 'Fonctionnalités' : 'Features' },
+        { to: '/why-veloce', label: isFr ? 'Pourquoi DP FleetCore' : 'Why DP FleetCore' },
+        { to: '/how-it-works', label: isFr ? 'Démarrage' : 'Getting started' },
+      ],
+    },
+    {
+      title: isFr ? 'Compte' : 'Account',
+      links: [
+        { to: '/request-access', label: isFr ? 'Demander l’accès' : 'Request access' },
+        { to: '/application-status', label: isFr ? 'Suivre une demande' : 'Application status' },
+        { to: '/login', label: isFr ? 'Se connecter' : 'Sign in' },
+      ],
+    },
+  ];
   return (
-    <footer className="mt-auto border-t border-white/10 bg-[#0F172A] py-8 px-6 text-xs text-zinc-400">
-      <div className="max-w-7xl mx-auto flex flex-wrap items-center justify-between gap-4">
-        <div>
-          <span className="font-extrabold tracking-wider text-white">DP <span className="text-zinc-300">FLEETCORE</span></span> · © {new Date().getFullYear()} Dulan Progiciel (Pvt) Ltd · {isFr ? 'Système unifié de flotte et d’administration' : 'Unified Fleet & Office Operating System'}
+    <footer className="mt-auto border-t border-white/10 bg-[#0B1220] px-6 pt-12 pb-8 text-sm text-slate-400">
+      <div className="max-w-7xl mx-auto grid gap-10 sm:grid-cols-2 lg:grid-cols-4">
+        <div className="lg:col-span-2 space-y-3 max-w-sm">
+          <div className="font-extrabold tracking-wider text-white text-base">DP <span className="text-slate-300">FLEETCORE</span></div>
+          <p className="leading-relaxed">
+            {isFr
+              ? 'La plateforme bilingue de répartition et de gestion pour les transporteurs du Québec.'
+              : 'The bilingual dispatch and operations platform for Québec carriers.'}
+          </p>
         </div>
-        <div className="flex flex-wrap gap-4">
-          <Link to="/why-veloce" className="hover:text-white">{isFr ? 'Avantages' : 'Why DP FleetCore'}</Link>
-          <Link to="/modules" className="hover:text-white">{isFr ? 'Modules' : 'Modules'}</Link>
-          <Link to="/how-it-works" className="hover:text-white">{isFr ? 'Déploiement' : 'How It Works'}</Link>
-          <Link to="/request-access" className="hover:text-white">{isFr ? 'Demander l’accès' : 'Request Access'}</Link>
-          <Link to="/application-status" className="hover:text-white">{isFr ? 'Statut' : 'Status'}</Link>
-          <Link to="/login" className="hover:text-white">{isFr ? 'Connexion' : 'Login'}</Link>
-        </div>
+        {columns.map((col) => (
+          <div key={col.title} className="space-y-3">
+            <div className="text-xs font-bold uppercase tracking-[0.14em] text-white">{col.title}</div>
+            <ul className="space-y-2">
+              {col.links.map((l) => (
+                <li key={l.to}><Link to={l.to} className="hover:text-white transition-colors">{l.label}</Link></li>
+              ))}
+            </ul>
+          </div>
+        ))}
+      </div>
+      <div className="max-w-7xl mx-auto mt-10 pt-6 border-t border-white/10 flex flex-wrap items-center justify-between gap-3 text-xs">
+        <span>© {new Date().getFullYear()} Dulan Progiciel (Pvt) Ltd. {isFr ? 'Tous droits réservés.' : 'All rights reserved.'}</span>
+        <span>{isFr ? 'Disponible en français et en anglais' : 'Available in French and English'}</span>
       </div>
     </footer>
   );
@@ -230,10 +396,10 @@ function PublicCtaCard() {
     >
       <div className="space-y-1.5 text-center sm:text-left">
         <h3 className="text-xl sm:text-2xl font-bold">
-          {isFr ? 'Prêt à unifier votre répartition et votre administration ?' : 'Ready to unify your dispatch and back-office?'}
+          {isFr ? 'Prêt à simplifier vos opérations ?' : 'Ready to simplify your operations?'}
         </h3>
         <p className="text-xs sm:text-sm text-zinc-400">
-          {isFr ? 'Demandez l’accès à DP FleetCore (par Dulan Progiciel) pour obtenir votre espace entreprise isolé.' : 'Request access to DP FleetCore (by Dulan Progiciel) for your own approved, isolated workspace.'}
+          {isFr ? 'Demandez l’accès et notre équipe préparera votre espace DP FleetCore.' : 'Request access and our team will set up your DP FleetCore workspace.'}
         </p>
       </div>
       <div className="flex flex-wrap gap-3 shrink-0">
@@ -241,7 +407,7 @@ function PublicCtaCard() {
           {isFr ? 'Demander l’accès' : 'Get started'} <ArrowRight className="h-4 w-4" />
         </Link>
         <Link to="/application-status" className="px-5 py-3 rounded-xl border border-white/20 hover:bg-white/10 text-white text-xs font-semibold transition">
-          {isFr ? 'Suivre une demande' : 'Track Application'}
+          {isFr ? 'Suivre une demande' : 'Track an application'}
         </Link>
       </div>
     </motion.div>
@@ -253,100 +419,11 @@ export function LandingPage() {
   const { locale } = useAuthStore();
   const isFr = locale === 'fr-CA';
 
-  const features = [
-    { icon: CalendarRange, fr: 'Répartition en 11 états', en: '11-State Dispatch Board', descFr: 'Cycle complet de demandé à fermé, recherche rapide chauffeur/véhicule, blocage des conflits et contrôle de concurrence.', descEn: 'Full requested-to-closed lifecycle, searchable driver & vehicle selectors, overlap conflict blocks, and optimistic concurrency.' },
-    { icon: MessageSquareText, fr: 'Portail client & conversion 1 clic', en: 'Client Portal & 1-Click Job Conversion', descFr: 'Les clients soumettent leurs demandes dans un portail isolé; le répartiteur répond et convertit en travail VF-YYYYMMDD-XXXXXX.', descEn: 'Customers submit service requests in an isolated portal; dispatchers reply and convert to a VF-YYYYMMDD-XXXXXX job in one click.' },
-    { icon: Smartphone, fr: 'Portail mobile chauffeur (PWA)', en: 'Mobile-First Driver PWA', descFr: 'Interface cabine 390×844, progression ordonnée en 5 étapes, navigation Google Maps et soumission de reçus photo/PDF.', descEn: 'Cab-ready 390×844 interface with strict 5-step job progression, Google Maps navigation, and camera/PDF receipt uploads.' },
-    { icon: FileCheck2, fr: 'Factures Travaux, Essence & Autres', en: 'Job, Gas & Other Bills (Pont/Péage)', descFr: 'Files séparées pour travaux (heure/tonne/voyage), cartes carburant (litres/CAD) et péages avec approbation immuable.', descEn: 'Dedicated review queues for Job Bills (By Hour/Ton/A Voyage), Gas Bills (fuel cards & litres), and Other Bills (Pont/Péage).' },
-    { icon: Clock, fr: 'Feuilles de temps hebdomadaires', en: 'Exact Weekly Timesheets', descFr: 'Formule transparente (Fin − Début) − Pause sans déduction cachée, cycle de paie complet et cumul automatique des factures approuvées.', descEn: 'Transparent (End − Start) − Break math with zero hidden deductions, 8-state payroll review, and approved-bill rollups.' },
-    { icon: Fuel, fr: 'Opérations Neige Québec', en: 'Quebec Snow Operations', descFr: 'Suivi dédié des routes hivernales, épandage et déneigement liés aux travaux actifs et à votre flotte.', descEn: 'Dedicated winter snow-clearing and salting tracker linked directly to active dispatch jobs and trucks.' },
-    { icon: Wrench, fr: 'Entretien & fenêtres de blocage', en: 'Maintenance & Dispatch Locks', descFr: 'Planifiez les réparations avec fenêtre d’indisponibilité : le véhicule est automatiquement bloqué à la répartition jusqu’à complétion.', descEn: 'Schedule preventive or corrective maintenance windows that automatically block vehicle dispatch until marked complete.' },
-    { icon: MapPin, fr: 'Carte en direct & coffre documents', en: 'Live Operations Map & Private Vault', descFr: 'Carte MapLibre des chantiers actifs et camions en cour, plus stockage privé sans aucune URL publique (12 Mo max).', descEn: 'MapLibre live map plotting job destinations and idle yard trucks, plus private authenticated document storage (12 MB max).' },
-    { icon: BarChart3, fr: 'Rapports, CSV & 6 rôles RBAC', en: 'KPI Reports, CSV Exports & 6-Role RBAC', descFr: 'Indicateurs filtrés par dates, exports CSV sécurisés, vue impression, rôle lecture seule et surcharges auditées Super Admin.', descEn: 'Date-filtered KPI tiles, formula-safe Jobs & Bills CSV exports, print view, read-only Report Viewer, and Super Admin overrides.' },
-  ];
-
-  const roleCards = [
-    {
-      roleFr: 'Répartiteurs',
-      roleEn: 'Dispatchers',
-      titleFr: 'Assignez plus vite, sans double réservation',
-      titleEn: 'Dispatch faster with zero double-bookings',
-      pointsFr: ['Convertissez les demandes clients en travaux VF en 1 clic', 'Blocage automatique des chevauchements et véhicules en entretien', 'Sélecteurs avec recherche instantanée pour chauffeurs, camions et clients'],
-      pointsEn: ['Convert Client Portal requests into VF jobs in 1 click', 'Automatic blocks on overlapping shifts and maintenance windows', 'Instant search dropdowns for drivers, vehicles, and clients'],
-    },
-    {
-      roleFr: 'Administration & Paie',
-      roleEn: 'Admin & Back-Office',
-      titleFr: 'Factures vérifiées et paie hebdomadaire exacte',
-      titleEn: 'Verified bills and dispute-free weekly payroll',
-      pointsFr: ['Approuvez ou rejetez (avec motif) les factures Travaux, Essence et Pont/Péage', 'Feuilles hebdomadaires (Fin − Début) − Pause verrouillées après révision', 'Exports CSV Jobs & Factures prêts pour votre comptabilité'],
-      pointsEn: ['Approve or reject (with required reason) Job, Gas, and Pont/Péage bills', 'Exact (End − Start) − Break weekly timesheets locked on review', 'Accounting-ready Jobs CSV & Bills CSV downloads plus print views'],
-    },
-    {
-      roleFr: 'Chauffeurs (Mobile)',
-      roleEn: 'Drivers (Mobile PWA)',
-      titleFr: 'Une interface mobile conçue pour la cabine',
-      titleEn: 'A mobile experience built for the cab',
-      pointsFr: ['Bouton 56px guidé en 5 étapes : Accepter → En route → Arrivé → En cours → Terminé', 'Navigation Google Maps en 1 touche et puces Trajet / Travail', 'Capture photo/PDF des reçus et soumission de la semaine en un clic'],
-      pointsEn: ['56px guided 5-step flow: Accept → En route → Arrived → Working → Completed', 'One-tap Google Maps navigation plus live Travel / Work hour chips', 'Camera/PDF receipt uploads and tap-to-edit weekly timesheet submission'],
-    },
-    {
-      roleFr: 'Clients, Direction & Audit',
-      roleEn: 'Clients & Executives',
-      titleFr: 'Transparence client et gouvernance complète',
-      titleEn: 'Client self-service and full governance',
-      pointsFr: ['Portail Client isolé pour soumettre et suivre les demandes en direct', 'Rôle Report Viewer lecture seule (Rapports + Carte en direct uniquement)', 'Isolation stricte MySQL, hiérarchie 6 rôles et journal d’audit immuable'],
-      pointsEn: ['Isolated Client Portal to submit service requests and track live updates', 'Read-only Report Viewer role (Reports + Live Map only)', 'Strict MySQL tenant isolation, 6-role RBAC hierarchy, and immutable audit trail'],
-    },
-  ];
-
-  const beforeItems = isFr
-    ? [
-        'Demandes clients éparpillées par téléphone, textos et courriels',
-        'Reçus de carburant, péages et billets perdus avant la fin de semaine',
-        'Disputes sur les heures travaillées et déductions manuelles imprécises',
-        'Camions assignés par erreur pendant une réparation ou un double quart',
-        'Outils séparés pour la répartition, les chauffeurs et la comptabilité',
-      ]
-    : [
-        'Client service requests scattered across calls, texts, and emails',
-        'Lost fuel receipts, toll slips, and job tickets delaying weekly billing',
-        'Weekly timesheet disputes and manual spreadsheet recalculations',
-        'Trucks accidentally double-booked or dispatched during maintenance',
-        'Paying for separate dispatching tools and back-office admin software',
-      ];
-
-  const afterItems = isFr
-    ? [
-        'Portail Client dédié avec conversion en travail VF en un clic',
-        'Reçus photo/PDF privés (Job, Essence, Pont/Péage) et approbation immuable',
-        'Feuilles de temps exactes (Fin − Début) − Pause et cycle de paie complet',
-        'Blocage automatique des conflits d’horaire et fenêtres d’entretien',
-        'Une seule plateforme unifiée : Répartition, Chauffeurs, Carte, Neige et Rapports',
-      ]
-    : [
-        'Dedicated Client Portal with 1-click conversion into tracked VF jobs',
-        'Private Job, Gas & Pont/Péage receipt uploads with immutable approvals',
-        'Exact (End − Start) − Break weekly timesheets with 8-state payroll flow',
-        'Automatic schedule-overlap protection and maintenance-window locks',
-        'One unified OS: Dispatch, Driver PWA, Live Map, Snow Ops, and CSV Reports',
-      ];
-
-  const steps = isFr
-    ? [
-        'Soumettez votre demande d’accès entreprise en ligne',
-        'Vérifiez votre courriel et obtenez l’approbation Super Admin',
-        'Activez votre espace isolé avec mot de passe sécurisé',
-        'Ajoutez flotte, chauffeurs (avec accès mobile) et clients',
-        'Opérez répartition, portail client, factures, paie et rapports en direct',
-      ]
-    : [
-        'Submit your company access request online',
-        'Verify your email and receive Platform Super Admin approval',
-        'Activate your isolated company workspace with a secure password',
-        'Add your fleet, drivers (with instant mobile logins), and clients',
-        'Run dispatch, Client Portal, Driver PWA, bills, timesheets, and reports live',
-      ];
+  const features = PUBLIC_FEATURES;
+  const roleCards = PUBLIC_ROLES;
+  const beforeItems = isFr ? PUBLIC_BEFORE.fr : PUBLIC_BEFORE.en;
+  const afterItems = isFr ? PUBLIC_AFTER.fr : PUBLIC_AFTER.en;
+  const steps = (isFr ? PUBLIC_STEPS.fr : PUBLIC_STEPS.en).map((step) => step.title);
 
   return (
     <div className="min-h-screen flex flex-col bg-[#0F172A] text-white">
@@ -392,10 +469,10 @@ export function LandingPage() {
             className="text-4xl sm:text-6xl font-extrabold tracking-tight leading-[1.06]"
           >
             <span className="block text-white">
-              {isFr ? 'Un cœur. Contrôle total.' : 'One Core. Total Control.'}
+              {isFr ? 'Toute votre entreprise de camionnage.' : 'Your entire trucking operation.'}
             </span>
             <span className="block bg-gradient-to-r from-[#60A5FA] via-white to-[#F59E0B] bg-clip-text text-transparent">
-              {isFr ? 'Répartition & Administration Unifiées.' : 'Fleet Dispatching & Back-Office Unified.'}
+              {isFr ? 'Une seule plateforme.' : 'One platform.'}
             </span>
           </motion.h1>
 
@@ -406,8 +483,8 @@ export function LandingPage() {
             className="text-slate-300 text-base sm:text-lg max-w-2xl mx-auto leading-relaxed"
           >
             {isFr
-              ? 'Cessez de payer pour des outils de répartition et d’administration séparés. DP FleetCore par Dulan Progiciel connecte chauffeurs, répartiteurs et bureau sur une seule plateforme.'
-              : 'Stop paying for separate dispatching tools and office accounting/admin software. DP FleetCore connects your drivers, dispatchers, and back-office team on one single platform.'}
+              ? 'DP FleetCore réunit la répartition, l’application chauffeur, les factures, les feuilles de temps et l’entretien dans un seul système bilingue conçu pour les transporteurs du Québec.'
+              : 'DP FleetCore brings dispatch, the driver app, bills, timesheets and maintenance together in one bilingual system built for Québec carriers.'}
           </motion.p>
 
           {/* High-Contrast Hero CTAs */}
@@ -418,18 +495,17 @@ export function LandingPage() {
             className="flex flex-col sm:flex-row flex-wrap items-center justify-center gap-3 pt-2 max-w-md sm:max-w-none mx-auto"
           >
             <Link
-              to="/login"
-              className="w-full sm:w-auto justify-center px-6 py-3 rounded-xl bg-white hover:bg-slate-100 text-[#0F172A] font-bold text-sm flex items-center gap-2 shadow-lg transition hover:-translate-y-0.5"
-            >
-              <span>{isFr ? 'Connexion' : 'Sign In'}</span>
-              <ArrowRight className="h-4 w-4" />
-            </Link>
-            <Link
               to="/request-access"
               className="w-full sm:w-auto justify-center group px-6 py-3 rounded-xl bg-[#F59E0B] hover:bg-[#D97706] text-[#0F172A] font-bold text-sm flex items-center gap-2 shadow-lg transition hover:-translate-y-0.5"
             >
-              <span>{isFr ? 'Demander l’accès entreprise' : 'Request Company Access'}</span>
+              <span>{isFr ? 'Demander l’accès' : 'Request access'}</span>
               <ArrowRight className="h-4 w-4 transition-transform group-hover:translate-x-0.5" />
+            </Link>
+            <Link
+              to="/login"
+              className="w-full sm:w-auto justify-center px-6 py-3 rounded-xl border border-white/25 bg-white/5 hover:bg-white/10 text-white font-semibold text-sm flex items-center gap-2 transition hover:-translate-y-0.5"
+            >
+              <span>{isFr ? 'Se connecter' : 'Sign in'}</span>
             </Link>
           </motion.div>
 
@@ -440,9 +516,9 @@ export function LandingPage() {
             transition={{ duration: 0.5, delay: 0.28 }}
             className="flex flex-wrap items-center justify-center gap-x-6 gap-y-2 pt-2 text-xs text-slate-300"
           >
-            <span className="inline-flex items-center gap-1.5"><Check className="h-3.5 w-3.5 text-[#F59E0B]" /> {isFr ? 'Onboarding guidé' : 'Guided onboarding'}</span>
-            <span className="inline-flex items-center gap-1.5"><ShieldCheck className="h-3.5 w-3.5 text-[#F59E0B]" /> {isFr ? 'Espace entreprise dédié' : 'Dedicated company workspace'}</span>
-            <span className="inline-flex items-center gap-1.5"><Cloud className="h-3.5 w-3.5 text-[#F59E0B]" /> {isFr ? 'Répartition & bureau unifiés' : 'Dispatch & back-office unified'}</span>
+            <span className="inline-flex items-center gap-1.5"><Globe className="h-3.5 w-3.5 text-[#F59E0B]" /> {isFr ? 'Français et anglais' : 'French & English'}</span>
+            <span className="inline-flex items-center gap-1.5"><ShieldCheck className="h-3.5 w-3.5 text-[#F59E0B]" /> {isFr ? 'Espace privé pour votre entreprise' : 'Private workspace for your company'}</span>
+            <span className="inline-flex items-center gap-1.5"><Smartphone className="h-3.5 w-3.5 text-[#F59E0B]" /> {isFr ? 'Fonctionne sur tout téléphone' : 'Works on any phone'}</span>
           </motion.div>
         </section>
 
@@ -467,8 +543,8 @@ export function LandingPage() {
                 {[
                   { icon: CalendarRange, label: isFr ? 'Répartition' : 'Dispatch' },
                   { icon: Truck, label: isFr ? 'Camions' : 'Trucks' },
-                  { icon: FileCheck2, label: isFr ? 'Billets' : 'Tickets' },
-                  { icon: Wrench, label: 'Garage' },
+                  { icon: FileCheck2, label: isFr ? 'Factures' : 'Bills' },
+                  { icon: Wrench, label: isFr ? 'Entretien' : 'Maintenance' },
                 ].map((m) => (
                   <div key={m.label} className="px-2.5 py-1 text-[11px] text-zinc-400 flex items-center gap-2">
                     <m.icon className="h-3.5 w-3.5" />
@@ -485,7 +561,7 @@ export function LandingPage() {
                       {isFr ? 'Centre de contrôle de votre flotte' : 'Your Fleet Operations Command Centre'}
                     </div>
                     <div className="text-[11px] text-zinc-500">
-                      {isFr ? 'Chaque entreprise dispose de son propre espace isolé dans MySQL.' : 'Every approved carrier operates in its own isolated workspace.'}
+                      {isFr ? 'Chaque transporteur travaille dans son propre espace privé.' : 'Every carrier works in its own private workspace.'}
                     </div>
                   </div>
                   <div className="flex items-center gap-2 text-[11px]">
@@ -500,10 +576,10 @@ export function LandingPage() {
 
                 <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
                   {[
-                    { icon: Truck, dark: true, title: isFr ? 'Flotte isolée' : 'Tenant Fleet', val: isFr ? 'Temps réel' : 'Live Status', sub: isFr ? 'Dispo · Assigné · Garage' : 'Avail · Assigned · Garage' },
-                    { icon: CalendarRange, dark: false, title: isFr ? 'Répartition' : 'Dispatch Board', val: isFr ? 'Multi-camions' : 'Multi-Truck', sub: isFr ? 'Conflits & alertes' : 'Conflict safeguards' },
-                    { icon: FileCheck2, dark: true, title: isFr ? 'Billets & OCR' : 'Job Tickets', val: isFr ? 'Vérifiés' : 'Verified Only', sub: isFr ? 'Export XLSX & CSV' : 'XLSX & CSV exports' },
-                    { icon: Smartphone, dark: false, title: isFr ? 'App Chauffeur' : 'Driver PWA', val: isFr ? 'Hors ligne' : 'Offline Ready', sub: isFr ? 'Chrono & GPS autorisé' : 'Live timers & GPS' },
+                    { icon: Truck, dark: true, title: isFr ? 'Flotte' : 'Fleet', val: isFr ? 'Statut en direct' : 'Live status', sub: isFr ? 'Dispo · Assigné · Garage' : 'Available · Assigned · Garage' },
+                    { icon: CalendarRange, dark: false, title: isFr ? 'Répartition' : 'Dispatch', val: isFr ? 'Sans conflit' : 'Conflict-free', sub: isFr ? 'Quarts de nuit inclus' : 'Overnight shifts included' },
+                    { icon: FileCheck2, dark: true, title: isFr ? 'Factures' : 'Bills', val: isFr ? 'Par chauffeur' : 'By driver', sub: isFr ? 'Travail · Carburant · Péage' : 'Job · Fuel · Toll' },
+                    { icon: Smartphone, dark: false, title: isFr ? 'App chauffeur' : 'Driver app', val: isFr ? 'Pause et GPS' : 'Breaks & GPS', sub: isFr ? 'Heures calculées automatiquement' : 'Hours calculated automatically' },
                   ].map((c) => (
                     <div key={c.title} className="rounded-xl border border-zinc-200 p-3 flex items-start gap-2.5 bg-zinc-50/70">
                       <div className={`h-8 w-8 rounded-lg flex items-center justify-center shrink-0 ${c.dark ? 'bg-[#0F172A] text-white' : 'bg-white border border-zinc-300 text-zinc-800'}`}>
@@ -531,11 +607,14 @@ export function LandingPage() {
         <div className="max-w-6xl mx-auto space-y-12">
           <div className="text-center max-w-2xl mx-auto space-y-2">
             <div className="text-[11px] font-bold uppercase tracking-[0.16em] text-zinc-500">
-              {isFr ? 'Pourquoi choisir DP FleetCore' : 'Why Carriers Switch'}
+              {isFr ? 'Pourquoi DP FleetCore' : 'Why DP FleetCore'}
             </div>
-            <h2 className="text-2xl sm:text-3xl font-extrabold tracking-tight">
-              {isFr ? 'Passez du chaos papier à une opération maîtrisée' : 'Move from paper friction to disciplined operations'}
+            <h2 className="text-2xl sm:text-4xl font-extrabold tracking-tight">
+              {isFr ? 'Moins de paperasse. Plus de contrôle.' : 'Less paperwork. More control.'}
             </h2>
+            <p className="text-sm text-zinc-500">
+              {isFr ? 'Remplacez les appels, textos et tableurs par un seul système que toute l’équipe utilise.' : 'Replace phone calls, texts and spreadsheets with one system your whole team uses.'}
+            </p>
           </div>
 
           <div className="grid md:grid-cols-2 gap-6">
@@ -572,8 +651,8 @@ export function LandingPage() {
 
           {/* Built for Every Role */}
           <div className="space-y-6 pt-4">
-            <h3 className="text-xl font-bold text-center">
-              {isFr ? 'Conçu pour chaque rôle de votre entreprise' : 'Designed for Every Team in Your Company'}
+            <h3 className="text-xl sm:text-2xl font-bold text-center">
+              {isFr ? 'Conçu pour chaque membre de votre équipe' : 'Built for everyone on your team'}
             </h3>
             <div className="grid sm:grid-cols-2 lg:grid-cols-4 gap-4">
               {roleCards.map((r) => (
@@ -602,10 +681,10 @@ export function LandingPage() {
         <div className="max-w-7xl mx-auto space-y-10">
           <div className="text-center max-w-2xl mx-auto space-y-2">
             <div className="text-[11px] font-bold uppercase tracking-[0.16em] text-zinc-500">
-              {isFr ? 'Suite complète' : 'Complete Operations Suite'}
+              {isFr ? 'Fonctionnalités' : 'Features'}
             </div>
-            <h2 className="text-2xl sm:text-3xl font-extrabold tracking-tight">
-              {isFr ? 'Tout ce qu’il faut pour opérer votre flotte' : 'Everything You Need to Run a Modern Carrier'}
+            <h2 className="text-2xl sm:text-4xl font-extrabold tracking-tight">
+              {isFr ? 'Tout ce qu’il faut pour gérer votre flotte' : 'Everything you need to run your fleet'}
             </h2>
           </div>
           <div className="grid sm:grid-cols-2 lg:grid-cols-3 gap-5">
@@ -635,10 +714,10 @@ export function LandingPage() {
         <div className="max-w-5xl mx-auto space-y-12">
           <div className="text-center space-y-2">
             <div className="text-[11px] font-bold uppercase tracking-[0.16em] text-zinc-500">
-              {isFr ? 'Déploiement maîtrisé' : 'Controlled Onboarding'}
+              {isFr ? 'Démarrage' : 'Getting started'}
             </div>
-            <h2 className="text-2xl sm:text-3xl font-extrabold tracking-tight">
-              {isFr ? 'Comment démarrer en 5 étapes' : 'How to Get Started in 5 Steps'}
+            <h2 className="text-2xl sm:text-4xl font-extrabold tracking-tight">
+              {isFr ? 'Opérationnel en cinq étapes' : 'Up and running in five steps'}
             </h2>
           </div>
 
@@ -667,87 +746,24 @@ export function WhyVelocePage() {
   const { locale } = useAuthStore();
   const isFr = locale === 'fr-CA';
 
-  const beforeItems = isFr
-    ? [
-        'Demandes clients éparpillées par téléphone, textos et courriels',
-        'Reçus de carburant, péages et billets perdus avant la fin de semaine',
-        'Disputes sur les heures travaillées et déductions manuelles imprécises',
-        'Camions assignés par erreur pendant une réparation ou un double quart',
-        'Outils séparés pour la répartition, les chauffeurs et la comptabilité',
-      ]
-    : [
-        'Client service requests scattered across calls, texts, and emails',
-        'Lost fuel receipts, toll slips, and job tickets delaying weekly billing',
-        'Weekly timesheet disputes and manual spreadsheet recalculations',
-        'Trucks accidentally double-booked or dispatched during maintenance',
-        'Paying for separate dispatching tools and back-office admin software',
-      ];
-
-  const afterItems = isFr
-    ? [
-        'Portail Client dédié avec conversion en travail VF en un clic',
-        'Reçus photo/PDF privés (Job, Essence, Pont/Péage) et approbation immuable',
-        'Feuilles de temps exactes (Fin − Début) − Pause et cycle de paie complet',
-        'Blocage automatique des conflits d’horaire et fenêtres d’entretien',
-        'Une seule plateforme unifiée : Répartition, Chauffeurs, Carte, Neige et Rapports',
-      ]
-    : [
-        'Dedicated Client Portal with 1-click conversion into tracked VF jobs',
-        'Private Job, Gas & Pont/Péage receipt uploads with immutable approvals',
-        'Exact (End − Start) − Break weekly timesheets with 8-state payroll flow',
-        'Automatic schedule-overlap protection and maintenance-window locks',
-        'One unified OS: Dispatch, Driver PWA, Live Map, Snow Ops, and CSV Reports',
-      ];
-
-  const roleCards = [
-    {
-      roleFr: 'Répartiteurs',
-      roleEn: 'Dispatchers',
-      titleFr: 'Assignez plus vite, sans double réservation',
-      titleEn: 'Dispatch faster with zero double-bookings',
-      pointsFr: ['Convertissez les demandes clients en travaux VF en 1 clic', 'Blocage automatique des chevauchements et véhicules en entretien', 'Sélecteurs avec recherche instantanée pour chauffeurs, camions et clients'],
-      pointsEn: ['Convert Client Portal requests into VF jobs in 1 click', 'Automatic blocks on overlapping shifts and maintenance windows', 'Instant search dropdowns for drivers, vehicles, and clients'],
-    },
-    {
-      roleFr: 'Administration & Paie',
-      roleEn: 'Admin & Back-Office',
-      titleFr: 'Factures vérifiées et paie hebdomadaire exacte',
-      titleEn: 'Verified bills and dispute-free weekly payroll',
-      pointsFr: ['Approuvez ou rejetez (avec motif) les factures Travaux, Essence et Pont/Péage', 'Feuilles hebdomadaires (Fin − Début) − Pause verrouillées après révision', 'Exports CSV Jobs & Factures prêts pour votre comptabilité'],
-      pointsEn: ['Approve or reject (with required reason) Job, Gas, and Pont/Péage bills', 'Exact (End − Start) − Break weekly timesheets locked on review', 'Accounting-ready Jobs CSV & Bills CSV downloads plus print views'],
-    },
-    {
-      roleFr: 'Chauffeurs (Mobile)',
-      roleEn: 'Drivers (Mobile PWA)',
-      titleFr: 'Une interface mobile conçue pour la cabine',
-      titleEn: 'A mobile experience built for the cab',
-      pointsFr: ['Bouton 56px guidé en 5 étapes : Accepter → En route → Arrivé → En cours → Terminé', 'Navigation Google Maps en 1 touche et puces Trajet / Travail', 'Capture photo/PDF des reçus et soumission de la semaine en un clic'],
-      pointsEn: ['56px guided 5-step flow: Accept → En route → Arrived → Working → Completed', 'One-tap Google Maps navigation plus live Travel / Work hour chips', 'Camera/PDF receipt uploads and tap-to-edit weekly timesheet submission'],
-    },
-    {
-      roleFr: 'Clients, Direction & Audit',
-      roleEn: 'Clients & Executives',
-      titleFr: 'Transparence client et gouvernance complète',
-      titleEn: 'Client self-service and full governance',
-      pointsFr: ['Portail Client isolé pour soumettre et suivre les demandes en direct', 'Rôle Report Viewer lecture seule (Rapports + Carte en direct uniquement)', 'Isolation stricte MySQL, hiérarchie 6 rôles et journal d’audit immuable'],
-      pointsEn: ['Isolated Client Portal to submit service requests and track live updates', 'Read-only Report Viewer role (Reports + Live Map only)', 'Strict MySQL tenant isolation, 6-role RBAC hierarchy, and immutable audit trail'],
-    },
-  ];
+  const beforeItems = isFr ? PUBLIC_BEFORE.fr : PUBLIC_BEFORE.en;
+  const afterItems = isFr ? PUBLIC_AFTER.fr : PUBLIC_AFTER.en;
+  const roleCards = PUBLIC_ROLES;
 
   return (
     <div className="min-h-screen flex flex-col bg-white text-zinc-800">
       <section className="bg-[#0F172A] text-white pt-32 pb-16 px-6 border-b border-white/10">
         <div className="max-w-5xl mx-auto text-center space-y-4">
           <div className="text-[11px] font-bold uppercase tracking-[0.16em] text-zinc-400">
-            {isFr ? 'Pourquoi choisir DP FleetCore' : 'Why Carriers Switch'}
+            {isFr ? 'Pourquoi DP FleetCore' : 'Why DP FleetCore'}
           </div>
           <h1 className="text-3xl sm:text-5xl font-extrabold tracking-tight">
-            {isFr ? 'Passez du chaos papier à une opération maîtrisée' : 'Move from paper friction to disciplined operations'}
+            {isFr ? 'Moins de paperasse. Plus de contrôle.' : 'Less paperwork. More control.'}
           </h1>
           <p className="text-sm sm:text-base text-zinc-400 max-w-2xl mx-auto">
             {isFr
-              ? 'Découvrez comment répartiteurs, chauffeurs, clients et administrateurs remplacent les outils dispersés par une seule plateforme isolée.'
-              : 'See how dispatchers, drivers, clients, and back-office administrators replace fragmented tools with one isolated operating system.'}
+              ? 'Voyez comment répartiteurs, chauffeurs, bureau et direction remplacent les outils dispersés par un seul système partagé.'
+              : 'See how dispatchers, drivers, office staff and owners replace scattered tools with one shared system.'}
           </p>
         </div>
       </section>
@@ -787,7 +803,7 @@ export function WhyVelocePage() {
 
         <div className="space-y-6">
           <h2 className="text-2xl font-extrabold text-center">
-            {isFr ? 'Conçu pour chaque rôle de votre entreprise' : 'Designed for Every Team in Your Company'}
+            {isFr ? 'Conçu pour chaque membre de votre équipe' : 'Built for everyone on your team'}
           </h2>
           <div className="grid sm:grid-cols-2 lg:grid-cols-4 gap-4">
             {roleCards.map((r, i) => (
@@ -830,32 +846,22 @@ export function ModulesPage() {
   const { locale } = useAuthStore();
   const isFr = locale === 'fr-CA';
 
-  const features = [
-    { icon: CalendarRange, fr: 'Répartition en 11 états', en: '11-State Dispatch Board', descFr: 'Cycle complet de demandé à fermé, recherche rapide chauffeur/véhicule, blocage des conflits et contrôle de concurrence.', descEn: 'Full requested-to-closed lifecycle, searchable driver & vehicle selectors, overlap conflict blocks, and optimistic concurrency.' },
-    { icon: MessageSquareText, fr: 'Portail client & conversion 1 clic', en: 'Client Portal & 1-Click Job Conversion', descFr: 'Les clients soumettent leurs demandes dans un portail isolé; le répartiteur répond et convertit en travail VF-YYYYMMDD-XXXXXX.', descEn: 'Customers submit service requests in an isolated portal; dispatchers reply and convert to a VF-YYYYMMDD-XXXXXX job in one click.' },
-    { icon: Smartphone, fr: 'Portail mobile chauffeur (PWA)', en: 'Mobile-First Driver PWA', descFr: 'Interface cabine 390×844, progression ordonnée en 5 étapes, navigation Google Maps et soumission de reçus photo/PDF.', descEn: 'Cab-ready 390×844 interface with strict 5-step job progression, Google Maps navigation, and camera/PDF receipt uploads.' },
-    { icon: FileCheck2, fr: 'Factures Travaux, Essence & Autres', en: 'Job, Gas & Other Bills (Pont/Péage)', descFr: 'Files séparées pour travaux (heure/tonne/voyage), cartes carburant (litres/CAD) et péages avec approbation immuable.', descEn: 'Dedicated review queues for Job Bills (By Hour/Ton/A Voyage), Gas Bills (fuel cards & litres), and Other Bills (Pont/Péage).' },
-    { icon: Clock, fr: 'Feuilles de temps hebdomadaires', en: 'Exact Weekly Timesheets', descFr: 'Formule transparente (Fin − Début) − Pause sans déduction cachée, cycle de paie complet et cumul automatique des factures approuvées.', descEn: 'Transparent (End − Start) − Break math with zero hidden deductions, 8-state payroll review, and approved-bill rollups.' },
-    { icon: Fuel, fr: 'Opérations Neige Québec', en: 'Quebec Snow Operations', descFr: 'Suivi dédié des routes hivernales, épandage et déneigement liés aux travaux actifs et à votre flotte.', descEn: 'Dedicated winter snow-clearing and salting tracker linked directly to active dispatch jobs and trucks.' },
-    { icon: Wrench, fr: 'Entretien & fenêtres de blocage', en: 'Maintenance & Dispatch Locks', descFr: 'Planifiez les réparations avec fenêtre d’indisponibilité : le véhicule est automatiquement bloqué à la répartition jusqu’à complétion.', descEn: 'Schedule preventive or corrective maintenance windows that automatically block vehicle dispatch until marked complete.' },
-    { icon: MapPin, fr: 'Carte en direct & coffre documents', en: 'Live Operations Map & Private Vault', descFr: 'Carte MapLibre des chantiers actifs et camions en cour, plus stockage privé sans aucune URL publique (12 Mo max).', descEn: 'MapLibre live map plotting job destinations and idle yard trucks, plus private authenticated document storage (12 MB max).' },
-    { icon: BarChart3, fr: 'Rapports, CSV & 6 rôles RBAC', en: 'KPI Reports, CSV Exports & 6-Role RBAC', descFr: 'Indicateurs filtrés par dates, exports CSV sécurisés, vue impression, rôle lecture seule et surcharges auditées Super Admin.', descEn: 'Date-filtered KPI tiles, formula-safe Jobs & Bills CSV exports, print view, read-only Report Viewer, and Super Admin overrides.' },
-  ];
+  const features = PUBLIC_FEATURES;
 
   return (
     <div className="min-h-screen flex flex-col bg-zinc-50 text-zinc-800">
       <section className="bg-[#0F172A] text-white pt-32 pb-16 px-6 border-b border-white/10">
         <div className="max-w-5xl mx-auto text-center space-y-4">
           <div className="text-[11px] font-bold uppercase tracking-[0.16em] text-zinc-400">
-            {isFr ? 'Suite complète' : 'Complete Operations Suite'}
+            {isFr ? 'Fonctionnalités' : 'Features'}
           </div>
           <h1 className="text-3xl sm:text-5xl font-extrabold tracking-tight">
-            {isFr ? '9 modules intégrés pour gérer votre flotte' : '9 Integrated Modules for Modern Trucking'}
+            {isFr ? 'Tout ce qu’il faut pour gérer votre flotte' : 'Everything you need to run your fleet'}
           </h1>
           <p className="text-sm sm:text-base text-zinc-400 max-w-2xl mx-auto">
             {isFr
-              ? 'Chaque module est connecté à votre espace entreprise isolé dans MySQL 8 — avec sécurité RBAC serveur et zéro outil dispersé.'
-              : 'Every module shares your isolated company MySQL 8 workspace — with server-enforced 6-role RBAC and zero fragmented tools.'}
+              ? 'Chaque module partage les mêmes données : un travail planifié alimente l’application chauffeur, les factures, la feuille de temps et les rapports.'
+              : 'Every module shares the same data: a job you schedule flows through to the driver app, bills, timesheets and reports.'}
           </p>
         </div>
       </section>
@@ -894,36 +900,22 @@ export function HowItWorksPage() {
   const { locale } = useAuthStore();
   const isFr = locale === 'fr-CA';
 
-  const steps = isFr
-    ? [
-        { title: 'Demande d’accès entreprise', desc: 'Remplissez le formulaire public avec les informations de votre flotte et votre administrateur principal.' },
-        { title: 'Vérification & approbation plateforme', desc: 'Vérifiez votre courriel; notre administrateur plateforme examine et approuve votre espace dédié.' },
-        { title: 'Activation sécurisée du compte', desc: 'Utilisez votre lien d’activation à usage unique pour créer votre mot de passe et accéder à votre espace.' },
-        { title: 'Configuration flotte & équipe', desc: 'Ajoutez vos camions, clients, répartiteurs, lecteurs de rapports et chauffeurs (avec accès mobile instantané).' },
-        { title: 'Opérations en direct', desc: 'Gérez le portail client, la répartition en 11 états, les reçus photo/PDF, les feuilles hebdomadaires, la carte en direct et les exports CSV.' },
-      ]
-    : [
-        { title: 'Submit Company Access Request', desc: 'Complete the public access request with your company details, fleet profile, and proposed Company Owner.' },
-        { title: 'Email Verification & Platform Review', desc: 'Verify your email address; our Platform Super Administrator reviews and approves your isolated workspace.' },
-        { title: 'Secure Single-Use Activation', desc: 'Receive your one-time activation link, set a strong password, and enter your dedicated tenant URL.' },
-        { title: 'Guided Fleet & Team Setup', desc: 'Add trucks, clients, dispatchers, report viewers, and drivers (with instant Mobile PWA credentials).' },
-        { title: 'Run Live Operations', desc: 'Operate Client Portal requests, 11-state dispatch, Driver PWA, bills, weekly timesheets, Live Map, and formula-safe CSV exports.' },
-      ];
+  const steps = isFr ? PUBLIC_STEPS.fr : PUBLIC_STEPS.en;
 
   return (
     <div className="min-h-screen flex flex-col bg-white text-zinc-800">
       <section className="bg-[#0F172A] text-white pt-32 pb-16 px-6 border-b border-white/10">
         <div className="max-w-5xl mx-auto text-center space-y-4">
           <div className="text-[11px] font-bold uppercase tracking-[0.16em] text-zinc-400">
-            {isFr ? 'Déploiement maîtrisé' : 'Controlled Onboarding'}
+            {isFr ? 'Démarrage' : 'Getting started'}
           </div>
           <h1 className="text-3xl sm:text-5xl font-extrabold tracking-tight">
-            {isFr ? 'Comment démarrer en 5 étapes' : 'How to Get Started in 5 Steps'}
+            {isFr ? 'Opérationnel en cinq étapes' : 'Up and running in five steps'}
           </h1>
           <p className="text-sm sm:text-base text-zinc-400 max-w-2xl mx-auto">
             {isFr
-              ? 'Chaque entreprise est vérifiée avant l’accès afin de garantir la sécurité, l’isolation des données et un démarrage structuré.'
-              : 'Every carrier is reviewed before activation so your workspace launches with strict tenant isolation and clean configuration.'}
+              ? 'Chaque entreprise est vérifiée avant l’activation : vos données restent privées et votre espace démarre proprement configuré.'
+              : 'Every company is reviewed before activation, so your data stays private and your workspace starts cleanly set up.'}
           </p>
         </div>
       </section>
@@ -953,12 +945,12 @@ export function HowItWorksPage() {
 
         <div className="rounded-2xl border border-zinc-200 bg-white p-6 space-y-3">
           <div className="text-xs font-bold uppercase tracking-wider text-zinc-500">
-            {isFr ? 'Cycle opérationnel quotidien intégré' : 'Integrated Daily Operations Loop'}
+            {isFr ? 'Une journée type avec DP FleetCore' : 'A typical day with DP FleetCore'}
           </div>
           <div className="grid sm:grid-cols-5 gap-2.5 text-xs">
             {(isFr
-              ? ['1. Portail Client', '2. Dispatch 11 états', '3. Mobile 5 étapes', '4. Factures & Paie', '5. Carte & CSV']
-              : ['1. Client Portal', '2. 11-State Dispatch', '3. 5-Step Driver PWA', '4. Bills & Payroll', '5. Live Map & CSV']
+              ? ['1. Planifier les travaux', '2. Le chauffeur exécute', '3. Reçus et heures', '4. Révision et paie', '5. Rapports']
+              : ['1. Schedule jobs', '2. Drivers on the road', '3. Receipts & hours', '4. Review & payroll', '5. Reports']
             ).map((stage) => (
               <div key={stage} className="rounded-xl bg-zinc-50 border border-zinc-200 px-3 py-2.5 font-semibold text-zinc-800 text-center">
                 {stage}

@@ -31,34 +31,34 @@ export function InteractiveProductSimulation() {
     {
       id: 'client-request',
       icon: ClipboardList,
-      label: isFr ? '1. Demande → Travail' : '1. Client Request → Job',
+      label: isFr ? '1. Nouveau travail' : '1. New Job',
       caption: isFr
-        ? 'Le client soumet sa demande dans le portail isolé; le répartiteur la convertit en travail VF-YYYYMMDD-XXXXXX en un clic.'
-        : 'Clients submit requests in their isolated portal; dispatchers review and convert to a VF-YYYYMMDD-XXXXXX job in one click.',
+        ? 'Un client appelle ou écrit : le bureau saisit le travail une seule fois — client, chantier, type de camion et heures.'
+        : 'A customer calls or emails: the office enters the job once — client, site, truck type and hours.',
     },
     {
       id: 'dispatch',
       icon: CalendarRange,
-      label: isFr ? '2. Répartition (11 états)' : '2. Dispatch Board',
+      label: isFr ? '2. Répartition' : '2. Dispatch',
       caption: isFr
-        ? 'Assignation recherchable par chauffeur et véhicule, blocage automatique des conflits d’horaire et fenêtres d’entretien.'
-        : 'Searchable driver & vehicle assignment with automatic schedule conflict checks and maintenance-window locks.',
+        ? 'Assignez un chauffeur et un camion; les doubles réservations et les camions en entretien sont bloqués automatiquement.'
+        : 'Assign a driver and truck; double-bookings and trucks in maintenance are blocked automatically.',
     },
     {
       id: 'driver',
       icon: Smartphone,
-      label: isFr ? '3. Portail Chauffeur' : '3. Driver Mobile PWA',
+      label: isFr ? '3. Application chauffeur' : '3. Driver App',
       caption: isFr
-        ? 'Progression stricte en 5 étapes, navigation Google Maps, factures Job / Essence / Pont-Péage et feuille hebdomadaire.'
-        : 'Strict 5-step job progression, Google Maps navigation, Job / Gas / Pont-Péage receipts, and weekly timesheets.',
+        ? 'En route → Au travail → Terminé, avec bouton Pause, itinéraire Google Maps et reçus photographiés sur place.'
+        : 'On the way → Working → Done, with a Break button, Google Maps directions and receipts photographed on site.',
     },
     {
       id: 'approve',
       icon: FileCheck2,
-      label: isFr ? '4. Paie, Carte & CSV' : '4. Approvals & Reports',
+      label: isFr ? '4. Paie et rapports' : '4. Payroll & Reports',
       caption: isFr
-        ? 'Approbation des factures, calcul exact (Fin − Début) − Pause, carte en direct et exports CSV sécurisés.'
-        : 'Approve bills, finalize exact (End − Start) − Break timesheets, monitor the Live Map, and export CSV reports.',
+        ? 'Factures classées par chauffeur, feuilles de temps (Fin − Début) − Pause, carte en direct et rapports par période.'
+        : 'Bills filed by driver, (End − Start) − Break timesheets, the live map and period reports.',
     },
   ];
 
@@ -89,12 +89,12 @@ export function InteractiveProductSimulation() {
         <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4">
           <div className="space-y-1.5">
             <h2 className="text-2xl sm:text-3xl font-extrabold tracking-tight text-[#0F172A]">
-              {isFr ? 'Voyez DP FleetCore en action' : 'Watch How DP FleetCore Works'}
+              {isFr ? 'Voyez DP FleetCore en action' : 'See DP FleetCore in action'}
             </h2>
             <p className="text-xs sm:text-sm text-zinc-600 max-w-2xl">
               {isFr
-                ? 'Du portail client jusqu’au tableau de répartition, l’application mobile chauffeur, la paie hebdomadaire et les rapports.'
-                : 'Follow the live DP FleetCore workflow from Client Portal request to 11-state dispatch, mobile driver delivery, bills, and weekly payroll.'}
+                ? 'Suivez un travail du premier appel jusqu’à la répartition, l’application chauffeur, la paie hebdomadaire et les rapports.'
+                : 'Follow one job from the first call through dispatch, the driver app, weekly payroll and reports.'}
             </p>
           </div>
 
@@ -177,10 +177,10 @@ export function InteractiveProductSimulation() {
                   <div className="md:col-span-5 rounded-2xl border border-zinc-200 bg-zinc-50 p-4 space-y-2.5">
                     <div className="flex items-center justify-between">
                       <span className="text-[11px] font-semibold uppercase tracking-wider text-zinc-500">
-                        {isFr ? 'Portail Client Isolé' : 'Isolated Client Portal'}
+                        {isFr ? 'Nouvelle demande' : 'New job request'}
                       </span>
                       <span className="px-2 py-0.5 rounded-full bg-blue-50 text-[#2563EB] text-[10px] font-semibold">
-                        NEW → REVIEWED
+                        {isFr ? 'SAISI' : 'ENTERED'}
                       </span>
                     </div>
                     <div className="rounded-xl bg-white border border-zinc-200 p-3.5 space-y-1.5 text-xs text-zinc-700">
@@ -194,7 +194,7 @@ export function InteractiveProductSimulation() {
                     </div>
                     <div className="flex items-center gap-1.5 text-[11px] text-zinc-500">
                       <CheckCircle2 className="h-3.5 w-3.5 text-emerald-600" />
-                      {isFr ? 'Réponse du répartiteur visible en direct par le client' : 'Dispatcher response visible live in client history'}
+                      {isFr ? 'Saisi une fois — partagé avec la répartition, le chauffeur et la facturation' : 'Entered once — shared with dispatch, the driver and billing'}
                     </div>
                   </div>
 
@@ -252,7 +252,7 @@ export function InteractiveProductSimulation() {
                 >
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <div className="text-xs font-bold text-zinc-900">
-                      {isFr ? 'Tableau de répartition · Cycle 11 états' : 'Dispatch Board · 11-State Lifecycle'}
+                      {isFr ? 'Tableau de répartition' : 'Dispatch Board'}
                     </div>
                     <div className="flex flex-wrap gap-1.5 text-[10px] font-semibold">
                       <span className="px-2 py-0.5 rounded-full bg-blue-50 text-[#2563EB] border border-blue-200">assigned</span>
@@ -323,12 +323,12 @@ export function InteractiveProductSimulation() {
                       </span>
                     </div>
 
-                    {/* 5-step progress strip */}
-                    <div className="grid grid-cols-5 gap-1 text-center">
-                      {['Accept', 'En route', 'Arrived', 'Working', 'Done'].map((st, idx) => (
+                    {/* 3-step progress strip (matches the driver app) */}
+                    <div className="grid grid-cols-3 gap-1 text-center">
+                      {(isFr ? ['En route', 'Au travail', 'Terminé'] : ['On the way', 'Working', 'Done']).map((st, idx) => (
                         <div key={st} className="space-y-1">
-                          <div className={`h-1.5 rounded-full ${idx < 4 ? 'bg-zinc-700' : 'bg-white/15'}`} />
-                          <div className={`text-[9px] font-semibold ${idx < 4 ? 'text-blue-200' : 'text-slate-400'}`}>{st}</div>
+                          <div className={`h-1.5 rounded-full ${idx < 2 ? 'bg-zinc-700' : 'bg-white/15'}`} />
+                          <div className={`text-[9px] font-semibold ${idx < 2 ? 'text-blue-200' : 'text-slate-400'}`}>{st}</div>
                         </div>
                       ))}
                     </div>
@@ -423,8 +423,8 @@ export function InteractiveProductSimulation() {
                       </div>
                       <p className="text-[11px] text-zinc-600 leading-relaxed">
                         {isFr
-                          ? 'Filtrez par dates, visualisez les chantiers actifs sur la carte MapLibre et téléchargez les fichiers CSV Jobs & Factures.'
-                          : 'Filter KPIs by date range, monitor active jobs & yard trucks on the MapLibre Live Map, and export formula-safe Jobs & Bills CSV.'}
+                          ? 'Choisissez une période, suivez camions et chantiers sur la carte en direct, puis imprimez ou exportez vos rapports en CSV.'
+                          : 'Pick a period, follow trucks and job sites on the live map, then print or export your reports to CSV.'}
                       </p>
                       <div className="flex gap-2">
                         <span className="px-2.5 py-1 rounded-lg bg-[#0F172A] text-white text-[10px] font-semibold">Jobs CSV</span>
