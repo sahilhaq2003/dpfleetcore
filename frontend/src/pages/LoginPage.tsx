@@ -19,6 +19,9 @@ import {
   KeyRound,
   ShieldCheck,
   RefreshCw,
+  FileSearch,
+  UserPlus,
+  ChevronRight,
 } from 'lucide-react';
 import { apiFetch, ApiClientError } from '../services/api/client.ts';
 import { useAuthStore, type AuthUser } from '../stores/authStore.ts';
@@ -800,17 +803,61 @@ export function LoginPage() {
           </div>
         </motion.div>
 
-        {/* Bottom Helpful Links */}
-        <div className="max-w-md w-full mx-auto flex flex-wrap items-center justify-between gap-2 text-xs text-zinc-500">
-          <Link to="/application-status" className="hover:text-zinc-900 font-medium">
-            {isFr ? 'Suivre une demande' : 'Track application'}
+        {/* Account options for companies that are not signed in yet */}
+        <div className="max-w-md w-full mx-auto space-y-3">
+          <div className="flex items-center gap-3 text-[11px] font-semibold uppercase tracking-[0.14em] text-zinc-400">
+            <span className="h-px flex-1 bg-zinc-200" />
+            {isFr ? 'Pas encore de compte ?' : 'New to DP FleetCore?'}
+            <span className="h-px flex-1 bg-zinc-200" />
+          </div>
+
+          <Link
+            to="/request-access"
+            className="group flex items-center gap-3.5 rounded-2xl bg-[#0F172A] hover:bg-[#1E293B] text-white px-4 py-3.5 shadow-md transition hover:-translate-y-0.5"
+          >
+            <span className="h-10 w-10 shrink-0 rounded-xl bg-[#F59E0B] text-[#0F172A] flex items-center justify-center">
+              <UserPlus className="h-5 w-5" />
+            </span>
+            <span className="min-w-0 flex-1 text-left">
+              <span className="block text-sm font-bold">{isFr ? 'Demander l’accès' : 'Request access'}</span>
+              <span className="block text-xs text-slate-300">
+                {isFr ? 'Ouvrez un espace DP FleetCore pour votre entreprise' : 'Open a DP FleetCore workspace for your company'}
+              </span>
+            </span>
+            <ArrowRight className="h-4 w-4 shrink-0 text-slate-300 transition-transform group-hover:translate-x-0.5" />
           </Link>
-          <Link to="/activate-account" className="hover:text-zinc-900 font-medium">
-            {isFr ? 'Activer un compte' : 'Activate account'}
-          </Link>
-          <Link to="/request-access" className="hover:text-zinc-900 font-semibold text-zinc-800">
-            {isFr ? 'Demander l’accès →' : 'Request access →'}
-          </Link>
+
+          <div className="grid grid-cols-2 gap-3">
+            {[
+              {
+                to: '/application-status',
+                icon: FileSearch,
+                title: isFr ? 'Suivre une demande' : 'Track application',
+                sub: isFr ? 'Voir le statut de votre demande' : 'Check your request status',
+              },
+              {
+                to: '/activate-account',
+                icon: KeyRound,
+                title: isFr ? 'Activer un compte' : 'Activate account',
+                sub: isFr ? 'Utiliser votre clé d’activation' : 'Use your activation key',
+              },
+            ].map((item) => (
+              <Link
+                key={item.to}
+                to={item.to}
+                className="group flex items-center gap-3 rounded-2xl border border-zinc-200 bg-white px-3.5 py-3 shadow-xs transition hover:border-[#2563EB]/40 hover:shadow-md hover:-translate-y-0.5"
+              >
+                <span className="h-9 w-9 shrink-0 rounded-xl bg-blue-50 text-[#2563EB] flex items-center justify-center">
+                  <item.icon className="h-4 w-4" />
+                </span>
+                <span className="min-w-0 flex-1">
+                  <span className="block text-xs font-bold text-zinc-900 leading-tight">{item.title}</span>
+                  <span className="block text-[11px] text-zinc-500 leading-snug">{item.sub}</span>
+                </span>
+                <ChevronRight className="h-4 w-4 shrink-0 text-zinc-300 transition group-hover:text-[#2563EB] group-hover:translate-x-0.5" />
+              </Link>
+            ))}
+          </div>
         </div>
       </div>
     </div>
