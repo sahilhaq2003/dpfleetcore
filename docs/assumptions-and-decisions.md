@@ -30,3 +30,11 @@ Nothing below is company policy. Each item is stored as a `system_settings` row 
 - Cross-border hosting and transfer assessment, if any provider is outside Quebec or Canada.
 - Approved retention periods for GPS, documents and logs.
 - **The platform is not a certified ELD or hours-of-service system. It claims no regulatory certification.**
+
+## DP FleetCore UPDATES (2026-12-01)
+- Overnight job: end ≤ start time means the job ends the next day (equal times rejected).
+- Semi sub-types: "Semi 3 Axle" (default) / "Semi 4 Axle" / "Flow Boy"; non-semi vehicles get truck type from the vehicle type.
+- Sidebar bill badges = bills submitted in the last 7 days per category; timesheet badge counts `submitted` weekly sheets.
+- Client filters = billing-notes presence + sort (name/jobs). Clients have no date/status fields to filter on.
+- Client Requests and Snow are hidden from routes and nav. Their code and APIs are kept so they can be turned back on.
+- Timesheet "paid" filter treats `paid` and `closed` as paid.

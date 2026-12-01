@@ -38,6 +38,17 @@ _Last updated: 2026-11-28 (session 2 — full-stack end-to-end backend + fronten
 | Reports & dashboard | Unit-safe totals ✔ | — | ✔ `/reports/overview` + `/dashboard` | ✔ Fleet Overview KPIs, Recharts, Fleet table, Reports page | Implemented |
 | Audit & search | Append-only design | ✔ | ✔ `writeAudit` on mutations, `/audit-logs`, `/search`, `/settings` | ✔ Ctrl+K Command Palette, Settings & Audit Trail page | Implemented |
 
+## DP FleetCore UPDATES — 2026-12-01
+All 17 items (U-01..U-17) are implemented. See docs/UPDATES-CHECKLIST.md.
+- Backend domain tests: 66 run, 64 pass, 2 fail. Both failures were already there at HEAD and come from earlier commits:
+  `driver owns accepted through completion` (db05ddd changed assigned→en_route) and `supports all production Google Maps coordinate patterns` (maps URL format change). The tests were not changed.
+- Backend tsc: 3 errors that were already there (scripts/seed-full-demo.ts null check, missing @types/nodemailer, avatar `req.file` typing).
+- Frontend typecheck + build: pass. Frontend unit tests: 1/1 pass.
+- OCR pytest: NOT run (pytest is not installed in local Python 3.14).
+- Not done: Playwright and UI screenshots (no running DB/app). DB migration still needs `npm run db:deploy`.
+### Resume here
+- Fix or update the 2 failing domain tests, install pytest and run the OCR tests, apply the migration, then do the visual check against docs/updates/image-notes.md.
+
 ## Next steps
 1. Add Vitest + Supertest API integration test suite against `veloce_fleet_test` and Playwright E2E tests (AT-01…AT-11).
 2. Wire BullMQ + Redis worker for asynchronous OCR calls to `backend/ocr-service` and optional Ollama enrichment once Docker/Ollama are running.

@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.5.0 — 2026-12-01 (DP FleetCore UPDATES U-01..U-17)
+### Added
+- Overnight jobs; semi truck sub-types (3 Axle / 4 Axle / Flow Boy); dispatch filters (date, truck, driver, client).
+- Driver Break / Resume (`on_break` status, break hours removed from work time); bill edit with audit + "edited" flag; bill list shows job and submit date; weekly timesheet proof photo/PDF.
+- Admin bills grouped by driver with filters and totals; timesheets grouped by driver with paid/date filters; client filters + sort; documents filed by driver/truck with custom types.
+- Maintenance "Other" requires a description; an open maintenance window marks the truck In Garage and blocks dispatch.
+- Reports show the applied period and generation time; printing hides the app chrome.
+### Changed
+- Client Requests and Snow hidden from navigation (code kept). Sidebar bill and timesheet badges now count the live tables.
+- Migration `20261201093000_operational_updates`.
+
 ## 0.4.0 — 2026-11-28 (session 2 — multi-tenant SaaS upgrade)
 ### Added
 - **Multi-Tenant Database & Non-Destructive Migration**: Added `Company`, `CompanyMembership`, `CompanyStatusHistory`, `CompanyEntitlement`, `CompanyOnboardingProgress`, `CompanySetting`, `CompanyApplication`, `ApplicationStatusHistory`, `ApplicationReviewNote`, `PlatformAuditLog`, `User.isPlatformAdmin`, and `companyId` tenant ownership across all operational tables (`20261128094000_multi_tenant_saas`). Created `backend/scripts/migrate-existing-to-tenant.ts` to backfill existing records into `veloce-transport` and bootstrap `superadmin@veloce.local`.
