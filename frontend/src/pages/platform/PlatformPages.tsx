@@ -1,3 +1,4 @@
+import { appConfirm, appPrompt } from '../../components/ui/AppDialog';
 import { useEffect, useState, type ReactNode } from 'react';
 import { useLocation, useNavigate } from 'react-router';
 import {
@@ -429,7 +430,13 @@ export function PlatformApplicationsPage() {
 
   async function approve() {
     if (!accessToken || !selected) return;
-    if (!window.confirm(isFr ? `Approuver ${selected.legalName} et provisionner son espace ?` : `Approve ${selected.legalName} and provision workspace?`)) return;
+    if (!(await appConfirm({
+      title: isFr ? 'Approuver la demande ?' : 'Approve application?',
+      message: isFr ? `Approuver ${selected.legalName} et provisionner son espace ?` : `Approve ${selected.legalName} and provision workspace?`,
+      tone: 'success',
+      confirmLabel: isFr ? 'Approuver' : 'Approve',
+      cancelLabel: isFr ? 'Annuler' : 'Cancel',
+    }))) return;
     setError(null);
     try {
       const res = await apiFetch<{ company: { slug: string }; activationToken?: string; activationLink?: string }>(
@@ -445,7 +452,13 @@ export function PlatformApplicationsPage() {
 
   async function reissueActivationKey() {
     if (!accessToken || !selected) return;
-    if (!window.confirm(isFr ? `Émettre une nouvelle clé d’activation pour ${selected.legalName} ? L’ancienne clé sera annulée.` : `Issue a new activation key for ${selected.legalName}? The previous key will be invalidated.`)) return;
+    if (!(await appConfirm({
+      title: isFr ? 'Nouvelle clé d’activation ?' : 'Issue a new activation key?',
+      message: isFr ? `Émettre une nouvelle clé d’activation pour ${selected.legalName} ? L’ancienne clé sera annulée.` : `Issue a new activation key for ${selected.legalName}? The previous key will be invalidated.`,
+      tone: 'warning',
+      confirmLabel: isFr ? 'Émettre' : 'Issue key',
+      cancelLabel: isFr ? 'Annuler' : 'Cancel',
+    }))) return;
     setError(null);
     try {
       const res = await apiFetch<{ company: { slug: string }; activationToken: string; activationLink: string }>(
@@ -460,7 +473,13 @@ export function PlatformApplicationsPage() {
 
   async function reject() {
     if (!accessToken || !selected) return;
-    const reason = window.prompt(isFr ? 'Raison du rejet :' : 'Rejection reason:');
+    const reason = await appPrompt({
+      title: isFr ? 'Rejeter la demande' : 'Reject application',
+      tone: 'danger',
+      confirmLabel: isFr ? 'Rejeter' : 'Reject',
+      cancelLabel: isFr ? 'Annuler' : 'Cancel',
+      input: { label: isFr ? 'Raison du rejet' : 'Rejection reason', required: true, minLength: 5, multiline: true },
+    });
     if (!reason || reason.length < 5) return;
     await apiFetch(`/api/v1/platform/applications/${selected.id}/reject`, {
       method: 'POST',
@@ -472,7 +491,13 @@ export function PlatformApplicationsPage() {
 
   async function requestInfo() {
     if (!accessToken || !selected) return;
-    const message = window.prompt(isFr ? 'Information supplémentaire requise :' : 'Additional information requested:');
+    const message = await appPrompt({
+      title: isFr ? 'Demander des informations' : 'Request information',
+      tone: 'primary',
+      confirmLabel: isFr ? 'Envoyer' : 'Send request',
+      cancelLabel: isFr ? 'Annuler' : 'Cancel',
+      input: { label: isFr ? 'Information supplémentaire requise' : 'Additional information requested', required: true, minLength: 5, multiline: true },
+    });
     if (!message || message.length < 5) return;
     await apiFetch(`/api/v1/platform/applications/${selected.id}/request-information`, {
       method: 'POST',
@@ -629,7 +654,13 @@ export function PlatformCompaniesPage() {
 
   async function action(id: string, kind: 'suspend' | 'reactivate') {
     if (!accessToken) return;
-    const reason = window.prompt(isFr ? 'Raison obligatoire :' : 'Mandatory reason:');
+    const reason = await appPrompt({
+      title: kind === 'suspend' ? (isFr ? 'Suspendre l’entreprise' : 'Suspend company') : (isFr ? 'Réactiver l’entreprise' : 'Reactivate company'),
+      tone: kind === 'suspend' ? 'danger' : 'success',
+      confirmLabel: kind === 'suspend' ? (isFr ? 'Suspendre' : 'Suspend') : (isFr ? 'Réactiver' : 'Reactivate'),
+      cancelLabel: isFr ? 'Annuler' : 'Cancel',
+      input: { label: isFr ? 'Raison' : 'Reason', required: true, minLength: 3, multiline: true },
+    });
     if (!reason || reason.length < 3) return;
     await apiFetch(`/api/v1/platform/companies/${id}/${kind}`, {
       method: 'POST',

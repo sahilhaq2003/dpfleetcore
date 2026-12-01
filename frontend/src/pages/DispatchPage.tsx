@@ -1,3 +1,4 @@
+import { appConfirm, appPrompt } from '../components/ui/AppDialog';
 import { useEffect, useState, type FormEvent } from 'react';
 import { useLocation } from 'react-router';
 import { SearchableSelect } from '../components/ui/WorkspacePrimitives.tsx';
@@ -358,7 +359,13 @@ export function DispatchPage() {
     const question = isFr
       ? `Supprimer définitivement ${job.jobNumber} ? Cette action est irréversible.`
       : `Permanently delete ${job.jobNumber}? This cannot be undone.`;
-    if (!window.confirm(question)) return;
+    if (!(await appConfirm({
+      title: isFr ? 'Supprimer définitivement ?' : 'Delete permanently?',
+      message: question,
+      tone: 'danger',
+      confirmLabel: isFr ? 'Supprimer définitivement' : 'Delete forever',
+      cancelLabel: isFr ? 'Annuler' : 'Cancel',
+    }))) return;
     try {
       await apiFetch(`/api/v1/jobs/${job.id}/permanent`, { method: 'DELETE', token: accessToken });
       notify(isFr ? 'Travail supprimé définitivement.' : 'Job permanently deleted.');
@@ -370,12 +377,16 @@ export function DispatchPage() {
 
   async function handleDeleteJob(job: JobItem) {
     if (!accessToken || !canDeleteJobs) return;
-    const reason = window.prompt(
-      isFr
-        ? `Déplacer ${job.jobNumber} vers la corbeille ? Il pourra être restauré pendant 30 jours.\nRaison (optionnelle) :`
-        : `Move ${job.jobNumber} to the Recycle Bin? It can be restored for 30 days.\nReason (optional):`,
-      '',
-    );
+    const reason = await appPrompt({
+      title: isFr ? `Supprimer ${job.jobNumber} ?` : `Delete ${job.jobNumber}?`,
+      message: isFr
+        ? 'Le travail sera déplacé vers la corbeille. Vous pourrez le restaurer pendant 30 jours.'
+        : 'The job will be moved to the Recycle Bin. You can restore it for 30 days.',
+      tone: 'danger',
+      confirmLabel: isFr ? 'Déplacer vers la corbeille' : 'Move to Recycle Bin',
+      cancelLabel: isFr ? 'Annuler' : 'Cancel',
+      input: { label: isFr ? 'Raison (optionnelle)' : 'Reason (optional)', placeholder: isFr ? 'ex. doublon' : 'e.g. duplicate' },
+    });
     if (reason === null) return;
     try {
       await apiFetch(`/api/v1/jobs/${job.id}`, {

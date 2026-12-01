@@ -1,3 +1,4 @@
+import { appConfirm } from './AppDialog';
 import {
   useEffect,
   useRef,
@@ -210,6 +211,7 @@ export function NotificationCenter({
 
   async function clearAllNotifications() {
     if (!accessToken || items.length === 0) return;
+    if (!(await appConfirm({ title: 'Clear all notifications?', message: 'All notifications will be removed.', tone: 'danger', confirmLabel: 'Clear all' }))) return;
     setItems([]);
     onUnreadChange?.(0);
     await apiFetch('/api/v1/notifications', { method: 'DELETE', token: accessToken }).catch(() => undefined);

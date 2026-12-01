@@ -1,3 +1,4 @@
+import { appPrompt } from '../components/ui/AppDialog';
 import { Fragment, useEffect, useRef, useState, type FormEvent } from 'react';
 import maplibregl from 'maplibre-gl';
 import 'maplibre-gl/dist/maplibre-gl.css';
@@ -988,7 +989,13 @@ export function WeeklyTimesheetsPage() {
   async function act(id: string, action: 'review' | 'adjust' | 'approve' | 'reject' | 'paid' | 'close' | 'reopen') {
     if (!accessToken) return;
     const needsNote = ['adjust', 'reject', 'reopen'].includes(action);
-    const notes = needsNote ? window.prompt(fr ? 'Notes / Raison obligatoire :' : 'Notes / Reason (required):') : null;
+    const notes = needsNote ? await appPrompt({
+      title: action === 'reject' ? (fr ? 'Rejeter la feuille de temps' : 'Reject timesheet') : action === 'reopen' ? (fr ? 'Rouvrir la feuille de temps' : 'Reopen timesheet') : (fr ? 'Ajuster la feuille de temps' : 'Adjust timesheet'),
+      tone: action === 'reject' ? 'danger' : 'warning',
+      confirmLabel: fr ? 'Confirmer' : 'Confirm',
+      cancelLabel: fr ? 'Annuler' : 'Cancel',
+      input: { label: fr ? 'Notes / raison' : 'Notes / reason', required: true, multiline: true },
+    }) : null;
     if (needsNote && !notes) return;
     try {
       await apiFetch(`/api/v1/weekly-timesheets/${id}/${action}`, {

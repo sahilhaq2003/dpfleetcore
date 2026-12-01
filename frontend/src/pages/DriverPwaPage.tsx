@@ -1,3 +1,4 @@
+import { appConfirm, appPrompt } from '../components/ui/AppDialog';
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { useNavigate } from 'react-router';
 import { AnimatePresence, motion } from 'framer-motion';
@@ -172,10 +173,14 @@ export function DriverPwaPage({ standalone = false }: { standalone?: boolean }) 
 
   async function triggerSos() {
     if (!accessToken || sosBusy) return;
-    const note = window.prompt(
-      isFr ? 'ALERTE SOS URGENCE — Ajoutez un détail (ex: panne, accident) :' : 'EMERGENCY SOS ALERT — Add details (e.g. breakdown, accident):',
-      isFr ? 'Assistance urgente demandée' : 'Urgent assistance needed',
-    );
+    const note = await appPrompt({
+      title: isFr ? 'Alerte SOS urgence' : 'Emergency SOS alert',
+      message: isFr ? 'Votre répartiteur sera averti immédiatement.' : 'Your dispatcher will be alerted immediately.',
+      tone: 'danger',
+      confirmLabel: isFr ? 'Envoyer le SOS' : 'Send SOS',
+      cancelLabel: isFr ? 'Annuler' : 'Cancel',
+      input: { label: isFr ? 'Détails (ex : panne, accident)' : 'Details (e.g. breakdown, accident)', multiline: true, defaultValue: isFr ? 'Assistance urgente demandée' : 'Urgent assistance needed' },
+    });
     if (note === null) return;
     setSosBusy(true);
     try {
@@ -439,7 +444,13 @@ export function DriverPwaPage({ standalone = false }: { standalone?: boolean }) 
   async function revertJob(job: DriverJob) {
     if (!accessToken || !job.prevDriverStatus) return;
     const label = prevLabel(job.prevDriverStatus);
-    if (!window.confirm(isFr ? `Revenir à l’étape « ${label} » ?` : `Go back to "${label}"?`)) return;
+    if (!(await appConfirm({
+      title: isFr ? `Revenir à « ${label} » ?` : `Go back to "${label}"?`,
+      message: isFr ? 'Le statut du travail reviendra à l’étape précédente.' : 'The job status will move back to the previous step.',
+      tone: 'warning',
+      confirmLabel: isFr ? 'Revenir' : 'Go back',
+      cancelLabel: isFr ? 'Annuler' : 'Cancel',
+    }))) return;
     setError(null);
     try {
       await apiFetch(`/api/v1/jobs/${job.id}/status`, {
@@ -530,6 +541,13 @@ export function DriverPwaPage({ standalone = false }: { standalone?: boolean }) 
 
   async function deleteBill(billId: string) {
     if (!accessToken || deletingBillId) return;
+    if (!(await appConfirm({
+      title: isFr ? 'Supprimer cette facture ?' : 'Delete this bill?',
+      message: isFr ? 'La facture et son reçu seront supprimés.' : 'The bill and its receipt will be removed.',
+      tone: 'danger',
+      confirmLabel: isFr ? 'Oui, supprimer' : 'Yes, delete',
+      cancelLabel: isFr ? 'Annuler' : 'Cancel',
+    }))) return;
     setDeletingBillId(billId);
     setError(null);
     try {

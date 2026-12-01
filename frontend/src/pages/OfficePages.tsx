@@ -1,3 +1,4 @@
+import { appPrompt } from '../components/ui/AppDialog';
 import { useEffect, useState, type FormEvent } from 'react';
 import { CheckCircle2, RotateCw, ZoomIn, ZoomOut, Download, Upload, Plus, Lock, Unlock } from 'lucide-react';
 import { apiFetch } from '../services/api/client.ts';
@@ -347,7 +348,13 @@ export function TimesheetsPage() {
     if (!accessToken) return;
     let reason = '';
     if (action === 'return' || action === 'reopen') {
-      reason = window.prompt(isFr ? 'Raison obligatoire :' : 'Mandatory reason:') ?? '';
+      reason = (await appPrompt({
+        title: action === 'return' ? (isFr ? 'Retourner la feuille de temps' : 'Return timesheet') : (isFr ? 'Rouvrir la feuille de temps' : 'Reopen timesheet'),
+        tone: 'warning',
+        confirmLabel: isFr ? 'Confirmer' : 'Confirm',
+        cancelLabel: isFr ? 'Annuler' : 'Cancel',
+        input: { label: isFr ? 'Raison' : 'Reason', required: true, multiline: true },
+      })) ?? '';
       if (!reason.trim()) return;
     }
     await apiFetch(`/api/v1/timesheets/${id}/${action}`, { method: 'POST', token: accessToken, body: JSON.stringify({ reason }) });
