@@ -895,7 +895,7 @@ operationsRouter.post('/bills', requireAuth, requireTenant, async (req, res, nex
       if (!driverId || !body.jobId) throw new AppError(403, 'DRIVER_JOB_REQUIRED', 'bill.driverJobRequired');
       const job = await prisma.job.findFirst({ where: { id: body.jobId, companyId: req.tenant!.companyId, assignedDriverId: driverId } });
       if (!job) throw new AppError(403, 'JOB_NOT_ASSIGNED', 'bill.jobNotAssigned');
-      if (!['ACCEPTED', 'EN_ROUTE', 'ARRIVED', 'WORKING', 'COMPLETED'].includes(job.status)) throw new AppError(409, 'JOB_NOT_BILLABLE', 'bill.jobNotBillable');
+      if (!['ACCEPTED', 'EN_ROUTE', 'ARRIVED', 'WORKING', 'ON_BREAK', 'COMPLETED'].includes(job.status)) throw new AppError(409, 'JOB_NOT_BILLABLE', 'bill.jobNotBillable');
       const billDate = new Date(`${body.billDate}T00:00:00.000Z`);
       if (billDate > new Date()) throw new AppError(409, 'FUTURE_BILL', 'bill.futureDate');
       const coveringWeek = await prisma.timesheet.findFirst({ where: { driverId, weekStart: { lte: billDate }, weekEnd: { gte: billDate } } });
@@ -1098,7 +1098,7 @@ operationsRouter.post('/live-map/ping', requireAuth, requireTenant, async (req, 
         where: {
           companyId,
           assignedDriverId: driverId,
-          status: { in: [AssignmentStatus.WORKING, AssignmentStatus.EN_ROUTE, AssignmentStatus.ARRIVED, AssignmentStatus.ACCEPTED, AssignmentStatus.ASSIGNED] },
+          status: { in: [AssignmentStatus.WORKING, AssignmentStatus.ON_BREAK, AssignmentStatus.EN_ROUTE, AssignmentStatus.ARRIVED, AssignmentStatus.ACCEPTED, AssignmentStatus.ASSIGNED] },
         },
         orderBy: { updatedAt: 'desc' },
         select: { id: true, assignedVehicleId: true },
@@ -1134,7 +1134,7 @@ operationsRouter.get('/live-map', requireAuth, requireTenant, requireAbility('li
     const since24h = new Date(Date.now() - 24 * 60 * 60 * 1000);
     const [jobs, yard, drivers, trucks, recentPings] = await Promise.all([
       prisma.job.findMany({
-        where: { companyId, status: { in: [AssignmentStatus.ASSIGNED, AssignmentStatus.ACCEPTED, AssignmentStatus.EN_ROUTE, AssignmentStatus.ARRIVED, AssignmentStatus.WORKING] } },
+        where: { companyId, status: { in: [AssignmentStatus.ASSIGNED, AssignmentStatus.ACCEPTED, AssignmentStatus.EN_ROUTE, AssignmentStatus.ARRIVED, AssignmentStatus.WORKING, AssignmentStatus.ON_BREAK] } },
         include: { client: { select: { id: true, name: true } } },
         orderBy: { status: 'asc' },
       }),
@@ -1366,7 +1366,7 @@ operationsRouter.get('/reports/analytics', requireAuth, requireTenant, requireAb
     const to = typeof req.query.to === 'string' && req.query.to ? req.query.to : undefined;
     const q = typeof req.query.q === 'string' && req.query.q ? req.query.q.trim() : undefined;
     const companyId = req.tenant!.companyId;
-    const isDate = (value: string | undefined): value is string => Boolean(value && /^d{4}-d{2}-d{2}$/.test(value));
+    const isDate = (value: string | undefined): value is string => Boolean(value && /^\d{4}-\d{2}-\d{2}$/.test(value));
     const fromDate = isDate(from) ? new Date(`${from}T00:00:00.000Z`) : undefined;
     const toDate = isDate(to) ? new Date(`${to}T23:59:59.999Z`) : undefined;
     const range = fromDate || toDate ? { ...(fromDate ? { gte: fromDate } : {}), ...(toDate ? { lte: toDate } : {}) } : undefined;

@@ -34,7 +34,7 @@ masterDataRouter.get('/clients', requireAuth, requireTenant, async (req, res, ne
       include: { _count: { select: { jobs: true, rates: true } } },
       orderBy: { name: 'asc' },
     });
-    const isDate = (value: unknown): value is string => typeof value === 'string' && /^d{4}-d{2}-d{2}$/.test(value);
+    const isDate = (value: unknown): value is string => typeof value === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(value);
     const jobsFrom = isDate(req.query.jobsFrom) ? new Date(`${req.query.jobsFrom}T00:00:00.000Z`) : null;
     const jobsTo = isDate(req.query.jobsTo) ? new Date(`${req.query.jobsTo}T00:00:00.000Z`) : null;
     const clientIds = items.map((item) => item.id);

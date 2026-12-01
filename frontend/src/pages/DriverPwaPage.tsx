@@ -302,7 +302,7 @@ export function DriverPwaPage({ standalone = false }: { standalone?: boolean }) 
       '';
     const activeJob =
       (jobIdOverride ? jobsRef.current.find((j) => j.id === jobIdOverride) : null) ??
-      jobsRef.current.find((j) => ['working', 'en_route', 'arrived', 'accepted', 'assigned'].includes(j.status));
+      jobsRef.current.find((j) => ['working', 'on_break', 'en_route', 'arrived', 'accepted', 'assigned'].includes(j.status));
     try {
       await fetch(`${apiBase}/api/v1/live-map/ping`, {
         method: 'POST',
@@ -381,7 +381,7 @@ export function DriverPwaPage({ standalone = false }: { standalone?: boolean }) 
       setJobs(jRes.items);
       setBills(bRes.items);
       setSheets(sRes.items);
-      const billable = jRes.items.find((j) => ['accepted', 'en_route', 'arrived', 'working', 'completed'].includes(j.status));
+      const billable = jRes.items.find((j) => ['accepted', 'en_route', 'arrived', 'working', 'on_break', 'completed'].includes(j.status));
       if (!billJobId && billable) setBillJobId(billable.id);
     } finally {
       if (!silent) setLoading(false);
@@ -730,7 +730,7 @@ export function DriverPwaPage({ standalone = false }: { standalone?: boolean }) 
       return bKey.localeCompare(aKey);
     });
 
-  const billableJobs = jobs.filter((j) => ['accepted', 'en_route', 'arrived', 'working', 'completed'].includes(j.status));
+  const billableJobs = jobs.filter((j) => ['accepted', 'en_route', 'arrived', 'working', 'on_break', 'completed'].includes(j.status));
   const activeCount = jobs.filter((j) => isActiveStatus(j.status)).length;
   const completedCount = jobs.filter((j) => isCompletedStatus(j.status)).length;
   const currentWeekHours = sheets[0] ? (sheets[0].totalNetWorkSec / 3600).toFixed(1) : '0.0';
@@ -908,7 +908,7 @@ export function DriverPwaPage({ standalone = false }: { standalone?: boolean }) 
 
               {filteredJobs.map((job) => {
                 const stepIdx = simpleStepIndex(job.status);
-                const canBill = ['accepted', 'en_route', 'arrived', 'working', 'completed'].includes(job.status);
+                const canBill = ['accepted', 'en_route', 'arrived', 'working', 'on_break', 'completed'].includes(job.status);
                 const mapsAppUrl = buildGoogleMapsDirectionsUrl(job.location, job.googleMapsUrl, job.navigationUrl);
                 return (
                   <div

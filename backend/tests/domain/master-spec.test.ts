@@ -27,7 +27,8 @@ describe('authoritative role model', () => {
 
 describe('authoritative job lifecycle', () => {
   test('driver owns accepted through completion in strict order', () => {
-    assert.equal(driverNextStatus('assigned'), 'accepted');
+    // 3-step driver flow (db05ddd): Assigned → On the Way → Working → Done; accepting is still allowed.
+    assert.equal(driverNextStatus('assigned'), 'en_route');
     assert.equal(transitionJob('assigned', 'accepted', 'driver').ok, true);
     assert.equal(transitionJob('accepted', 'en_route', 'staff').ok, false);
     assert.equal(transitionJob('accepted', 'arrived', 'driver').ok, false);
@@ -59,7 +60,9 @@ describe('destination map parsing', () => {
     assert.deepEqual(coordinatesFromGoogleMapsUrl('https://maps.google.com/@43.65,-79.38,15z'), { latitude: 43.65, longitude: -79.38 });
     assert.deepEqual(coordinatesFromGoogleMapsUrl('https://maps.google.com/?q=45.5017,-73.5673'), { latitude: 45.5017, longitude: -73.5673 });
     assert.deepEqual(coordinatesFromGoogleMapsUrl('https://maps.google.com/x!3d46.8139!4d-71.2080'), { latitude: 46.8139, longitude: -71.208 });
-    assert.match(mapsNavigationUrl('100 rue Principale, Montréal'), /query=100%20rue/);
+    // Opens Google Maps turn-by-turn directions (db05ddd).
+    assert.match(mapsNavigationUrl('100 rue Principale, Montréal'), /destination=100%20rue/);
+    assert.match(mapsNavigationUrl('100 rue Principale, Montréal'), /travelmode=driving/);
   });
 });
 
