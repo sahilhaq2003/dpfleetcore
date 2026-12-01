@@ -2,6 +2,7 @@
 
 ## 0.5.0 — 2026-12-01 (DP FleetCore UPDATES U-01..U-17)
 ### Added
+- Dispatch Board Recycle Bin: deleting a job moves it to a 30-day bin (restore or delete forever); expired jobs are purged automatically. Migration `20261201120000_job_recycle_bin`.
 - Overnight jobs; semi truck sub-types (3 Axle / 4 Axle / Flow Boy); dispatch filters (date, truck, driver, client).
 - Driver Break / Resume (`on_break` status, break hours removed from work time); bill edit with audit + "edited" flag; bill list shows job and submit date; weekly timesheet proof photo/PDF.
 - Admin bills grouped by driver with filters and totals; timesheets grouped by driver with paid/date filters; client filters + sort; documents filed by driver/truck with custom types.

@@ -13,6 +13,7 @@ import {
   ShieldAlert,
   History,
   Trash2,
+  RotateCcw,
   Search,
   X,
   Loader2,
@@ -88,6 +89,9 @@ export function DispatchPage() {
   const [jobTypeFilter, setJobTypeFilter] = useState('');
   const [searchQ, setSearchQ] = useState('');
   const [dateFilter, setDateFilter] = useState('');
+  const [recycleOpen, setRecycleOpen] = useState(false);
+  const [recycleItems, setRecycleItems] = useState<Array<JobItem & { deletedAt: string; deleteReason: string | null; daysLeft: number; client?: { name: string } | null }>>([]);
+  const [recycleLoading, setRecycleLoading] = useState(false);
   const [clientFilter, setClientFilter] = useState('');
   const [driverFilter, setDriverFilter] = useState('');
   const [vehicleFilter, setVehicleFilter] = useState('');
@@ -315,18 +319,63 @@ export function DispatchPage() {
     setTimeline(res.items);
   }
 
+  async function loadRecycleBin() {
+    if (!accessToken || !canOverride) return;
+    setRecycleLoading(true);
+    try {
+      const res = await apiFetch<{ items: typeof recycleItems }>('/api/v1/jobs-recycle-bin', { token: accessToken });
+      setRecycleItems(res.items);
+    } catch (err) {
+      setError(err instanceof ApiClientError ? `${err.code}: ${err.messageKey}` : 'Recycle bin unavailable');
+    } finally {
+      setRecycleLoading(false);
+    }
+  }
+
+  async function restoreJob(job: JobItem) {
+    if (!accessToken) return;
+    try {
+      await apiFetch(`/api/v1/jobs/${job.id}/restore`, { method: 'POST', token: accessToken });
+      notify(isFr ? `${job.jobNumber} restauré.` : `${job.jobNumber} restored.`);
+      await Promise.all([load(), loadRecycleBin()]);
+    } catch (err) {
+      setError(err instanceof ApiClientError ? `${err.code}: ${err.messageKey}` : 'Restore failed');
+    }
+  }
+
+  async function deleteJobForever(job: JobItem) {
+    if (!accessToken) return;
+    const question = isFr
+      ? `Supprimer définitivement ${job.jobNumber} ? Cette action est irréversible.`
+      : `Permanently delete ${job.jobNumber}? This cannot be undone.`;
+    if (!window.confirm(question)) return;
+    try {
+      await apiFetch(`/api/v1/jobs/${job.id}/permanent`, { method: 'DELETE', token: accessToken });
+      notify(isFr ? 'Travail supprimé définitivement.' : 'Job permanently deleted.');
+      await loadRecycleBin();
+    } catch (err) {
+      setError(err instanceof ApiClientError ? `${err.code}: ${err.messageKey}` : 'Delete failed');
+    }
+  }
+
   async function handleDeleteJob(job: JobItem) {
     if (!accessToken || !canOverride) return;
-    const reason = window.prompt(isFr ? 'Raison de suppression (audit) :' : 'Deletion reason (required for audit):');
-    if (!reason || reason.trim().length < 3) return;
+    const reason = window.prompt(
+      isFr
+        ? `Déplacer ${job.jobNumber} vers la corbeille ? Il pourra être restauré pendant 30 jours.\nRaison (optionnelle) :`
+        : `Move ${job.jobNumber} to the Recycle Bin? It can be restored for 30 days.\nReason (optional):`,
+      '',
+    );
+    if (reason === null) return;
     try {
       await apiFetch(`/api/v1/jobs/${job.id}`, {
         method: 'DELETE',
         token: accessToken,
-        body: JSON.stringify({ reason: reason.trim() }),
+        body: JSON.stringify({ reason: reason.trim() || undefined }),
       });
-      notify(isFr ? 'Travail supprimé.' : 'Job deleted.');
+      notify(isFr ? 'Travail déplacé vers la corbeille (30 jours).' : 'Job moved to the Recycle Bin (30 days).');
       await load();
+      if (recycleOpen) await loadRecycleBin();
     } catch (err) {
       setError(err instanceof ApiClientError ? `${err.code}: ${err.messageKey}` : 'Delete failed');
     }
@@ -486,7 +535,60 @@ export function DispatchPage() {
           {trucks.map((truck) => <option key={truck.id} value={truck.id}>{truck.unitNumber} ({truck.plate})</option>)}
         </select>
         <span className="text-[var(--text-muted)] ml-auto">{filtered.length} {isFr ? 'travaux' : 'jobs'}</span>
+        {canOverride && (
+          <button
+            type="button"
+            onClick={() => { const next = !recycleOpen; setRecycleOpen(next); if (next) void loadRecycleBin(); }}
+            className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border text-xs font-semibold cursor-pointer ${recycleOpen ? 'border-red-300 bg-red-50 text-red-700 dark:bg-red-950/30 dark:text-red-300' : 'border-[var(--border)] bg-[var(--surface)]'}`}
+          >
+            <Trash2 className="h-3.5 w-3.5" />
+            {isFr ? 'Corbeille' : 'Recycle Bin'}{recycleItems.length > 0 ? ` (${recycleItems.length})` : ''}
+          </button>
+        )}
       </div>
+
+      {recycleOpen && canOverride && (
+        <div className="rounded-2xl border border-red-200 dark:border-red-900/50 bg-[var(--surface)] p-4 text-xs space-y-3 shadow-2xs">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <h2 className="font-bold text-sm">{isFr ? 'Corbeille des travaux' : 'Job Recycle Bin'}</h2>
+              <p className="text-[var(--text-muted)]">{isFr ? 'Les travaux supprimés sont conservés 30 jours, puis supprimés automatiquement.' : 'Deleted jobs are kept for 30 days, then deleted automatically.'}</p>
+            </div>
+            <button type="button" onClick={() => setRecycleOpen(false)} className="p-1.5 rounded-lg hover:bg-[var(--bg)] cursor-pointer" aria-label={isFr ? 'Fermer' : 'Close'}><X className="h-4 w-4" /></button>
+          </div>
+          {recycleLoading ? (
+            <div className="flex items-center gap-2 text-[var(--text-muted)]"><Loader2 className="h-4 w-4 animate-spin" />{isFr ? 'Chargement…' : 'Loading…'}</div>
+          ) : recycleItems.length === 0 ? (
+            <div className="p-6 text-center text-[var(--text-muted)]">{isFr ? 'La corbeille est vide.' : 'The Recycle Bin is empty.'}</div>
+          ) : (
+            <div className="divide-y divide-[var(--border)] rounded-xl border border-[var(--border)]">
+              {recycleItems.map((job) => (
+                <div key={job.id} className="flex flex-wrap items-center justify-between gap-2 p-3">
+                  <div className="min-w-0">
+                    <div className="font-mono font-bold">{job.jobNumber}</div>
+                    <div>{job.title ?? job.jobType ?? '—'} · {job.client?.name ?? job.clientNameSnapshot ?? '—'} · {job.serviceDate.slice(0, 10)}</div>
+                    <div className="text-[10px] text-[var(--text-muted)]">
+                      {isFr ? 'Supprimé le' : 'Deleted'} {new Date(job.deletedAt).toLocaleString(isFr ? 'fr-CA' : 'en-CA')}
+                      {job.deleteReason ? ` · ${job.deleteReason}` : ''}
+                    </div>
+                  </div>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className={`px-2 py-0.5 rounded-full font-semibold ${job.daysLeft <= 3 ? 'bg-red-100 text-red-700' : 'bg-amber-100 text-amber-800'}`}>
+                      {isFr ? `${job.daysLeft} j restants` : `${job.daysLeft} day${job.daysLeft === 1 ? '' : 's'} left`}
+                    </span>
+                    <button type="button" onClick={() => void restoreJob(job)} className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white font-semibold cursor-pointer">
+                      <RotateCcw className="h-3.5 w-3.5" />{isFr ? 'Restaurer' : 'Restore'}
+                    </button>
+                    <button type="button" onClick={() => void deleteJobForever(job)} className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-red-300 text-red-700 hover:bg-red-50 font-semibold cursor-pointer">
+                      <Trash2 className="h-3.5 w-3.5" />{isFr ? 'Supprimer définitivement' : 'Delete forever'}
+                    </button>
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+      )}
 
       {toast && (
         <div className="rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-2.5 text-xs font-medium text-emerald-800">

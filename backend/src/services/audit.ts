@@ -4,7 +4,12 @@ import { ulid } from 'ulid';
 import { prisma } from '../config/prisma.ts';
 import { sha256Hex } from '../utils/jwt.ts';
 
-export type DbClient = PrismaClient | Prisma.TransactionClient;
+type CreateOnly<Args, Result> = { create(args: Args): PromiseLike<Result> };
+export type DbClient = {
+  auditLog: CreateOnly<Prisma.AuditLogCreateArgs, unknown>;
+  platformAuditLog: CreateOnly<Prisma.PlatformAuditLogCreateArgs, unknown>;
+  notification: CreateOnly<Prisma.NotificationCreateArgs, Prisma.NotificationGetPayload<object>>;
+};
 
 export interface AuditInput {
   req?: Request;

@@ -6,7 +6,8 @@ import { AssignmentStatus, Prisma } from '@prisma/client';
 import multer from 'multer';
 import { ulid } from 'ulid';
 import { z } from 'zod';
-import { prisma } from '../config/prisma.ts';
+import { JOB_RECYCLE_RETENTION_DAYS, prisma } from '../config/prisma.ts';
+import { recycleCutoff, recycleDaysLeft } from '../services/jobRecycleBin.ts';
 import { requireAbility, requireAuth, requireTenant } from '../middleware/auth.ts';
 import { AppError } from '../middleware/errorHandler.ts';
 import { canTransitionBill, canTransitionRequest, type BillStatus, type ClientRequestStatus } from '../domain/status/business.ts';
@@ -511,8 +512,54 @@ operationsRouter.get('/jobs/:id/details', requireAuth, requireTenant, async (req
   } catch (error) { next(error); }
 });
 
+// ── Job recycle bin: soft delete, restore, permanent delete (auto purge after 30 days) ──
 operationsRouter.delete('/jobs/:id', requireAuth, requireTenant, requireAbility('override_locked_jobs'), async (req, res, next) => {
-  try { const jobId = id.parse(req.params.id); const reason = z.string().min(3).max(1000).parse(req.body?.reason); const job = await prisma.job.findFirst({ where: { id: jobId, companyId: req.tenant!.companyId } }); if (!job) throw new AppError(404, 'JOB_NOT_FOUND', 'job.notFound'); await prisma.job.delete({ where: { id: jobId } }); await writeAudit({ req, action: 'JOB_DELETED', entityType: 'Job', entityId: jobId, previousValue: job, reason }); res.status(204).end(); } catch (error) { next(error); }
+  try {
+    const jobId = id.parse(req.params.id);
+    const reason = z.string().trim().max(1000).optional().parse(req.body?.reason) || null;
+    const job = await prisma.job.findFirst({ where: { id: jobId, companyId: req.tenant!.companyId } });
+    if (!job) throw new AppError(404, 'JOB_NOT_FOUND', 'job.notFound');
+    await prisma.job.update({ where: { id: jobId }, data: { deletedAt: new Date(), deletedById: req.principal!.userId ?? null, deleteReason: reason } });
+    await writeAudit({ req, action: 'JOB_MOVED_TO_RECYCLE_BIN', entityType: 'Job', entityId: jobId, previousValue: job, reason: reason ?? undefined });
+    res.status(204).end();
+  } catch (error) { next(error); }
+});
+
+operationsRouter.get('/jobs-recycle-bin', requireAuth, requireTenant, requireAbility('override_locked_jobs'), async (req, res, next) => {
+  try {
+    const items = await prisma.job.findMany({
+      where: { companyId: req.tenant!.companyId, deletedAt: { not: null, gte: recycleCutoff() } },
+      include: { client: true },
+      orderBy: { deletedAt: 'desc' },
+      take: 500,
+    });
+    res.json({
+      retentionDays: JOB_RECYCLE_RETENTION_DAYS,
+      items: items.map((job) => ({ ...job, status: toPublicJobStatus(job.status), daysLeft: recycleDaysLeft(job.deletedAt!) })),
+    });
+  } catch (error) { next(error); }
+});
+
+operationsRouter.post('/jobs/:id/restore', requireAuth, requireTenant, requireAbility('override_locked_jobs'), async (req, res, next) => {
+  try {
+    const jobId = id.parse(req.params.id);
+    const job = await prisma.job.findFirst({ where: { id: jobId, companyId: req.tenant!.companyId, deletedAt: { not: null } } });
+    if (!job) throw new AppError(404, 'JOB_NOT_FOUND', 'job.notFound');
+    const restored = await prisma.job.update({ where: { id: jobId }, data: { deletedAt: null, deletedById: null, deleteReason: null } });
+    await writeAudit({ req, action: 'JOB_RESTORED', entityType: 'Job', entityId: jobId, newValue: restored });
+    res.json({ ...restored, status: toPublicJobStatus(restored.status) });
+  } catch (error) { next(error); }
+});
+
+operationsRouter.delete('/jobs/:id/permanent', requireAuth, requireTenant, requireAbility('override_locked_jobs'), async (req, res, next) => {
+  try {
+    const jobId = id.parse(req.params.id);
+    const job = await prisma.job.findFirst({ where: { id: jobId, companyId: req.tenant!.companyId, deletedAt: { not: null } } });
+    if (!job) throw new AppError(404, 'JOB_NOT_FOUND', 'job.notFound');
+    await prisma.job.delete({ where: { id: jobId } });
+    await writeAudit({ req, action: 'JOB_DELETED_PERMANENTLY', entityType: 'Job', entityId: jobId, previousValue: job });
+    res.status(204).end();
+  } catch (error) { next(error); }
 });
 
 operationsRouter.get('/dispatch-board', requireAuth, requireTenant, requireAbility('dispatch'), async (req, res, next) => {

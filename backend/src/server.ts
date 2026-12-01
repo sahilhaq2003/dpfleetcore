@@ -3,6 +3,7 @@ import { Server as SocketIOServer } from 'socket.io';
 import { createApp } from './app.ts';
 import { corsOrigins, env } from './config/env.ts';
 import { registerNotificationSocket, startNotificationScheduler } from './services/notifications.ts';
+import { startJobRecycleBinPurge } from './services/jobRecycleBin.ts';
 
 const app = createApp();
 const httpServer = createServer(app);
@@ -16,6 +17,7 @@ export const io = new SocketIOServer(httpServer, {
 
 registerNotificationSocket(io);
 startNotificationScheduler();
+startJobRecycleBinPurge();
 
 io.on('connection', (socket) => {
   socket.emit('connected', { serverTime: new Date().toISOString() });
