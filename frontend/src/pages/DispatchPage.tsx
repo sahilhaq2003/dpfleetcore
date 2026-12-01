@@ -23,7 +23,7 @@ import { useAuthStore } from '../stores/authStore.ts';
 import { StatusBadge } from '../components/ui/StatusBadge.tsx';
 
 const JOB_TYPES = ['Excavation', 'Asphalte/Planage', 'Béton liquide', 'Gros calibre', 'Double', 'Neige'];
-const TRUCK_TYPES = ['10 roues', '12 roues', 'Semi 2SS', 'Semi 3SS', 'Semi 4SS', 'Flow Boy'];
+const SEMI_TRUCK_TYPES = ['Semi 3 Axle', 'Semi 4 Axle', 'Flow Boy'];
 const ALL_STATUSES = [
   'requested',
   'scheduled',
@@ -32,6 +32,7 @@ const ALL_STATUSES = [
   'en_route',
   'arrived',
   'working',
+  'on_break',
   'completed',
   'approved',
   'closed',
@@ -58,7 +59,7 @@ interface JobItem {
   assignedDriverId: string | null;
   assignedVehicleId: string | null;
   assignedDriver?: { id: string; fullName: string; phoneE164: string | null } | null;
-  assignedVehicle?: { id: string; unitNumber: string; plate: string; status: string } | null;
+  assignedVehicle?: { id: string; unitNumber: string; plate: string; status: string; vehicleType?: string | null; equipmentType?: { labelEn: string; labelFr: string } } | null;
   instructions: string | null;
   travelHours: string | null;
   workHours: string | null;
@@ -82,10 +83,14 @@ export function DispatchPage() {
   const [jobs, setJobs] = useState<JobItem[]>([]);
   const [clients, setClients] = useState<Array<{ id: string; name: string }>>([]);
   const [drivers, setDrivers] = useState<Array<{ id: string; fullName: string; status?: string }>>([]);
-  const [trucks, setTrucks] = useState<Array<{ id: string; unitNumber: string; plate: string; status: string }>>([]);
+  const [trucks, setTrucks] = useState<Array<{ id: string; unitNumber: string; plate: string; status: string; vehicleType?: string | null; equipmentType?: { labelEn: string; labelFr: string } }>>([]);
   const [statusFilter, setStatusFilter] = useState('');
   const [jobTypeFilter, setJobTypeFilter] = useState('');
   const [searchQ, setSearchQ] = useState('');
+  const [dateFilter, setDateFilter] = useState('');
+  const [clientFilter, setClientFilter] = useState('');
+  const [driverFilter, setDriverFilter] = useState('');
+  const [vehicleFilter, setVehicleFilter] = useState('');
   const [createOpen, setCreateOpen] = useState(false);
   const [editJob, setEditJob] = useState<JobItem | null>(null);
   const [detailJob, setDetailJob] = useState<JobItem | null>(null);
@@ -108,7 +113,7 @@ export function DispatchPage() {
   const [endTime, setEndTime] = useState('16:00');
   const [location, setLocation] = useState('');
   const [googleMapsUrl, setGoogleMapsUrl] = useState('');
-  const [truckType, setTruckType] = useState(TRUCK_TYPES[3]!);
+  const [truckType, setTruckType] = useState(SEMI_TRUCK_TYPES[0]!);
   const [truckQuantity, setTruckQuantity] = useState(1);
   const [billingMethod, setBillingMethod] = useState<'by_hour' | 'by_ton' | 'voyage'>('by_hour');
   const [assignedDriverId, setAssignedDriverId] = useState('');
@@ -127,7 +132,7 @@ export function DispatchPage() {
       apiFetch<{ items: JobItem[] }>('/api/v1/jobs', { token: accessToken }),
       apiFetch<{ items: Array<{ id: string; name: string }> }>('/api/v1/clients', { token: accessToken }),
       apiFetch<{ items: Array<{ id: string; fullName: string; status?: string }> }>('/api/v1/drivers', { token: accessToken }),
-      apiFetch<{ items: Array<{ id: string; unitNumber: string; plate: string; status: string }> }>('/api/v1/trucks', { token: accessToken }),
+      apiFetch<{ items: Array<{ id: string; unitNumber: string; plate: string; status: string; vehicleType?: string | null; equipmentType?: { labelEn: string; labelFr: string } }> }>('/api/v1/trucks', { token: accessToken }),
     ]);
     setJobs(jRes.items);
     setClients(cRes.items);
@@ -152,7 +157,7 @@ export function DispatchPage() {
     setEndTime('16:00');
     setLocation('');
     setGoogleMapsUrl('');
-    setTruckType(TRUCK_TYPES[3]!);
+    setTruckType(SEMI_TRUCK_TYPES[0]!);
     setTruckQuantity(1);
     setBillingMethod('by_hour');
     setAssignedDriverId('');
@@ -174,7 +179,7 @@ export function DispatchPage() {
     setEndTime(job.endTime ?? '16:00');
     setLocation(job.location ?? '');
     setGoogleMapsUrl(job.googleMapsUrl ?? '');
-    setTruckType(job.truckType ?? TRUCK_TYPES[3]!);
+    setTruckType(job.truckType ?? SEMI_TRUCK_TYPES[0]!);
     setTruckQuantity(job.truckQuantity || 1);
     setBillingMethod((job.billingMethod as 'by_hour' | 'by_ton' | 'voyage') || 'by_hour');
     setAssignedDriverId(job.assignedDriverId ?? '');
@@ -205,7 +210,7 @@ export function DispatchPage() {
       setFormError(isFr ? 'Veuillez indiquer les heures de début et de fin.' : 'Please enter both start and end times.');
       return;
     }
-    if (endTime <= startTime) {
+    if (endTime === startTime) {
       setFormError(isFr ? 'L’heure de fin doit être postérieure à l’heure de début.' : 'End time must be after start time.');
       return;
     }
@@ -338,6 +343,10 @@ export function DispatchPage() {
   const filtered = jobs.filter((j) => {
     if (statusFilter && j.status !== statusFilter) return false;
     if (jobTypeFilter && j.jobType !== jobTypeFilter) return false;
+    if (dateFilter && j.serviceDate.slice(0, 10) !== dateFilter) return false;
+    if (clientFilter && j.clientId !== clientFilter) return false;
+    if (driverFilter && j.assignedDriverId !== driverFilter) return false;
+    if (vehicleFilter && j.assignedVehicleId !== vehicleFilter) return false;
     if (!searchQ.trim()) return true;
     const q = searchQ.toLowerCase();
     return (
@@ -352,25 +361,32 @@ export function DispatchPage() {
   const activeScheduleJobs = jobs.filter(
     (j) => !['completed', 'approved', 'cancelled', 'closed'].includes(j.status) && j.id !== editJob?.id,
   );
-  const timesOverlap = (aStart: string, aEnd: string, bStart: string, bEnd: string) =>
-    Boolean(aStart && aEnd && bStart && bEnd) && aStart < bEnd && bStart < aEnd;
+  const scheduleRange = (date: string, start: string, end: string) => {
+    const from = new Date(`${date}T${start}:00`).getTime();
+    let to = new Date(`${date}T${end}:00`).getTime();
+    if (to <= from) to += 24 * 60 * 60 * 1000;
+    return { from, to };
+  };
+  const timesOverlap = (aDate: string, aStart: string, aEnd: string, bDate: string, bStart: string, bEnd: string) => {
+    const a = scheduleRange(aDate, aStart, aEnd);
+    const b = scheduleRange(bDate, bStart, bEnd);
+    return a.from < b.to && b.from < a.to;
+  };
   const conflictsForDriver = (dId: string) =>
     activeScheduleJobs.filter(
       (j) =>
         j.assignedDriverId === dId &&
-        j.serviceDate.slice(0, 10) === jobDate &&
         j.startTime &&
         j.endTime &&
-        timesOverlap(startTime, endTime, j.startTime, j.endTime),
+        timesOverlap(jobDate, startTime, endTime, j.serviceDate.slice(0, 10), j.startTime, j.endTime),
     );
   const conflictsForVehicle = (vId: string) =>
     activeScheduleJobs.filter(
       (j) =>
         j.assignedVehicleId === vId &&
-        j.serviceDate.slice(0, 10) === jobDate &&
         j.startTime &&
         j.endTime &&
-        timesOverlap(startTime, endTime, j.startTime, j.endTime),
+        timesOverlap(jobDate, startTime, endTime, j.serviceDate.slice(0, 10), j.startTime, j.endTime),
     );
   const selectedDriverBookings = assignedDriverId
     ? activeScheduleJobs
@@ -385,6 +401,9 @@ export function DispatchPage() {
   const selectedDriverConflicts = assignedDriverId ? conflictsForDriver(assignedDriverId) : [];
   const selectedVehicleConflicts = assignedVehicleId ? conflictsForVehicle(assignedVehicleId) : [];
   const hasScheduleConflict = selectedDriverConflicts.length > 0 || selectedVehicleConflicts.length > 0;
+  const selectedVehicle = trucks.find((truck) => truck.id === assignedVehicleId);
+  const selectedVehicleType = selectedVehicle?.vehicleType || selectedVehicle?.equipmentType?.labelEn || '';
+  const selectedVehicleIsSemi = /semi/i.test(selectedVehicleType);
 
   function staffActionsFor(job: JobItem): Array<{ label: string; to: string; tone?: string }> {
     const out: Array<{ label: string; to: string; tone?: string }> = [];
@@ -452,6 +471,19 @@ export function DispatchPage() {
           {ALL_STATUSES.map((s) => (
             <option key={s} value={s}>{s}</option>
           ))}
+        </select>
+        <input type="date" value={dateFilter} onChange={(e) => setDateFilter(e.target.value)} aria-label="Filter by date" className="px-2.5 py-1.5 rounded-lg border border-[var(--border)] bg-[var(--surface)]" />
+        <select value={clientFilter} onChange={(e) => setClientFilter(e.target.value)} className="px-2.5 py-1.5 rounded-lg border border-[var(--border)] bg-[var(--surface)]">
+          <option value="">{isFr ? 'Tous les clients' : 'All clients'}</option>
+          {clients.map((client) => <option key={client.id} value={client.id}>{client.name}</option>)}
+        </select>
+        <select value={driverFilter} onChange={(e) => setDriverFilter(e.target.value)} className="px-2.5 py-1.5 rounded-lg border border-[var(--border)] bg-[var(--surface)]">
+          <option value="">{isFr ? 'Tous les chauffeurs' : 'All drivers'}</option>
+          {drivers.map((driver) => <option key={driver.id} value={driver.id}>{driver.fullName}</option>)}
+        </select>
+        <select value={vehicleFilter} onChange={(e) => setVehicleFilter(e.target.value)} className="px-2.5 py-1.5 rounded-lg border border-[var(--border)] bg-[var(--surface)]">
+          <option value="">{isFr ? 'Tous les camions' : 'All trucks'}</option>
+          {trucks.map((truck) => <option key={truck.id} value={truck.id}>{truck.unitNumber} ({truck.plate})</option>)}
         </select>
         <span className="text-[var(--text-muted)] ml-auto">{filtered.length} {isFr ? 'travaux' : 'jobs'}</span>
       </div>
@@ -772,7 +804,13 @@ export function DispatchPage() {
                 <label className="block mb-1 font-medium">{isFr ? 'Véhicule assigné' : 'Assigned vehicle'}</label>
                 <SearchableSelect
                   value={assignedVehicleId}
-                  onChange={(v) => { setAssignedVehicleId(v); setFormError(null); }}
+                  onChange={(v) => {
+                    setAssignedVehicleId(v);
+                    const selected = trucks.find((truck) => truck.id === v);
+                    const vehicleType = selected?.vehicleType || selected?.equipmentType?.labelEn || '';
+                    setTruckType(/semi/i.test(vehicleType) ? SEMI_TRUCK_TYPES[0]! : vehicleType);
+                    setFormError(null);
+                  }}
                   placeholder={isFr ? '— Aucun —' : '— None —'}
                   searchPlaceholder={isFr ? 'Rechercher unité, plaque, statut...' : 'Search unit, plate, status...'}
                   emptyLabel={isFr ? 'Aucun véhicule trouvé' : 'No vehicles found'}
@@ -906,12 +944,12 @@ export function DispatchPage() {
                     required
                     value={endTime}
                     onChange={(e) => { setEndTime(e.target.value); setFormError(null); }}
-                    className={`w-full px-2.5 py-1.5 rounded border bg-transparent ${startTime && endTime && endTime <= startTime ? 'border-red-500' : 'border-[var(--border)]'}`}
+                    className="w-full px-2.5 py-1.5 rounded border border-[var(--border)] bg-transparent"
                   />
                 </div>
-                {startTime && endTime && endTime <= startTime && (
-                  <p className="col-span-2 text-[11px] text-red-600 font-medium">
-                    {isFr ? 'L’heure de fin doit être après l’heure de début.' : 'End time must be after start time.'}
+                {startTime && endTime && endTime < startTime && (
+                  <p className="col-span-2 text-[11px] text-emerald-700 font-medium">
+                    {isFr ? 'Le travail se termine le jour suivant.' : 'This job ends the following day.'}
                   </p>
                 )}
               </div>
@@ -954,9 +992,15 @@ export function DispatchPage() {
               <div className="sm:col-span-2 grid grid-cols-3 gap-3">
                 <div className="col-span-2">
                   <label className="block mb-1 font-medium">{isFr ? 'Catégorie camion' : 'Truck type'}</label>
-                  <select value={truckType} onChange={(e) => setTruckType(e.target.value)} className="w-full px-2.5 py-1.5 rounded border border-[var(--border)] bg-[var(--surface)]">
-                    {TRUCK_TYPES.map((t) => <option key={t} value={t}>{t}</option>)}
-                  </select>
+                  {selectedVehicleIsSemi ? (
+                    <select value={truckType} onChange={(e) => setTruckType(e.target.value)} className="w-full px-2.5 py-1.5 rounded border border-[var(--border)] bg-[var(--surface)]">
+                      {SEMI_TRUCK_TYPES.map((t) => <option key={t} value={t}>{t}</option>)}
+                    </select>
+                  ) : (
+                    <div className="w-full px-2.5 py-1.5 rounded border border-[var(--border)] bg-[var(--bg)] text-[var(--text-muted)]">
+                      {selectedVehicleType || (isFr ? 'Sélectionnez un véhicule' : 'Select a vehicle')}
+                    </div>
+                  )}
                 </div>
                 <div>
                   <label className="block mb-1 font-medium">{isFr ? 'Qté' : 'Qty'}</label>
@@ -1011,7 +1055,7 @@ export function DispatchPage() {
               </button>
               <button
                 type="submit"
-                disabled={hasScheduleConflict || (Boolean(startTime && endTime) && endTime <= startTime)}
+                disabled={hasScheduleConflict || (Boolean(startTime && endTime) && endTime === startTime)}
                 className="px-4 py-2 rounded-lg bg-[var(--primary)] text-white font-semibold cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
               >
                 {editJob ? (isFr ? 'Enregistrer' : 'Save Changes') : isFr ? 'Créer le travail' : 'Create Job'}

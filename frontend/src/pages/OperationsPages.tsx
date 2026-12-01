@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type FormEvent } from 'react';
+import { Fragment, useEffect, useRef, useState, type FormEvent } from 'react';
 import maplibregl from 'maplibre-gl';
 import 'maplibre-gl/dist/maplibre-gl.css';
 import { Download, Printer, ExternalLink, Upload, CheckCircle2, FileText, ShieldCheck, Users, LogOut, Globe, Truck, Eye, X, Loader2 } from 'lucide-react';
@@ -357,6 +357,14 @@ interface BillItem {
   status: string;
   rejectionReason: string | null;
   filePath: string | null;
+  driverId: string | null;
+  jobId: string | null;
+  driver: { id: string; fullName: string } | null;
+  job: { id: string; jobNumber: string; title: string | null; serviceDate: string } | null;
+  vehicle: { id: string; unitNumber: string; plate: string } | null;
+  createdAt: string;
+  updatedAt: string;
+  wasEdited: boolean;
 }
 
 export function BillsPage({ category }: { category: 'job' | 'gas' | 'other' }) {
@@ -370,6 +378,11 @@ export function BillsPage({ category }: { category: 'job' | 'gas' | 'other' }) {
   const [formOpen, setFormOpen] = useState(false);
   const [searchQ, setSearchQ] = useState('');
   const [billCatFilter, setBillCatFilter] = useState('');
+  const [billDriverFilter, setBillDriverFilter] = useState('');
+  const [billJobFilter, setBillJobFilter] = useState('');
+  const [billStatusFilter, setBillStatusFilter] = useState('');
+  const [billFrom, setBillFrom] = useState('');
+  const [billTo, setBillTo] = useState('');
   const [file, setFile] = useState<File | null>(null);
   const [error, setError] = useState('');
   const [docPreview, setDocPreview] = useState<{
@@ -518,10 +531,22 @@ export function BillsPage({ category }: { category: 'job' | 'gas' | 'other' }) {
     if (billCatFilter === 'with_doc' && !b.filePath) return false;
     if (billCatFilter === 'no_doc' && b.filePath) return false;
     if (billCatFilter && !['with_doc', 'no_doc'].includes(billCatFilter) && b.billType !== billCatFilter) return false;
+    if (billDriverFilter && b.driverId !== billDriverFilter) return false;
+    if (billJobFilter && b.jobId !== billJobFilter) return false;
+    if (billStatusFilter && b.status !== billStatusFilter) return false;
+    if (billFrom && b.billDate.slice(0, 10) < billFrom) return false;
+    if (billTo && b.billDate.slice(0, 10) > billTo) return false;
     const q = searchQ.trim().toLowerCase();
     if (!q) return true;
-    return `${b.billDate} ${b.billType} ${b.vendor ?? ''} ${b.billNumber ?? ''} ${b.amount ?? ''}`.toLowerCase().includes(q);
+    return `${b.billDate} ${b.billType} ${b.vendor ?? ''} ${b.billNumber ?? ''} ${b.amount ?? ''} ${b.driver?.fullName ?? ''} ${b.job?.jobNumber ?? ''} ${b.job?.title ?? ''}`.toLowerCase().includes(q);
   });
+  const groupedBills = Array.from(filtered.reduce((groups, bill) => {
+    const key = bill.driver?.fullName ?? (fr ? 'Sans chauffeur' : 'Unassigned driver');
+    const group = groups.get(key) ?? [];
+    group.push(bill);
+    groups.set(key, group);
+    return groups;
+  }, new Map<string, BillItem[]>()).entries());
 
   return (
     <div className="space-y-5 max-w-7xl mx-auto">
@@ -671,6 +696,22 @@ export function BillsPage({ category }: { category: 'job' | 'gas' | 'other' }) {
         ]}
         countLabel={`${filtered.length} ${fr ? 'dossiers' : 'records'}`}
       />
+      <div className="grid sm:grid-cols-5 gap-2 rounded-2xl border border-[var(--border)] bg-[var(--surface)] p-3 text-xs">
+        <select className={fieldSelect} value={billDriverFilter} onChange={(e) => setBillDriverFilter(e.target.value)}>
+          <option value="">{fr ? 'Tous les chauffeurs' : 'All drivers'}</option>
+          {drivers.map((driver) => <option key={driver.id} value={driver.id}>{driver.fullName}</option>)}
+        </select>
+        <select className={fieldSelect} value={billJobFilter} onChange={(e) => setBillJobFilter(e.target.value)}>
+          <option value="">{fr ? 'Tous les travaux' : 'All jobs'}</option>
+          {jobs.map((job) => <option key={job.id} value={job.id}>{job.jobNumber} · {job.title}</option>)}
+        </select>
+        <select className={fieldSelect} value={billStatusFilter} onChange={(e) => setBillStatusFilter(e.target.value)}>
+          <option value="">{fr ? 'Tous les statuts' : 'All statuses'}</option>
+          {['submitted', 'approved', 'rejected'].map((status) => <option key={status} value={status}>{status}</option>)}
+        </select>
+        <input type="date" className={fieldInput} value={billFrom} onChange={(e) => setBillFrom(e.target.value)} aria-label="From date" />
+        <input type="date" className={fieldInput} value={billTo} onChange={(e) => setBillTo(e.target.value)} aria-label="To date" />
+      </div>
 
       {initialLoading ? (
         <DataLoadingCard label={fr ? 'Chargement des factures…' : 'Loading bill records…'} />
@@ -681,17 +722,25 @@ export function BillsPage({ category }: { category: 'job' | 'gas' | 'other' }) {
             <thead>
               <tr className="border-b border-[var(--border)] bg-[var(--bg)]/50 text-left text-[var(--text-muted)]">
                 <th className="p-3 font-semibold">Date</th>
+                <th className="p-3 font-semibold">{fr ? 'Travail / Camion' : 'Job / Truck'}</th>
                 <th className="p-3 font-semibold">Type</th>
                 <th className="p-3 font-semibold">{fr ? 'Fournisseur' : 'Vendor'}</th>
                 <th className="p-3 font-semibold">#</th>
                 <th className="p-3 font-semibold">{fr ? 'Montant / Qté' : 'Amount / Qty'}</th>
+                <th className="p-3 font-semibold">Status</th>
                 <th className="p-3 text-right font-semibold">{fr ? 'Document' : 'Document'}</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-[var(--border)]">
-              {filtered.map((item) => (
+              {groupedBills.map(([driverName, driverBills]) => (
+                <Fragment key={driverName}>
+                <tr className="bg-blue-50/70 dark:bg-blue-950/20">
+                  <td colSpan={8} className="px-3 py-2 font-bold text-blue-800 dark:text-blue-300">{driverName} · {driverBills.length} {fr ? 'facture(s)' : 'bill(s)'}</td>
+                </tr>
+                {driverBills.map((item) => (
                 <tr key={item.id} className="hover:bg-[var(--bg)]/40">
                   <td className="p-3 font-mono whitespace-nowrap">{item.billDate.slice(0, 10)}</td>
+                  <td className="p-3"><div className="font-semibold">{item.job?.jobNumber ?? '—'}</div><div className="text-[10px] text-[var(--text-muted)]">{item.job?.title ?? ''}{item.vehicle ? ` · ${item.vehicle.unitNumber}` : ''}</div></td>
                   <td className="p-3">{item.billType}</td>
                   <td className="p-3">{item.vendor ?? '—'}</td>
                   <td className="p-3 font-mono">{item.billNumber ?? '—'}</td>
@@ -700,6 +749,7 @@ export function BillsPage({ category }: { category: 'job' | 'gas' | 'other' }) {
                     {item.litres ? ` · ${item.litres} L` : ''}
                     {item.quantityValue ? ` · ${item.quantityValue} ${item.quantityUnit ?? ''}` : ''}
                   </td>
+                  <td className="p-3"><StatusBadge status={item.status.toUpperCase()} locale={locale} />{item.wasEdited && <div className="text-[10px] text-amber-700 mt-1">{fr ? 'Modifiée après soumission' : 'Edited after submission'}</div>}</td>
                   <td className="p-3 text-right whitespace-nowrap">
                     {item.filePath ? (
                       <button
@@ -715,10 +765,12 @@ export function BillsPage({ category }: { category: 'job' | 'gas' | 'other' }) {
                     )}
                   </td>
                 </tr>
+                ))}
+                </Fragment>
               ))}
               {filtered.length === 0 && (
                 <tr>
-                  <td colSpan={6} className="p-8 text-center text-[var(--text-muted)]">
+                  <td colSpan={8} className="p-8 text-center text-[var(--text-muted)]">
                     {fr ? 'Aucun dossier trouvé.' : 'No bill records found.'}
                   </td>
                 </tr>
@@ -831,6 +883,7 @@ interface WeeklySheetRow {
   totalTravelSec: number;
   adjustmentNotes: string | null;
   driver: { id: string; fullName: string };
+  proofDocuments?: Array<{ id: string; originalName: string; mimeType: string; uploadedAt: string }>;
   days: Array<{ id: string; date: string; dayName: string | null; firstStart: string | null; lastFinish: string | null; breakSec: number; netWorkSec: number; travelSec: number; observations: string | null }>;
 }
 
@@ -887,6 +940,15 @@ export function WeeklyTimesheetsPage() {
     } catch (x) {
       setError(x instanceof ApiClientError ? `${x.code}: ${x.messageKey}` : 'Transition failed');
     }
+  }
+
+  async function openTimesheetProof(documentId: string) {
+    if (!accessToken) return;
+    const response = await fetch(`${apiBase}/api/v1/documents/${documentId}/file`, { credentials: 'include', headers: { Authorization: `Bearer ${accessToken}` } });
+    if (!response.ok) return;
+    const url = URL.createObjectURL(await response.blob());
+    window.open(url, '_blank', 'noopener,noreferrer');
+    window.setTimeout(() => URL.revokeObjectURL(url), 60_000);
   }
 
   return (
@@ -975,6 +1037,12 @@ export function WeeklyTimesheetsPage() {
                 </div>
               </div>
               {w.adjustmentNotes && <p className="text-[11px] text-amber-700 bg-amber-50 rounded-xl px-3 py-1.5">{w.adjustmentNotes}</p>}
+              {(w.proofDocuments?.length ?? 0) > 0 && (
+                <div className="flex flex-wrap gap-2 rounded-xl border border-emerald-200 bg-emerald-50/60 p-2.5">
+                  <span className="text-[11px] font-bold text-emerald-800">{fr ? 'Preuve feuille papier :' : 'Paper timesheet proof:'}</span>
+                  {w.proofDocuments!.map((proof) => <button key={proof.id} type="button" onClick={() => void openTimesheetProof(proof.id)} className="text-[11px] font-semibold text-blue-700 underline cursor-pointer">{proof.originalName}</button>)}
+                </div>
+              )}
               <div className="grid sm:grid-cols-7 gap-2">
                 {w.days.map((d) => (
                   <div key={d.id} className="rounded-xl border border-[var(--border)] bg-[var(--bg)]/40 p-2.5 text-[11px]">
@@ -1167,6 +1235,7 @@ interface MaintenanceItem {
   id: string;
   vehicleId: string;
   serviceType: string;
+  serviceDescription: string | null;
   provider: string | null;
   serviceDate: string;
   unavailableStart: string | null;
@@ -1184,7 +1253,7 @@ export function MaintenancePage() {
   const [formOpen, setFormOpen] = useState(false);
   const [maintQ, setMaintQ] = useState('');
   const [maintCat, setMaintCat] = useState('');
-  const [form, setForm] = useState({ vehicleId: '', serviceType: MAINTENANCE_TYPES[0]!, provider: '', serviceDate: new Date().toISOString().slice(0, 10), unavailableStart: '', unavailableEnd: '', cost: '', notes: '' });
+  const [form, setForm] = useState({ vehicleId: '', serviceType: MAINTENANCE_TYPES[0]!, serviceDescription: '', provider: '', serviceDate: new Date().toISOString().slice(0, 10), unavailableStart: '', unavailableEnd: '', cost: '', notes: '' });
 
   const load = () => {
     if (!accessToken) return;
@@ -1208,6 +1277,7 @@ export function MaintenancePage() {
       body: JSON.stringify({
         ...form,
         provider: form.provider || null,
+        serviceDescription: form.serviceType === 'Other' ? form.serviceDescription.trim() : null,
         unavailableStart: form.unavailableStart ? new Date(form.unavailableStart).toISOString() : null,
         unavailableEnd: form.unavailableEnd ? new Date(form.unavailableEnd).toISOString() : null,
         cost: form.cost || null,
@@ -1215,7 +1285,7 @@ export function MaintenancePage() {
         status: 'open',
       }),
     });
-    setForm({ ...form, provider: '', cost: '', notes: '' });
+    setForm({ ...form, serviceDescription: '', provider: '', cost: '', notes: '' });
     setFormOpen(false);
     load();
   }
@@ -1269,6 +1339,12 @@ export function MaintenancePage() {
               {MAINTENANCE_TYPES.map((t) => <option key={t} value={t}>{t}</option>)}
             </select>
           </div>
+          {form.serviceType === 'Other' && (
+            <div className="sm:col-span-2">
+              <label className={fieldLabel}>{fr ? 'Description du service *' : 'Service description *'}</label>
+              <input required className={fieldInput} value={form.serviceDescription} onChange={(e) => setForm({ ...form, serviceDescription: e.target.value })} placeholder={fr ? 'Décrivez le service requis' : 'Describe the maintenance service'} />
+            </div>
+          )}
           <div>
             <label className={fieldLabel}>{fr ? 'Fournisseur / Garage' : 'Provider / Shop'}</label>
             <input className={fieldInput} value={form.provider} onChange={(e) => setForm({ ...form, provider: e.target.value })} />
@@ -1279,11 +1355,11 @@ export function MaintenancePage() {
           </div>
           <div>
             <label className={fieldLabel}>{fr ? 'Indisponible du' : 'Unavailable start'}</label>
-            <input type="datetime-local" className={fieldInput} value={form.unavailableStart} onChange={(e) => setForm({ ...form, unavailableStart: e.target.value })} />
+            <input type="datetime-local" required className={fieldInput} value={form.unavailableStart} onChange={(e) => setForm({ ...form, unavailableStart: e.target.value })} />
           </div>
           <div>
             <label className={fieldLabel}>{fr ? 'Indisponible au' : 'Unavailable end'}</label>
-            <input type="datetime-local" className={fieldInput} value={form.unavailableEnd} onChange={(e) => setForm({ ...form, unavailableEnd: e.target.value })} />
+            <input type="datetime-local" required min={form.unavailableStart || undefined} className={fieldInput} value={form.unavailableEnd} onChange={(e) => setForm({ ...form, unavailableEnd: e.target.value })} />
           </div>
           <div>
             <label className={fieldLabel}>{fr ? `Coût (${currency})` : `Cost (${currency})`}</label>
@@ -1319,7 +1395,7 @@ export function MaintenancePage() {
           .map((x) => (
           <div key={x.id} className="rounded-2xl border border-[var(--border)] bg-[var(--surface)] p-4 text-xs flex flex-wrap items-center justify-between gap-2 shadow-2xs">
             <div>
-              <strong className="text-sm">{truckLabel(x.vehicleId)}</strong> · {x.serviceType} ({x.serviceDate.slice(0, 10)})
+              <strong className="text-sm">{truckLabel(x.vehicleId)}</strong> · {x.serviceType}{x.serviceDescription ? ` — ${x.serviceDescription}` : ''} ({x.serviceDate.slice(0, 10)})
               <div className="text-[var(--text-muted)] mt-0.5">{x.provider ?? '—'} {x.cost ? `· ${formatMoney(x.cost, currency)} ${currency}` : ''}</div>
             </div>
             <div className="flex items-center gap-2">
@@ -1759,13 +1835,22 @@ export function DocumentsPage() {
   const fr = locale === 'fr-CA';
   const [docQ, setDocQ] = useState('');
   const [docCat, setDocCat] = useState('');
-  const [items, setItems] = useState<Array<{ id: string; originalName: string; documentType: string; mimeType: string; sizeBytes: number; uploadedAt: string }>>([]);
+  const [items, setItems] = useState<Array<{ id: string; originalName: string; documentType: string; mimeType: string; sizeBytes: number; uploadedAt: string; driverId: string | null; truckId: string | null; driver: { id: string; fullName: string } | null; truck: { id: string; unitNumber: string; plate: string } | null }>>([]);
+  const [drivers, setDrivers] = useState<Array<{ id: string; fullName: string }>>([]);
+  const [trucks, setTrucks] = useState<Array<{ id: string; unitNumber: string; plate: string }>>([]);
   const [initialLoading, setInitialLoading] = useState(true);
   const [formOpen, setFormOpen] = useState(false);
   const [docType, setDocType] = useState('OTHER');
+  const [customDocType, setCustomDocType] = useState('');
+  const [associationType, setAssociationType] = useState<'general' | 'driver' | 'truck'>('general');
+  const [associationId, setAssociationId] = useState('');
   const [file, setFile] = useState<File | null>(null);
 
-  const load = () => accessToken && apiFetch<{ items: typeof items }>('/api/v1/documents', { token: accessToken }).then((r) => setItems(r.items)).finally(() => setInitialLoading(false));
+  const load = () => accessToken && Promise.all([
+    apiFetch<{ items: typeof items }>('/api/v1/documents', { token: accessToken }),
+    apiFetch<{ items: typeof drivers }>('/api/v1/drivers', { token: accessToken }),
+    apiFetch<{ items: typeof trucks }>('/api/v1/trucks', { token: accessToken }),
+  ]).then(([documents, driverRows, truckRows]) => { setItems(documents.items); setDrivers(driverRows.items); setTrucks(truckRows.items); }).finally(() => setInitialLoading(false));
   useEffect(() => { void load(); }, [accessToken]);
 
   async function upload(e: FormEvent) {
@@ -1773,7 +1858,9 @@ export function DocumentsPage() {
     if (!accessToken || !file) return;
     const fd = new FormData();
     fd.append('file', file);
-    fd.append('documentType', docType);
+    fd.append('documentType', docType === 'CUSTOM' ? customDocType.trim() : docType);
+    if (associationType === 'driver' && associationId) fd.append('driverId', associationId);
+    if (associationType === 'truck' && associationId) fd.append('truckId', associationId);
     await fetch(`${apiBase}/api/v1/documents`, {
       method: 'POST',
       credentials: 'include',
@@ -1812,7 +1899,7 @@ export function DocumentsPage() {
         title={fr ? 'Téléverser un fichier sécurisé' : 'Upload Secure File'}
         onClose={() => setFormOpen(false)}
       >
-        <form onSubmit={upload} className="grid sm:grid-cols-3 gap-3 items-end">
+        <form onSubmit={upload} className="grid sm:grid-cols-4 gap-3 items-end">
           <div>
             <label className={fieldLabel}>{fr ? 'Catégorie' : 'Document Type'}</label>
             <select className={fieldSelect} value={docType} onChange={(e) => setDocType(e.target.value)}>
@@ -1820,8 +1907,19 @@ export function DocumentsPage() {
               <option value="FUEL_RECEIPT">Fuel Receipt</option>
               <option value="MAINTENANCE_INVOICE">Maintenance Invoice</option>
               <option value="OTHER">General Document</option>
+              <option value="CUSTOM">Custom document type</option>
             </select>
           </div>
+          {docType === 'CUSTOM' && <div><label className={fieldLabel}>{fr ? 'Nom du type *' : 'Custom type name *'}</label><input required maxLength={24} className={fieldInput} value={customDocType} onChange={(e) => setCustomDocType(e.target.value)} /></div>}
+          <div>
+            <label className={fieldLabel}>{fr ? 'Classer sous' : 'Organize under'}</label>
+            <select className={fieldSelect} value={associationType} onChange={(e) => { setAssociationType(e.target.value as 'general' | 'driver' | 'truck'); setAssociationId(''); }}>
+              <option value="general">{fr ? 'Documents généraux' : 'General documents'}</option>
+              <option value="driver">{fr ? 'Chauffeur' : 'Driver'}</option>
+              <option value="truck">{fr ? 'Camion' : 'Truck'}</option>
+            </select>
+          </div>
+          {associationType !== 'general' && <div><label className={fieldLabel}>{associationType === 'driver' ? (fr ? 'Chauffeur *' : 'Driver *') : (fr ? 'Camion *' : 'Truck *')}</label><select required className={fieldSelect} value={associationId} onChange={(e) => setAssociationId(e.target.value)}><option value="">—</option>{associationType === 'driver' ? drivers.map((driver) => <option key={driver.id} value={driver.id}>{driver.fullName}</option>) : trucks.map((truck) => <option key={truck.id} value={truck.id}>{truck.unitNumber} ({truck.plate})</option>)}</select></div>}
           <div>
             <label className={fieldLabel}>{fr ? 'Fichier (Image / PDF, max 12 Mo)' : 'File (Image / PDF, max 12 MB)'}</label>
             <FileUploadPicker
@@ -1861,7 +1959,7 @@ export function DocumentsPage() {
           <div key={d.id} className="p-3.5 flex items-center justify-between gap-2 hover:bg-[var(--bg)]/40">
             <div>
               <div className="font-semibold">{d.originalName}</div>
-              <div className="text-[11px] text-[var(--text-muted)]">{d.documentType} · {(d.sizeBytes / 1024).toFixed(1)} KB · {d.uploadedAt.slice(0, 10)}</div>
+              <div className="text-[11px] text-[var(--text-muted)]">{d.documentType} · {d.driver?.fullName ?? (d.truck ? `${d.truck.unitNumber} (${d.truck.plate})` : (fr ? 'Général' : 'General'))} · {(d.sizeBytes / 1024).toFixed(1)} KB · {d.uploadedAt.slice(0, 10)}</div>
             </div>
             <button type="button" onClick={() => void download(d.id)} className={secondaryBtn}>
               <Download className="h-3.5 w-3.5" />{fr ? 'Ouvrir' : 'View'}
@@ -1905,6 +2003,8 @@ export function ReportsAnalyticsPage() {
   const [to, setTo] = useState('');
   const [q, setQ] = useState('');
   const [data, setData] = useState<AnalyticsData | null>(null);
+  const [reportSections, setReportSections] = useState({ kpis: true, jobTypes: true, driverHours: true, vehicles: true, jobDetails: true, billDetails: true });
+  const reportPeriod = from || to ? `${from || '…'} → ${to || '…'}` : (fr ? 'Toutes les dates' : 'All dates');
 
   const load = () => {
     if (!accessToken) return;
@@ -1949,6 +2049,10 @@ export function ReportsAnalyticsPage() {
           </div>
         }
       />
+      <div className="rounded-2xl border border-[var(--border)] bg-[var(--surface)] p-4 print:border-0 print:p-0">
+        <div className="text-xs uppercase tracking-wide text-[var(--text-muted)]">{fr ? 'Période du rapport' : 'Reporting period'}</div>
+        <div className="text-lg font-extrabold mt-1">{reportPeriod}</div>
+      </div>
 
       <div className="rounded-2xl border border-[var(--border)] bg-[var(--surface)] p-4 grid sm:grid-cols-4 gap-3 items-end print:hidden shadow-2xs">
         <div><label className={fieldLabel}>{fr ? 'Du' : 'From'}</label><input type="date" className={fieldInput} value={from} onChange={(e) => setFrom(e.target.value)} /></div>
@@ -1956,10 +2060,16 @@ export function ReportsAnalyticsPage() {
         <div><label className={fieldLabel}>{fr ? 'Recherche' : 'Search'}</label><input className={fieldInput} value={q} onChange={(e) => setQ(e.target.value)} placeholder="Job #, client, vendor…" /></div>
         <button type="button" onClick={load} className={`${primaryBtn} w-full`}>{fr ? 'Appliquer filtres' : 'Apply Filters'}</button>
       </div>
+      <div className="rounded-2xl border border-[var(--border)] bg-[var(--surface)] p-4 print:hidden">
+        <div className="text-xs font-bold mb-2">{fr ? 'Sections incluses dans le rapport' : 'Report sections to include'}</div>
+        <div className="flex flex-wrap gap-x-5 gap-y-2 text-xs">
+          {Object.entries({ kpis: 'KPI summary', jobTypes: 'Jobs by type', driverHours: 'Driver hours', vehicles: 'Vehicle utilization', jobDetails: 'Job details', billDetails: 'Bill details' }).map(([key, label]) => <label key={key} className="inline-flex items-center gap-2"><input type="checkbox" checked={reportSections[key as keyof typeof reportSections]} onChange={(e) => setReportSections((current) => ({ ...current, [key]: e.target.checked }))} />{label}</label>)}
+        </div>
+      </div>
 
       {data && (
         <>
-          <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3 text-xs">
+          {reportSections.kpis && <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3 text-xs">
             {[
               [fr ? 'Total travaux' : 'Total Jobs', data.kpis.totalJobs],
               [fr ? 'Complétés' : 'Completed', data.kpis.completedJobs],
@@ -1973,22 +2083,24 @@ export function ReportsAnalyticsPage() {
                 <div className="text-lg font-extrabold font-mono mt-1">{val}</div>
               </div>
             ))}
-          </div>
+          </div>}
 
           <div className="grid lg:grid-cols-3 gap-4 text-xs">
-            <div className="rounded-2xl border border-[var(--border)] bg-[var(--surface)] p-4 space-y-2 shadow-2xs">
+            {reportSections.jobTypes && <div className="rounded-2xl border border-[var(--border)] bg-[var(--surface)] p-4 space-y-2 shadow-2xs">
               <h2 className="font-bold text-sm">{fr ? 'Travaux par type' : 'Jobs by Type'}</h2>
               {data.jobsByType.map((r) => <div key={r.jobType} className="flex justify-between py-1 border-b border-[var(--border)]/50 last:border-0"><span>{r.jobType}</span><strong className="font-mono">{r.count}</strong></div>)}
-            </div>
-            <div className="rounded-2xl border border-[var(--border)] bg-[var(--surface)] p-4 space-y-2 shadow-2xs">
+            </div>}
+            {reportSections.driverHours && <div className="rounded-2xl border border-[var(--border)] bg-[var(--surface)] p-4 space-y-2 shadow-2xs">
               <h2 className="font-bold text-sm">{fr ? 'Heures chauffeurs finalisées' : 'Finalized Driver Hours'}</h2>
               {data.finalizedDriverHours.map((r) => <div key={r.driver} className="flex justify-between py-1 border-b border-[var(--border)]/50 last:border-0"><span>{r.driver}</span><strong className="font-mono">{r.workHours}h (T:{r.travelHours}h)</strong></div>)}
-            </div>
-            <div className="rounded-2xl border border-[var(--border)] bg-[var(--surface)] p-4 space-y-2 shadow-2xs">
+            </div>}
+            {reportSections.vehicles && <div className="rounded-2xl border border-[var(--border)] bg-[var(--surface)] p-4 space-y-2 shadow-2xs">
               <h2 className="font-bold text-sm">{fr ? 'Utilisation des véhicules' : 'Vehicle Utilization'}</h2>
               {data.vehicleUtilization.map((r) => <div key={r.vehicle} className="flex justify-between py-1 border-b border-[var(--border)]/50 last:border-0"><span>{r.vehicle}</span><strong className="font-mono">{r.jobs} jobs · {r.workHours}h</strong></div>)}
-            </div>
+            </div>}
           </div>
+          {reportSections.jobDetails && <div className="rounded-2xl border border-[var(--border)] bg-[var(--surface)] overflow-x-auto text-xs"><h2 className="font-bold text-sm p-4 border-b border-[var(--border)]">{fr ? 'Détail des travaux' : 'Job Details'}</h2><table className="w-full"><thead><tr className="text-left bg-[var(--bg)]"><th className="p-2">Date</th><th className="p-2">Job</th><th className="p-2">Client</th><th className="p-2">Driver</th><th className="p-2">Vehicle</th><th className="p-2">Status</th><th className="p-2">Hours</th></tr></thead><tbody>{data.jobDetails.map((row) => <tr key={row.id} className="border-t border-[var(--border)]"><td className="p-2">{row.serviceDate.slice(0, 10)}</td><td className="p-2 font-mono">{row.jobNumber}</td><td className="p-2">{row.client}</td><td className="p-2">{row.driver}</td><td className="p-2">{row.vehicle}</td><td className="p-2">{row.status}</td><td className="p-2">{row.workHours}</td></tr>)}</tbody></table></div>}
+          {reportSections.billDetails && <div className="rounded-2xl border border-[var(--border)] bg-[var(--surface)] overflow-x-auto text-xs"><h2 className="font-bold text-sm p-4 border-b border-[var(--border)]">{fr ? 'Détail des factures' : 'Bill Details'}</h2><table className="w-full"><thead><tr className="text-left bg-[var(--bg)]"><th className="p-2">Date</th><th className="p-2">Category</th><th className="p-2">Type</th><th className="p-2">Vendor</th><th className="p-2">Amount</th><th className="p-2">Litres</th><th className="p-2">Status</th></tr></thead><tbody>{data.billDetails.map((row) => <tr key={row.id} className="border-t border-[var(--border)]"><td className="p-2">{row.billDate.slice(0, 10)}</td><td className="p-2">{row.category}</td><td className="p-2">{row.billType}</td><td className="p-2">{row.vendor}</td><td className="p-2">{formatMoney(row.amount, 'CAD')}</td><td className="p-2">{row.litres}</td><td className="p-2">{row.status}</td></tr>)}</tbody></table></div>}
         </>
       )}
     </div>

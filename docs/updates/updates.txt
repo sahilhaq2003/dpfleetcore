@@ -1,0 +1,82 @@
+DP FleetCore UPDATES
+there is an issue in when selecting the time so that means if you deducted 8 PM and you selected 5
+AM next day it's telling me that anytime must be after start time that means so mentioning today's
+November 30 so November 30 evening that means at night 8 PM I'm starting a joke so the next day
+December 1 morning 5 AM it's gonna finish so in here when I do that when I see it it's saying time
+must be after start time so should should check.
+OK, so when you assign a vehicle like that when you create a vehicle it's already like we provide fits
+like 12 or it's a semi or like that the truck type you already given so when creating the job when we
+put the assigned vehicle the truck type we don't need a truck type or the truck type or should be
+automatically there so in the same there are like three excel and four XL so in the semi the only
+thing is there are 3X for flow boy so that means like it's OK so we knew if a trucking semi so you
+should need to have adoption called truck type India you had a three excel for Axel or flow boy
+that's it Sofa 12 wheeler other vehicles you don't need because you know which like when you
+assigned when you create a vehicle street it's already know it's a 12 wheel or not but when you
+create a semi truck so they are a three types force three axel flow boy so that should be considered.
+
+OK, I need filters here that means to filter from the date from the truck from the driver from the
+Client from the job. I need filters.
+OK right now here it's working right so it shows like here working so I need another button in
+somewhere not like like growing in this procedure brake button so maybe he took taking two breaks
+I don't know so when he click break button the working thing should pause and the break time
+should open and calculate his break and again when he's finished the break, he can resume like the
+automatically in the post because he click on the break button and when he clicked the receiver
+again, the works so if you need to take another break, you just need to click the brake button like
+that.
+OK now I submitted the driver bill from the driver side OK so it's showing that recorded job by our
+thing but but you know what I need I need when he submit a driver bill it should record a driver bill is
+submitted on this date and he could wave the bill OK by the way, he doesn't know so it should be
+the clearly even though if he submitted SP even though if he had submiy another bill. OK will let
+them to edit the submission like if they submit a wrong bill maybe they need it right so we let them
+to do that but it should show to the admin also that they edited the bill. They submitted a new bill
+like as you know.
+because took this doesn't specifically say what bill you submitted for one job you know what I'm
+telling it doesn't specifically say so yeah we need to know that right yeah.
+
+OK, OK look when the Jobi are coming. It's like very messy. We can't like they can't understand who
+is the driver which truck what job which like it's a messy it should be like specifically in the driver
+side like what I mean when the job bill come into the admin dashboard the dispatch as board it
+should like show the details whose release this from which driver and which job you know like when
+maybe it should like automatically maybe we we can like specifically put like this driver so under this
+driver, it will automatically go to his like if me like as example if Dulan sending the bills in the job
+bills, he has like a Dulan name and under his all his bills are like specifically OK and made by that it's
+going in order now in here, everyone Will comes and we don't know who's Billy that and we need
+filters in here. There's no filters yeah and yeah..
+in this Bay in this column, when you receive bills, the job bills, nothing is updating clearly like
+nothing is update stage zero.
+
+same thing here, but we don't know who this driver who sent just a bill. We need to have a specific
+driver under him. All his bills are going specifically in order and when we go inside and we can see
+the total records and we can feel a day by day and the total litres of the total amount so like if it's
+coming like it's missing if you don't know who Bill and like you know.
+same thing he should be organizing
+this is in the driver side when I'm going when I'm trying to send a timesheet like when I'm trying to
+delete that zero it won't delete I cannot delete that zero it tastes like that. That's only happens in
+the break in the travel I can do the zero.
+submitting a weekly timesheet so after like telling their whole week covers if we can add like if you
+can add to them to add a picture or take a picture or something like that because they also have a
+sheet written by the hand so if they can add that in they also they have the proof you know to
+approve or take a picture of the proof.
+
+OK in here also the same thing we need filters but if I like like if we can go like buy drivers and inside
+that driver we have this so they just need to go on the driver and they have the information and they
+have the filters they can filter the date you know like that it's better the paid ones not paid once you
+know they can do that.
+OK in the main step when they're trying to log a vehicle for the maintenance, let them to end service
+type of do other and lead them to provide the description. What service something like that.
+OK when I do a maintain and interact that means when I do that track is unavailable from the state
+to that date still in the flight it shows the truck keys available so there are a issue so when I do a
+trucking maintenance that truck should not be available for that specific time period.
+need need filters in the Client Tab also
+phone now we are going to remove the Client request and snow not to remove like disable phone
+now that they cannot see it.
+
+The document adding this should be more organ that means if they want to add anything related to
+their drivers, they can select the drive and port if they need to add anything related to their trucks,
+they can then then trucks and put like imaging like think what in the system and create those things
+for them to end documents OK so if they need to create another document, I let them do that too.
+The report this recording should give it's giving everything but it should mostly it should give which
+time period comes. Which time period is this report and the layout should be more good. It's like
+just giving a screenshot and all the stuff happening in this system should be given as a report and if
+they don't want anything, they can unslect it like that you know.
+

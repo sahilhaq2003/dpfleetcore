@@ -1,6 +1,6 @@
 export const JOB_STATUSES = [
   'requested', 'scheduled', 'assigned', 'accepted', 'en_route', 'arrived', 'working',
-  'completed', 'approved', 'closed', 'cancelled',
+  'on_break', 'completed', 'approved', 'closed', 'cancelled',
 ] as const;
 export type JobStatus = (typeof JOB_STATUSES)[number];
 export type JobActor = 'staff' | 'driver' | 'management' | 'super_admin';
@@ -12,14 +12,15 @@ const NORMAL_TRANSITIONS: Readonly<Record<JobStatus, readonly JobStatus[]>> = {
   accepted: ['en_route', 'assigned'],
   en_route: ['arrived', 'working', 'assigned'],
   arrived: ['working', 'en_route'],
-  working: ['completed', 'en_route'],
+  working: ['on_break', 'completed', 'en_route'],
+  on_break: ['working'],
   completed: ['approved', 'working'],
   approved: ['closed'],
   closed: [],
   cancelled: [],
 };
 
-const DRIVER_ONLY_FROM: readonly JobStatus[] = ['accepted', 'en_route', 'arrived', 'working'];
+const DRIVER_ONLY_FROM: readonly JobStatus[] = ['accepted', 'en_route', 'arrived', 'working', 'on_break'];
 const MANAGEMENT_FROM: readonly JobStatus[] = ['completed', 'approved'];
 
 export type JobTransitionResult =
@@ -67,15 +68,16 @@ export function driverPrevStatus(status: JobStatus): JobStatus | null {
     en_route: 'assigned',
     arrived: 'en_route',
     working: 'en_route',
+    on_break: 'working',
     completed: 'working',
   };
   return prev[status] ?? null;
 }
 
 export function assignmentsLocked(status: JobStatus): boolean {
-  return ['accepted', 'en_route', 'arrived', 'working', 'completed', 'approved', 'closed', 'cancelled'].includes(status);
+  return ['accepted', 'en_route', 'arrived', 'working', 'on_break', 'completed', 'approved', 'closed', 'cancelled'].includes(status);
 }
 
 export function isActiveJob(status: JobStatus): boolean {
-  return ['assigned', 'accepted', 'en_route', 'arrived', 'working'].includes(status);
+  return ['assigned', 'accepted', 'en_route', 'arrived', 'working', 'on_break'].includes(status);
 }

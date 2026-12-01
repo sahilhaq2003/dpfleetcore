@@ -17,7 +17,6 @@ import {
   LiveMapPage,
   MaintenancePage,
   ReportsAnalyticsPage,
-  SnowPage,
   WeeklyTimesheetsPage,
 } from '../pages/OperationsPages.tsx';
 import {
@@ -62,12 +61,10 @@ function CompanyWorkspaceRoutes() {
               <Route path="trucks" element={<TrucksPage />} />
               <Route path="drivers" element={<DriversPage />} />
               <Route path="clients" element={<ClientsPage />} />
-              <Route path="requests" element={<ClientRequestsPage />} />
               <Route path="bills/job" element={<BillsPage category="job" />} />
               <Route path="bills/gas" element={<BillsPage category="gas" />} />
               <Route path="bills/other" element={<BillsPage category="other" />} />
               <Route path="timesheets" element={<WeeklyTimesheetsPage />} />
-              <Route path="snow" element={<SnowPage />} />
               <Route path="maintenance" element={<MaintenancePage />} />
               <Route path="documents" element={<DocumentsPage />} />
               <Route path="map" element={<LiveMapPage />} />

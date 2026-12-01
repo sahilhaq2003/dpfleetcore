@@ -30,6 +30,8 @@ import {
   AlertTriangle,
   ArrowUpDown,
   Trash2,
+  PauseCircle,
+  PlayCircle,
 } from 'lucide-react';
 import { apiFetch, ApiClientError } from '../services/api/client.ts';
 import { useLiveRefresh } from '../hooks/useLiveRefresh.ts';
@@ -72,6 +74,7 @@ interface WeeklySheet {
   status: string;
   totalNetWorkSec: number;
   totalTravelSec: number;
+  proofDocuments?: Array<{ id: string; originalName: string; mimeType: string; uploadedAt: string }>;
   days: Array<{
     id: string;
     date: string;
@@ -95,6 +98,11 @@ interface BillRow {
   amount: string | null;
   litres: string | null;
   status: string;
+  jobId?: string | null;
+  job?: { id: string; jobNumber: string; title: string | null; serviceDate: string } | null;
+  createdAt?: string;
+  updatedAt?: string;
+  wasEdited?: boolean;
 }
 
 const GAS_CARDS = ['SuperPass', 'PETRO', 'AMEX', 'VISA', 'TD VISA', 'MasterCard', 'Cash', 'Other'];
@@ -106,7 +114,7 @@ const SIMPLE_DRIVER_STEPS = [
 
 function simpleStepIndex(status: string): number {
   if (['completed', 'approved', 'closed'].includes(status)) return 2;
-  if (status === 'working') return 1;
+  if (['working', 'on_break'].includes(status)) return 1;
   if (['en_route', 'arrived'].includes(status)) return 0;
   return -1;
 }
@@ -148,9 +156,11 @@ export function DriverPwaPage({ standalone = false }: { standalone?: boolean }) 
   const [paidBridge, setPaidBridge] = useState(false);
   const [billNotes, setBillNotes] = useState('');
   const [billFile, setBillFile] = useState<File | null>(null);
+  const [editBillId, setEditBillId] = useState<string | null>(null);
   const [confirmDeleteBillId, setConfirmDeleteBillId] = useState<string | null>(null);
   const [deletingBillId, setDeletingBillId] = useState<string | null>(null);
-  const [editLine, setEditLine] = useState<{ sheetId: string; lineId: string; label: string; startTime: string; endTime: string; breakMinutes: number; travelHours: string; observations: string } | null>(null);
+  const [editLine, setEditLine] = useState<{ sheetId: string; lineId: string; label: string; startTime: string; endTime: string; breakMinutes: string; travelHours: string; observations: string } | null>(null);
+  const [timesheetProofs, setTimesheetProofs] = useState<Record<string, File | null>>({});
   const [toast, setToast] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [avatarUrl, setAvatarUrl] = useState<string | null>(null);
@@ -410,6 +420,22 @@ export function DriverPwaPage({ standalone = false }: { standalone?: boolean }) 
     }
   }
 
+  async function toggleBreak(job: DriverJob) {
+    if (!accessToken || !['working', 'on_break'].includes(job.status)) return;
+    const nextStatus = job.status === 'on_break' ? 'working' : 'on_break';
+    setError(null);
+    try {
+      await apiFetch(`/api/v1/jobs/${job.id}/status`, {
+        method: 'POST', token: accessToken,
+        body: JSON.stringify({ status: nextStatus, note: nextStatus === 'on_break' ? 'Driver started break' : 'Driver resumed work', lockVersion: job.lockVersion }),
+      });
+      showToast(nextStatus === 'on_break' ? (isFr ? 'Pause démarrée.' : 'Break started.') : (isFr ? 'Travail repris.' : 'Work resumed.'));
+      await loadAll();
+    } catch (err) {
+      setError(err instanceof ApiClientError ? `${err.code}: ${err.messageKey}` : 'Break update failed');
+    }
+  }
+
   async function revertJob(job: DriverJob) {
     if (!accessToken || !job.prevDriverStatus) return;
     const label = prevLabel(job.prevDriverStatus);
@@ -438,8 +464,8 @@ export function DriverPwaPage({ standalone = false }: { standalone?: boolean }) 
     setError(null);
     try {
       const selectedJob = jobs.find((j) => j.id === billJobId);
-      const created = await apiFetch<{ id: string }>('/api/v1/bills', {
-        method: 'POST',
+      const created = await apiFetch<{ id: string }>(editBillId ? `/api/v1/bills/${editBillId}` : '/api/v1/bills', {
+        method: editBillId ? 'PATCH' : 'POST',
         token: accessToken,
         body: JSON.stringify({
           jobId: billJobId,
@@ -480,12 +506,26 @@ export function DriverPwaPage({ standalone = false }: { standalone?: boolean }) 
       setLitres('');
       setBillNotes('');
       setBillFile(null);
+      setEditBillId(null);
       setBillFormOpen(false);
-      showToast(isFr ? 'Facture ajoutée avec succès !' : 'Bill added successfully!');
+      showToast(editBillId ? (isFr ? 'Facture modifiée; la révision est visible au bureau.' : 'Bill updated; the revision is visible to the office.') : (isFr ? 'Facture ajoutée avec succès !' : 'Bill submitted successfully!'));
       await loadAll();
     } catch (err) {
       setError(err instanceof ApiClientError ? `${err.code}: ${err.messageKey}` : 'Bill submission failed');
     }
+  }
+
+  function editBill(bill: BillRow) {
+    setEditBillId(bill.id);
+    setBillJobId(bill.jobId ?? '');
+    setBillCategory(bill.receiptCategory as 'job' | 'gas' | 'other');
+    setBillType(bill.billType);
+    setBillDate(bill.billDate.slice(0, 10));
+    setBillNumber(bill.billNumber ?? '');
+    setVendor(bill.vendor ?? '');
+    setAmount(bill.amount ?? '');
+    setLitres(bill.litres ?? '');
+    setBillFormOpen(true);
   }
 
   async function deleteBill(billId: string) {
@@ -576,7 +616,16 @@ export function DriverPwaPage({ standalone = false }: { standalone?: boolean }) 
     if (!accessToken) return;
     setError(null);
     try {
+      const proof = timesheetProofs[sheetId];
+      if (proof) {
+        const formData = new FormData();
+        formData.append('file', proof);
+        const apiBase = (import.meta.env.VITE_API_BASE_URL as string | undefined) ?? 'http://localhost:5000';
+        const response = await fetch(`${apiBase}/api/v1/weekly-timesheets/${sheetId}/proof`, { method: 'POST', credentials: 'include', headers: { Authorization: `Bearer ${accessToken}` }, body: formData });
+        if (!response.ok) throw new Error('Proof upload failed');
+      }
       await apiFetch(`/api/v1/weekly-timesheets/${sheetId}/submit`, { method: 'POST', token: accessToken, body: JSON.stringify({}) });
+      setTimesheetProofs((current) => ({ ...current, [sheetId]: null }));
       showToast(isFr ? 'Feuille soumise pour approbation.' : 'Weekly timesheet submitted.');
       await loadAll();
     } catch (err) {
@@ -956,7 +1005,7 @@ export function DriverPwaPage({ standalone = false }: { standalone?: boolean }) 
                     {/* Oversized 56px Outdoor Touch Button + Undo / Step Back */}
                     {(job.nextDriverStatus || job.prevDriverStatus) && (
                       <div className="space-y-2 pt-1">
-                        {job.nextDriverStatus && (
+                        {job.nextDriverStatus && job.status !== 'on_break' && (
                           <>
                             <button
                               type="button"
@@ -984,6 +1033,17 @@ export function DriverPwaPage({ standalone = false }: { standalone?: boolean }) 
                               {nextLabel(job.nextDriverStatus)}
                             </motion.button>
                           </>
+                        )}
+                        {['working', 'on_break'].includes(job.status) && (
+                          <motion.button
+                            type="button"
+                            whileTap={{ scale: 0.97 }}
+                            onClick={() => void toggleBreak(job)}
+                            className={`w-full h-12 rounded-2xl text-sm font-bold flex items-center justify-center gap-2 cursor-pointer shadow-sm ${job.status === 'on_break' ? 'bg-emerald-600 text-white' : 'bg-amber-100 border border-amber-300 text-amber-900'}`}
+                          >
+                            {job.status === 'on_break' ? <PlayCircle className="h-5 w-5" /> : <PauseCircle className="h-5 w-5" />}
+                            {job.status === 'on_break' ? (isFr ? 'Reprendre le travail' : 'Resume Work') : (isFr ? 'Commencer une pause' : 'Start Break')}
+                          </motion.button>
                         )}
                         {job.prevDriverStatus && (
                           <button
@@ -1029,6 +1089,7 @@ export function DriverPwaPage({ standalone = false }: { standalone?: boolean }) 
               <AnimatePresence initial={false}>
                 {billFormOpen && (
                   <motion.form
+                    id="driver-bill-form"
                     initial={{ opacity: 0, y: -8 }}
                     animate={{ opacity: 1, y: 0 }}
                     exit={{ opacity: 0, y: -8 }}
@@ -1183,7 +1244,7 @@ export function DriverPwaPage({ standalone = false }: { standalone?: boolean }) 
                     </div>
 
                     <button type="submit" className="w-full h-13 rounded-2xl bg-[#2563EB] hover:bg-[#1D4ED8] text-white text-sm font-bold cursor-pointer shadow">
-                      {isFr ? 'Envoyer la facture' : 'Submit Bill'}
+                      {editBillId ? (isFr ? 'Enregistrer la correction' : 'Save Bill Correction') : (isFr ? 'Envoyer la facture' : 'Submit Bill')}
                     </button>
                   </motion.form>
                 )}
@@ -1194,14 +1255,19 @@ export function DriverPwaPage({ standalone = false }: { standalone?: boolean }) 
                   <div key={b.id} className="rounded-2xl border border-zinc-200 bg-white p-3.5 text-xs space-y-2.5 shadow-2xs">
                     <div className="flex justify-between items-center gap-2">
                       <div className="min-w-0">
-                        <div className="font-bold uppercase text-zinc-900 truncate">{b.receiptCategory} · {b.billType}</div>
+                        <div className="font-bold uppercase text-zinc-900 truncate">{b.job?.jobNumber ? `${b.job.jobNumber} · ` : ''}{b.receiptCategory} · {b.billType}</div>
                         <div className="text-zinc-500 mt-0.5 truncate">{b.billDate.slice(0, 10)} · {b.vendor ?? '—'} {b.amount ? `· ${formatMoney(b.amount, currency)}` : b.litres ? `· ${b.litres} L` : ''}</div>
                       </div>
                       <div className="flex items-center gap-1.5 shrink-0">
                         <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-emerald-50 border border-emerald-200 text-emerald-700 text-[10px] font-bold">
                           <CheckCircle2 className="h-3 w-3" />
-                          <span>{isFr ? 'Enregistré' : 'Recorded'}</span>
+                          <span>{b.status}{b.wasEdited ? (isFr ? ' · modifiée' : ' · edited') : ''}</span>
                         </span>
+                        {['submitted', 'rejected'].includes(b.status) && (
+                          <button type="button" onClick={() => editBill(b)} aria-label={isFr ? 'Modifier la facture' : 'Edit bill'} className="p-1.5 rounded-xl border border-blue-200 text-blue-600 hover:bg-blue-50 cursor-pointer">
+                            <FilePlus2 className="h-3.5 w-3.5" />
+                          </button>
+                        )}
                         <button
                           type="button"
                           onClick={() => setConfirmDeleteBillId(confirmDeleteBillId === b.id ? null : b.id)}
@@ -1212,6 +1278,7 @@ export function DriverPwaPage({ standalone = false }: { standalone?: boolean }) 
                         </button>
                       </div>
                     </div>
+                    {b.createdAt && <div className="text-[10px] text-zinc-500">{isFr ? 'Soumise' : 'Submitted'}: {new Date(b.createdAt).toLocaleString(locale)}{b.wasEdited && b.updatedAt ? ` · ${isFr ? 'Dernière modification' : 'Last edited'}: ${new Date(b.updatedAt).toLocaleString(locale)}` : ''}</div>}
                     {confirmDeleteBillId === b.id && (
                       <div className="pt-2 border-t border-zinc-100 flex items-center justify-between gap-2">
                         <span className="text-[11px] font-semibold text-red-700">
@@ -1301,7 +1368,7 @@ export function DriverPwaPage({ standalone = false }: { standalone?: boolean }) 
                                     label: d.dayName ?? d.date.slice(0, 10),
                                     startTime: d.firstStart ?? '07:00',
                                     endTime: d.lastFinish ?? '15:30',
-                                    breakMinutes: Math.round((d.breakSec ?? 0) / 60),
+                                    breakMinutes: String(Math.round((d.breakSec ?? 0) / 60)),
                                     travelHours: String(Number(((d.travelSec ?? 0) / 3600).toFixed(2))),
                                     observations: d.observations ?? '',
                                   })
@@ -1336,7 +1403,7 @@ export function DriverPwaPage({ standalone = false }: { standalone?: boolean }) 
                         </label>
                         <label className="block min-w-0 text-[11px] font-semibold text-slate-600">
                           <span className="block mb-1">{isFr ? 'Pause (min)' : 'Break (min)'}</span>
-                          <input type="number" min={0} max={240} value={editLine.breakMinutes} onChange={(e) => setEditLine({ ...editLine, breakMinutes: Number(e.target.value) })} className={`${mobileInput} h-10`} />
+                          <input type="number" min={0} max={240} value={editLine.breakMinutes} onChange={(e) => setEditLine({ ...editLine, breakMinutes: e.target.value })} className={`${mobileInput} h-10`} />
                         </label>
                         <label className="block min-w-0 text-[11px] font-semibold text-slate-600">
                           <span className="block mb-1">{isFr ? 'Dépl. (h)' : 'Travel (h)'}</span>
@@ -1366,14 +1433,22 @@ export function DriverPwaPage({ standalone = false }: { standalone?: boolean }) 
                   )}
 
                   {(s.status ?? 'draft').toLowerCase() === 'draft' && (
-                    <motion.button
-                      type="button"
-                      whileTap={{ scale: 0.98 }}
-                      onClick={() => void submitWeek(s.id)}
-                      className="w-full h-13 rounded-2xl bg-emerald-600 text-white text-sm font-bold cursor-pointer flex items-center justify-center gap-2 shadow"
-                    >
-                      <Send className="h-4 w-4" /> {isFr ? 'Soumettre pour approbation' : 'Submit Weekly Timesheet'}
-                    </motion.button>
+                    <div className="space-y-2.5">
+                      <label className="flex items-center justify-center gap-2 rounded-2xl border-2 border-dashed border-zinc-300 bg-zinc-50 p-3 text-xs font-semibold text-zinc-700 cursor-pointer">
+                        <Camera className="h-4 w-4 text-[#2563EB]" />
+                        <span>{timesheetProofs[s.id]?.name ?? (isFr ? 'Ajouter une photo de la feuille papier (optionnel)' : 'Add paper timesheet photo (optional)')}</span>
+                        <input type="file" accept="image/*,application/pdf" capture="environment" className="hidden" onChange={(e) => setTimesheetProofs((current) => ({ ...current, [s.id]: e.target.files?.[0] ?? null }))} />
+                      </label>
+                      {(s.proofDocuments?.length ?? 0) > 0 && <div className="text-[11px] text-emerald-700 font-semibold">{s.proofDocuments!.length} {isFr ? 'preuve(s) déjà jointe(s)' : 'proof file(s) already attached'}</div>}
+                      <motion.button
+                        type="button"
+                        whileTap={{ scale: 0.98 }}
+                        onClick={() => void submitWeek(s.id)}
+                        className="w-full h-13 rounded-2xl bg-emerald-600 text-white text-sm font-bold cursor-pointer flex items-center justify-center gap-2 shadow"
+                      >
+                        <Send className="h-4 w-4" /> {isFr ? 'Soumettre pour approbation' : 'Submit Weekly Timesheet'}
+                      </motion.button>
+                    </div>
                   )}
                 </div>
               ))}

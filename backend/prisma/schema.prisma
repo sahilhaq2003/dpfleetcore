@@ -712,6 +712,7 @@ model Job {
   completedAt            DateTime?        @db.DateTime(3)
   travelHours            Decimal?         @db.Decimal(8, 2)
   workHours              Decimal?         @db.Decimal(8, 2)
+  breakHours             Decimal?         @db.Decimal(8, 2)
   lockVersion            Int              @default(0)
   clientReference        String?          @db.VarChar(64)
   clientId               String?          @db.Char(26)
@@ -1017,6 +1018,8 @@ model Document {
   assignmentId String?        @db.Char(26)
   assignment   JobAssignment? @relation(fields: [assignmentId], references: [id])
   truckId      String?        @db.Char(26)
+  driverId     String?        @db.Char(26)
+  timesheetId  String?        @db.Char(26)
   uploadedAt   DateTime       @default(now()) @db.DateTime(3)
   retainUntil  DateTime?      @db.DateTime(3)
 
@@ -1027,6 +1030,9 @@ model Document {
   @@index([sha256])
   @@index([dhash])
   @@index([assignmentId])
+  @@index([driverId])
+  @@index([truckId])
+  @@index([timesheetId])
   @@index([status, documentType])
   @@map("documents")
 }
@@ -1726,6 +1732,7 @@ model MaintenanceRecord {
   companyId        String?   @db.Char(26)
   vehicleId        String    @db.Char(26)
   serviceType      String    @db.VarChar(120)
+  serviceDescription String? @db.VarChar(500)
   provider         String?   @db.VarChar(160)
   serviceDate      DateTime  @db.Date
   unavailableStart DateTime? @db.DateTime(3)

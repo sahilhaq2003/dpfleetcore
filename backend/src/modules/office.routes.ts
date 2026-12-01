@@ -40,7 +40,15 @@ officeRouter.get('/documents', requireAuth, requireTenant, async (req, res, next
       orderBy: { uploadedAt: 'desc' },
       take: 100,
     });
-    res.json({ items });
+    const driverIds = [...new Set(items.map((item) => item.driverId).filter((value): value is string => Boolean(value)))];
+    const truckIds = [...new Set(items.map((item) => item.truckId).filter((value): value is string => Boolean(value)))];
+    const [drivers, trucks] = await Promise.all([
+      prisma.driver.findMany({ where: { companyId, id: { in: driverIds } }, select: { id: true, fullName: true } }),
+      prisma.truck.findMany({ where: { companyId, id: { in: truckIds } }, select: { id: true, unitNumber: true, plate: true } }),
+    ]);
+    const driverMap = new Map(drivers.map((item) => [item.id, item]));
+    const truckMap = new Map(trucks.map((item) => [item.id, item]));
+    res.json({ items: items.map((item) => ({ ...item, driver: item.driverId ? driverMap.get(item.driverId) ?? null : null, truck: item.truckId ? truckMap.get(item.truckId) ?? null : null })) });
   } catch (err) {
     next(err);
   }
@@ -58,7 +66,7 @@ officeRouter.post('/documents', requireAuth, requireTenant, upload.single('file'
     const id = ulid();
     const sha256 = createHash('sha256').update(file.buffer).digest('hex');
     const ext = extname(file.originalname || '').slice(0, 10) || '.bin';
-    const documentType = String(req.body?.documentType || 'JOB_TICKET').replace(/[^A-Z0-9_]/gi, '_');
+    const documentType = String(req.body?.documentType || 'JOB_TICKET').trim().replace(/[^A-Z0-9_]/gi, '_').slice(0, 24) || 'OTHER';
     const storageKey = `companies/${companyId}/${documentType.toLowerCase()}/${id}${ext}`;
     const fullTarget = resolve(STORAGE_DIR, storageKey);
     mkdirSync(resolve(STORAGE_DIR, `companies/${companyId}/${documentType.toLowerCase()}`), { recursive: true });
@@ -66,6 +74,16 @@ officeRouter.post('/documents', requireAuth, requireTenant, upload.single('file'
 
     const assignmentId = req.body?.assignmentId ? String(req.body.assignmentId) : null;
     const truckId = req.body?.truckId ? String(req.body.truckId) : null;
+    const driverId = req.body?.driverId ? String(req.body.driverId) : null;
+    const timesheetId = req.body?.timesheetId ? String(req.body.timesheetId) : null;
+    const [driver, truck, timesheet] = await Promise.all([
+      driverId ? prisma.driver.findFirst({ where: { id: driverId, companyId } }) : null,
+      truckId ? prisma.truck.findFirst({ where: { id: truckId, companyId } }) : null,
+      timesheetId ? prisma.timesheet.findFirst({ where: { id: timesheetId, companyId } }) : null,
+    ]);
+    if (driverId && !driver) throw new AppError(404, 'DRIVER_NOT_FOUND', 'driver.notFound');
+    if (truckId && !truck) throw new AppError(404, 'TRUCK_NOT_FOUND', 'truck.notFound');
+    if (timesheetId && !timesheet) throw new AppError(404, 'TIMESHEET_NOT_FOUND', 'timesheet.notFound');
 
     const existingSameHash = await prisma.document.findFirst({ where: { companyId, sha256 } });
 
@@ -85,6 +103,8 @@ officeRouter.post('/documents', requireAuth, requireTenant, upload.single('file'
           uploadedById: req.principal!.userId,
           assignmentId,
           truckId,
+          driverId,
+          timesheetId,
         },
       });
       if (existingSameHash) {

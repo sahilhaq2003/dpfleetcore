@@ -1,7 +1,7 @@
 import { describe, test } from 'node:test';
 import assert from 'node:assert/strict';
 import { canManageUser, hasAbility, mayDeactivateSuperAdmin, ROLE_RANK } from '../../src/domain/rbac/abilities.ts';
-import { assignmentsLocked, driverNextStatus, transitionJob } from '../../src/domain/status/job.ts';
+import { assignmentsLocked, driverNextStatus, isActiveJob, transitionJob } from '../../src/domain/status/job.ts';
 import { canTransitionBill, canTransitionRequest, canTransitionWeek, financialPeriodLocked } from '../../src/domain/status/business.ts';
 import { coordinatesFromGoogleMapsUrl, mapsNavigationUrl } from '../../src/domain/map/coordinates.ts';
 
@@ -60,5 +60,17 @@ describe('destination map parsing', () => {
     assert.deepEqual(coordinatesFromGoogleMapsUrl('https://maps.google.com/?q=45.5017,-73.5673'), { latitude: 45.5017, longitude: -73.5673 });
     assert.deepEqual(coordinatesFromGoogleMapsUrl('https://maps.google.com/x!3d46.8139!4d-71.2080'), { latitude: 46.8139, longitude: -71.208 });
     assert.match(mapsNavigationUrl('100 rue Principale, Montréal'), /query=100%20rue/);
+  });
+});
+
+describe('U-04 driver break / resume', () => {
+  test('working ↔ on_break is driver-owned and repeatable; break blocks completion', () => {
+    assert.equal(transitionJob('working', 'on_break', 'driver').ok, true);
+    assert.equal(transitionJob('on_break', 'working', 'driver').ok, true);
+    assert.equal(transitionJob('working', 'on_break', 'driver').ok, true);
+    assert.equal(transitionJob('on_break', 'completed', 'driver').ok, false);
+    assert.equal(transitionJob('working', 'on_break', 'staff').ok, false);
+    assert.equal(isActiveJob('on_break'), true);
+    assert.equal(assignmentsLocked('on_break'), true);
   });
 });

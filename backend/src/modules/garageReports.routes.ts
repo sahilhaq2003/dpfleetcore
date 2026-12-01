@@ -148,15 +148,18 @@ garageReportsRouter.get('/maintenance/schedules', requireAuth, requireTenant, as
 garageReportsRouter.get('/reports/overview', requireAuth, requireTenant, async (req, res, next) => {
   try {
     const companyId = req.tenant!.companyId;
-    const [jobsByStatus, trucksByStatus, verifiedTickets, fuelReceipts, workOrders, pendingTimesheets, pendingDocs] =
+    const recentSince = new Date(Date.now() - 7 * 24 * 3_600_000);
+    const [jobsByStatus, trucksByStatus, verifiedTickets, fuelReceipts, workOrders, pendingTimesheets, pendingDocs, recentBills, openMaintenance] =
       await Promise.all([
         prisma.job.groupBy({ by: ['status'], where: { companyId }, _count: { _all: true } }),
         prisma.truck.groupBy({ by: ['status'], where: { companyId, active: true }, _count: { _all: true } }),
         prisma.jobTicket.findMany({ where: { companyId, status: 'VERIFIED' }, select: { ticketHours: true, tonnes: true, totalTrips: true } }),
         prisma.fuelReceipt.findMany({ where: { companyId }, select: { litres: true, total: true, currency: true, status: true } }),
         prisma.maintenanceWorkOrder.findMany({ where: { companyId }, select: { status: true, totalCost: true } }),
-        prisma.timesheet.count({ where: { companyId, status: 'SUBMITTED' } }),
+        prisma.timesheet.count({ where: { companyId, status: { in: ['submitted', 'SUBMITTED'] } } }),
         prisma.document.count({ where: { companyId, status: { in: ['UPLOADED', 'REVIEW_REQUIRED'] } } }),
+        prisma.billReceipt.groupBy({ by: ['receiptCategory'], where: { companyId, createdAt: { gte: recentSince } }, _count: { _all: true } }),
+        prisma.maintenanceRecord.count({ where: { companyId, status: 'open' } }),
       ]);
 
     const verifiedHours = verifiedTickets.reduce((acc, t) => acc + (t.ticketHours ? Number(t.ticketHours) : 0), 0);
@@ -186,12 +189,17 @@ garageReportsRouter.get('/reports/overview', requireAuth, requireTenant, async (
       fuelByCurrency,
       maintenance: {
         totalWorkOrders: workOrders.length,
-        openWorkOrders: workOrders.filter((w) => w.status !== 'COMPLETED').length,
+        openWorkOrders: workOrders.filter((w) => w.status !== 'COMPLETED').length + openMaintenance,
         totalCostCad: Number(maintenanceCostTotal.toFixed(2)),
       },
       pendingApprovals: {
         timesheets: pendingTimesheets,
         documents: pendingDocs,
+      },
+      recentBills: {
+        job: recentBills.find((g) => g.receiptCategory === 'job')?._count._all ?? 0,
+        gas: recentBills.find((g) => g.receiptCategory === 'gas')?._count._all ?? 0,
+        other: recentBills.find((g) => g.receiptCategory === 'other')?._count._all ?? 0,
       },
     });
   } catch (err) {

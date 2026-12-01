@@ -49,6 +49,9 @@ interface SidebarCounts {
   jobs: number;
   openWorkOrders: number;
   pendingDocs: number;
+  recentJobBills: number;
+  recentGasBills: number;
+  recentOtherBills: number;
   pendingTimesheets: number;
 }
 
@@ -80,7 +83,7 @@ export function AppShell({ children }: { children: ReactNode }) {
 
     void Promise.all([
       apiFetch<{ counts: { clients: number; drivers: number; trucks: number; jobs: number } }>('/api/v1/dashboard', { token: accessToken }),
-      apiFetch<{ maintenance: { openWorkOrders: number }; pendingApprovals: { documents: number; timesheets: number } }>('/api/v1/reports/overview', { token: accessToken }),
+      apiFetch<{ maintenance: { openWorkOrders: number }; pendingApprovals: { documents: number; timesheets: number }; recentBills?: { job: number; gas: number; other: number } }>('/api/v1/reports/overview', { token: accessToken }),
     ])
       .then(([d, r]) => {
         setCounts({
@@ -90,6 +93,9 @@ export function AppShell({ children }: { children: ReactNode }) {
           jobs: d.counts.jobs,
           openWorkOrders: r.maintenance.openWorkOrders,
           pendingDocs: r.pendingApprovals.documents,
+          recentJobBills: r.recentBills?.job ?? 0,
+          recentGasBills: r.recentBills?.gas ?? 0,
+          recentOtherBills: r.recentBills?.other ?? 0,
           pendingTimesheets: r.pendingApprovals.timesheets,
         });
       })
@@ -138,13 +144,11 @@ export function AppShell({ children }: { children: ReactNode }) {
     { to: `${base}/trucks`, icon: Truck, fr: 'Camions', en: 'Fleet', ability: 'dispatch', badge: counts?.trucks },
     { to: `${base}/drivers`, icon: Users, fr: 'Chauffeurs', en: 'Drivers', ability: 'dispatch', badge: counts?.drivers },
     { to: `${base}/clients`, icon: Building2, fr: 'Clients', en: 'Clients', ability: 'dispatch', badge: counts?.clients },
-    { to: `${base}/requests`, icon: FileCheck2, fr: 'Demandes clients', en: 'Client Requests', ability: 'manage_client_requests' },
-    { to: `${base}/bills/job`, icon: FileCheck2, fr: 'Factures travail', en: 'Job Bills', ability: 'dispatch', badge: counts?.pendingDocs, badgeTone: 'bg-amber-500/20 text-amber-600' },
-    { to: `${base}/bills/gas`, icon: Fuel, fr: 'Factures carburant', en: 'Gas Bills', ability: 'dispatch' },
-    { to: `${base}/bills/other`, icon: FileCheck2, fr: 'Autres factures', en: 'Other Bills', ability: 'dispatch' },
+    { to: `${base}/bills/job`, icon: FileCheck2, fr: 'Factures travail', en: 'Job Bills', ability: 'dispatch', badge: counts?.recentJobBills, badgeTone: 'bg-amber-500/20 text-amber-600' },
+    { to: `${base}/bills/gas`, icon: Fuel, fr: 'Factures carburant', en: 'Gas Bills', ability: 'dispatch', badge: counts?.recentGasBills, badgeTone: 'bg-amber-500/20 text-amber-600' },
+    { to: `${base}/bills/other`, icon: FileCheck2, fr: 'Autres factures', en: 'Other Bills', ability: 'dispatch', badge: counts?.recentOtherBills, badgeTone: 'bg-amber-500/20 text-amber-600' },
     { to: `${base}/timesheets`, icon: Clock, fr: 'Feuilles de temps', en: 'Timesheets', ability: 'approve_timesheets', badge: counts?.pendingTimesheets, badgeTone: 'bg-blue-500/20 text-blue-600' },
     { to: `${base}/maintenance`, icon: Wrench, fr: 'Entretien', en: 'Maintenance', ability: 'dispatch', badge: counts?.openWorkOrders, badgeTone: 'bg-amber-500/20 text-amber-600' },
-    { to: `${base}/snow`, icon: CalendarRange, fr: 'Neige', en: 'Snow', ability: 'dispatch' },
     { to: `${base}/documents`, icon: FileCheck2, fr: 'Documents', en: 'Documents', ability: 'upload_documents' },
     { to: `${base}/map`, icon: Smartphone, fr: 'Carte en direct', en: 'Live Map', ability: 'live_map' },
     { to: `${base}/reports`, icon: BarChart3, fr: 'Rapports & Exports', en: 'Reports & Exports', ability: 'view_reports' },

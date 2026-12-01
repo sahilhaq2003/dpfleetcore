@@ -427,9 +427,6 @@ masterDataRouter.get('/trucks', requireAuth, requireTenant, async (req, res, nex
       where: {
         companyId,
         active: true,
-        ...(status && ['AVAILABLE', 'ASSIGNED', 'IN_GARAGE', 'OUT_OF_SERVICE'].includes(status)
-          ? { status: status as TruckStatus }
-          : {}),
         ...(q
           ? {
               OR: [
@@ -448,7 +445,17 @@ masterDataRouter.get('/trucks', requireAuth, requireTenant, async (req, res, nex
       },
       orderBy: { unitNumber: 'asc' },
     });
-    res.json({ items });
+    const now = new Date();
+    const activeMaintenance = await prisma.maintenanceRecord.findMany({
+      where: { companyId, status: 'open', unavailableStart: { lte: now }, unavailableEnd: { gt: now } },
+      select: { vehicleId: true, unavailableStart: true, unavailableEnd: true, serviceType: true },
+    });
+    const maintenanceByTruck = new Map(activeMaintenance.map((record) => [record.vehicleId, record]));
+    const resolved = items.map((item) => {
+      const maintenance = maintenanceByTruck.get(item.id);
+      return maintenance ? { ...item, status: TruckStatus.IN_GARAGE, activeMaintenance: maintenance } : { ...item, activeMaintenance: null };
+    });
+    res.json({ items: status && ['AVAILABLE', 'ASSIGNED', 'IN_GARAGE', 'OUT_OF_SERVICE'].includes(status) ? resolved.filter((item) => item.status === status) : resolved });
   } catch (err) {
     next(err);
   }
