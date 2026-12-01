@@ -1607,6 +1607,7 @@ export function LiveMapPage() {
   const gMarkers = useRef<Array<{ id: string; marker: any; info: any }>>([]);
   const hasAutoFitRef = useRef(false);
   const [mapEngine, setMapEngine] = useState<'google' | 'maplibre'>('google');
+  const [mapReady, setMapReady] = useState(false);
   const [items, setItems] = useState<MapItem[]>([]);
   const [liveDrivers, setLiveDrivers] = useState<LiveDriverPin[]>([]);
   const [yardVehicles, setYardVehicles] = useState<Array<{ id: string; unitNumber: string; plate: string; status: string }>>([]);
@@ -1649,8 +1650,10 @@ export function LiveMapPage() {
           streetViewControl: false,
           fullscreenControl: true,
         });
+        setMapReady(true);
       } else {
         setMapEngine('maplibre');
+        setMapReady(true);
         mlMap.current = new maplibregl.Map({
           container: container.current,
           center: [-73.5673, 45.5017],
@@ -1806,6 +1809,8 @@ export function LiveMapPage() {
 
   useEffect(() => {
     if (!selectedVehicleId) { clearRoute(); setRouteNote(null); return; }
+    // Wait for the map to finish loading; this effect re-runs when mapReady flips to true.
+    if (!mapReady) { setRouteNote(fr ? 'Chargement de la carte…' : 'Loading map…'); return; }
     if (mapEngine !== 'google' || !gMap.current || !window.google?.maps) {
       setRouteNote(fr ? 'Le tracé routier nécessite Google Maps.' : 'Road routes need Google Maps.');
       return;
@@ -1927,11 +1932,19 @@ export function LiveMapPage() {
 
     void (async () => {
       let drawn = false;
-      try { drawn = await viaRoutesApi(); } catch (err) { console.warn('[live-map] Routes API route failed', err); }
+      let routesError = '';
+      try { drawn = await viaRoutesApi(); } catch (err) {
+        routesError = err instanceof Error ? err.message : String(err);
+        console.warn('[live-map] Routes API route failed', err);
+      }
       if (!drawn) drawn = await viaLegacyDirections();
-      if (!drawn && lastRouteKey.current === key) drawStraightLine();
+      if (!drawn && lastRouteKey.current === key) {
+        drawStraightLine();
+        // Show Google's reason on screen so it can be fixed without opening the browser console.
+        if (routesError) setRouteNote(`${fr ? 'Itinéraire indisponible' : 'Route unavailable'} — ${routesError.slice(0, 180)}`);
+      }
     })();
-  }, [selectedVehicleId, selectedJob?.id, selectedLive?.latitude, selectedLive?.longitude, mapEngine]);
+  }, [selectedVehicleId, selectedJob?.id, selectedLive?.latitude, selectedLive?.longitude, mapEngine, mapReady]);
 
   function focusDriverOnMap(d: LiveDriverPin) {
     if (mapEngine === 'google' && gMap.current) {
