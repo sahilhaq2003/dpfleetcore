@@ -25,6 +25,11 @@ import {
   LayoutDashboard,
   Menu,
   X,
+  Mail,
+  Phone,
+  Linkedin,
+  Twitter,
+  Instagram,
 } from 'lucide-react';
 import { apiFetch, ApiClientError } from '../../services/api/client.ts';
 import { useAuthStore, type AuthUser } from '../../stores/authStore.ts';
@@ -355,14 +360,27 @@ function PublicFooter() {
   ];
   return (
     <footer className="mt-auto border-t border-white/10 bg-[#0B1220] px-6 pt-12 pb-8 text-sm text-slate-400">
-      <div className="max-w-7xl mx-auto grid gap-10 sm:grid-cols-2 lg:grid-cols-4">
-        <div className="lg:col-span-2 space-y-3 max-w-sm">
+      <div className="max-w-7xl mx-auto grid gap-10 sm:grid-cols-2 lg:grid-cols-5">
+        <div className="lg:col-span-2 space-y-4 max-w-sm">
           <div className="font-extrabold tracking-wider text-white text-base">DP <span className="text-slate-300">FLEETCORE</span></div>
           <p className="leading-relaxed">
             {isFr
               ? 'La plateforme bilingue de répartition et de gestion pour les transporteurs du Québec.'
               : 'The bilingual dispatch and operations platform for Québec carriers.'}
           </p>
+          <a
+            href="https://dulanprogiciel.com/"
+            target="_blank"
+            rel="noopener noreferrer"
+            className="inline-flex items-center gap-2.5 rounded-xl border border-white/10 bg-white/[0.03] px-3 py-2 hover:border-white/25 hover:bg-white/[0.06] transition"
+            aria-label="DULAN PROGICIEL"
+          >
+            <img src="/brand/dulan-progiciel-mark.png" alt="" width={28} height={28} className="h-7 w-7 rounded-lg" loading="lazy" />
+            <span className="leading-tight">
+              <span className="block text-[10px] uppercase tracking-[0.14em] text-slate-500">{isFr ? 'Un produit de' : 'A product of'}</span>
+              <span className="block text-xs font-extrabold tracking-[0.12em] text-white">DULAN <span className="font-semibold text-slate-300">PROGICIEL</span></span>
+            </span>
+          </a>
         </div>
         {columns.map((col) => (
           <div key={col.title} className="space-y-3">
@@ -374,9 +392,54 @@ function PublicFooter() {
             </ul>
           </div>
         ))}
+        <div className="space-y-3">
+          <div className="text-xs font-bold uppercase tracking-[0.14em] text-white">{isFr ? 'Contact' : 'Contact'}</div>
+          <ul className="space-y-2.5">
+            <li>
+              <a href="mailto:info@dulanprogiciel.com" className="inline-flex items-center gap-2 hover:text-white transition-colors">
+                <Mail className="h-4 w-4 shrink-0 text-slate-500" /> info@dulanprogiciel.com
+              </a>
+            </li>
+            <li>
+              <a href="tel:+94772553464" className="inline-flex items-center gap-2 hover:text-white transition-colors">
+                <Phone className="h-4 w-4 shrink-0 text-slate-500" /> +94 77 255 3464
+              </a>
+            </li>
+            <li className="inline-flex items-center gap-2">
+              <MapPin className="h-4 w-4 shrink-0 text-slate-500" /> Colombo, {isFr ? 'Sri Lanka' : 'Sri Lanka'}
+            </li>
+            <li>
+              <a href="https://dulanprogiciel.com/" target="_blank" rel="noopener noreferrer" className="inline-flex items-center gap-2 hover:text-white transition-colors">
+                <Globe className="h-4 w-4 shrink-0 text-slate-500" /> dulanprogiciel.com
+              </a>
+            </li>
+          </ul>
+          <div className="flex items-center gap-2 pt-1">
+            {[
+              { href: 'https://www.linkedin.com/company/dulan-progiciel/', label: 'LinkedIn', icon: Linkedin },
+              { href: 'https://x.com/dulanprogiciel', label: 'X', icon: Twitter },
+              { href: 'https://www.instagram.com/dulan_progiciel', label: 'Instagram', icon: Instagram },
+            ].map((s) => (
+              <a
+                key={s.label}
+                href={s.href}
+                target="_blank"
+                rel="noopener noreferrer"
+                aria-label={`DULAN PROGICIEL on ${s.label}`}
+                className="h-8 w-8 rounded-lg border border-white/10 flex items-center justify-center text-slate-400 hover:text-white hover:border-white/30 transition"
+              >
+                <s.icon className="h-4 w-4" />
+              </a>
+            ))}
+          </div>
+        </div>
       </div>
       <div className="max-w-7xl mx-auto mt-10 pt-6 border-t border-white/10 flex flex-wrap items-center justify-between gap-3 text-xs">
-        <span>© {new Date().getFullYear()} Dulan Progiciel (Pvt) Ltd. {isFr ? 'Tous droits réservés.' : 'All rights reserved.'}</span>
+        <span>
+          © {new Date().getFullYear()} DP FleetCore {isFr ? 'par' : 'by'}{' '}
+          <a href="https://dulanprogiciel.com/" target="_blank" rel="noopener noreferrer" className="font-semibold text-slate-300 hover:text-white">DULAN PROGICIEL</a>.{' '}
+          {isFr ? 'Tous droits réservés.' : 'All rights reserved.'}
+        </span>
         <span>{isFr ? 'Disponible en français et en anglais' : 'Available in French and English'}</span>
       </div>
     </footer>
