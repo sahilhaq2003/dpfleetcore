@@ -36,6 +36,7 @@ import {
 } from 'lucide-react';
 import { apiFetch, ApiClientError } from '../services/api/client.ts';
 import { useLiveRefresh } from '../hooks/useLiveRefresh.ts';
+import { subscribeToWebPush } from '../utils/pushNotifications.ts';
 import { useAuthStore } from '../stores/authStore.ts';
 import { currencySymbol, formatMoney } from '../utils/currency.ts';
 import { StatusBadge } from '../components/ui/StatusBadge.tsx';
@@ -330,12 +331,80 @@ export function DriverPwaPage({ standalone = false }: { standalone?: boolean }) 
     }
   }
 
+  // ── Device permissions: ask once, remember the driver's choice, never re-prompt on every launch ──
+  const LOCATION_OPT_IN_KEY = 'dpfc.driver.locationOptIn';
+  const [locationPerm, setLocationPerm] = useState<'granted' | 'prompt' | 'denied' | 'unsupported'>(() =>
+    typeof navigator !== 'undefined' && navigator.geolocation ? 'prompt' : 'unsupported',
+  );
+  const [locationOptIn, setLocationOptIn] = useState(() => {
+    try { return localStorage.getItem(LOCATION_OPT_IN_KEY) === '1'; } catch { return false; }
+  });
+  const [notifPerm, setNotifPerm] = useState<NotificationPermission | 'unsupported'>(() =>
+    typeof window !== 'undefined' && 'Notification' in window ? Notification.permission : 'unsupported',
+  );
+  const PERM_CARD_SNOOZE_KEY = 'dpfc.driver.permCardSnoozedUntil';
+  const [permCardHidden, setPermCardHiddenState] = useState(() => {
+    try { return Number(localStorage.getItem(PERM_CARD_SNOOZE_KEY) ?? 0) > Date.now(); } catch { return false; }
+  });
+  const setPermCardHidden = (hidden: boolean) => {
+    setPermCardHiddenState(hidden);
+    try { localStorage.setItem(PERM_CARD_SNOOZE_KEY, String(hidden ? Date.now() + 7 * 86_400_000 : 0)); } catch { /* private mode */ }
+  };
+  const [permBusy, setPermBusy] = useState(false);
+
   useEffect(() => {
-    if (!accessToken) return;
+    let status: PermissionStatus | null = null;
+    if (typeof navigator === 'undefined' || !navigator.permissions?.query || !navigator.geolocation) return;
+    navigator.permissions
+      .query({ name: 'geolocation' as PermissionName })
+      .then((s) => {
+        status = s;
+        setLocationPerm(s.state);
+        s.onchange = () => setLocationPerm(s.state);
+      })
+      .catch(() => undefined);
+    return () => { if (status) status.onchange = null; };
+  }, []);
+
+  // GPS only starts silently when already allowed, or after the driver opted in once (never auto-prompts on first launch).
+  const trackingAllowed = locationPerm === 'granted' || (locationOptIn && locationPerm === 'prompt');
+
+  async function enableDevicePermissions() {
+    setPermBusy(true);
+    try {
+      try { localStorage.setItem(LOCATION_OPT_IN_KEY, '1'); } catch { /* private mode */ }
+      setLocationOptIn(true);
+      if (locationPerm !== 'granted' && locationPerm !== 'unsupported') {
+        await new Promise<void>((resolve) => {
+          navigator.geolocation.getCurrentPosition(
+            () => { setLocationPerm('granted'); resolve(); },
+            (err) => { if (err.code === err.PERMISSION_DENIED) setLocationPerm('denied'); resolve(); },
+            { enableHighAccuracy: true, timeout: 20_000 },
+          );
+        });
+      }
+      if (notifPerm === 'default') {
+        if (accessToken) await subscribeToWebPush(accessToken).catch(() => undefined);
+        else await Notification.requestPermission().catch(() => undefined);
+        setNotifPerm(Notification.permission);
+      }
+    } finally {
+      setPermBusy(false);
+    }
+  }
+
+  const needsLocation = locationPerm === 'prompt' || locationPerm === 'denied';
+  const needsNotifications = notifPerm === 'default' || notifPerm === 'denied';
+  const blocked = locationPerm === 'denied' || notifPerm === 'denied';
+  const showPermissionCard = !permCardHidden && (needsLocation || needsNotifications) && !(locationOptIn && !blocked && notifPerm !== 'default');
+
+  useEffect(() => {
+    if (!accessToken || !trackingAllowed) return;
     if (typeof navigator === 'undefined' || !navigator.geolocation) return;
 
     const watchId = navigator.geolocation.watchPosition(
       (pos) => {
+        setLocationPerm('granted');
         const lat = pos.coords.latitude;
         const lng = pos.coords.longitude;
         const acc = Number.isFinite(pos.coords.accuracy) ? pos.coords.accuracy : undefined;
@@ -346,8 +415,9 @@ export function DriverPwaPage({ standalone = false }: { standalone?: boolean }) 
           void sendGpsPing(lat, lng, acc, 'BROWSER');
         }
       },
-      () => {
-        /* silently ignore geolocation errors in cab UI */
+      (err) => {
+        if (err.code === err.PERMISSION_DENIED) setLocationPerm('denied');
+        /* other geolocation errors (timeout / no signal) are ignored in the cab UI */
       },
       { enableHighAccuracy: true, maximumAge: 10_000, timeout: 15_000 },
     );
@@ -365,7 +435,7 @@ export function DriverPwaPage({ standalone = false }: { standalone?: boolean }) 
       navigator.geolocation.clearWatch(watchId);
       window.clearInterval(heartbeat);
     };
-  }, [accessToken]);
+  }, [accessToken, trackingAllowed]);
 
   function showToast(msg: string) {
     setToast(msg);
@@ -859,6 +929,53 @@ export function DriverPwaPage({ standalone = false }: { standalone?: boolean }) 
 
         {/* Scrollable Middle Content */}
         <main className="flex-1 min-h-0 px-4 pt-4 pb-36 space-y-4 overflow-y-auto overscroll-y-contain no-scrollbar">
+          {showPermissionCard && (
+            <div className="rounded-3xl border border-blue-200 bg-white p-4 shadow-sm space-y-3">
+              <div className="flex items-start gap-3">
+                <div className="h-10 w-10 shrink-0 rounded-2xl bg-blue-100 text-blue-700 flex items-center justify-center">
+                  {needsLocation ? <MapPin className="h-5 w-5" /> : <Bell className="h-5 w-5" />}
+                </div>
+                <div className="min-w-0 flex-1">
+                  <div className="text-sm font-bold">
+                    {blocked
+                      ? (isFr ? 'Autorisations bloquées' : 'Permissions are blocked')
+                      : (isFr ? 'Activer la localisation et les notifications' : 'Turn on location & notifications')}
+                  </div>
+                  <p className="text-xs text-zinc-500 mt-0.5">
+                    {blocked
+                      ? (isFr
+                        ? 'Ouvrez les réglages du téléphone et choisissez « Toujours autoriser » / « Lorsque l’app est active » pour ce site, puis revenez.'
+                        : 'Open your phone settings and set this site to "Allow" / "While using the app" (not "Ask every time"), then come back.')
+                      : (isFr
+                        ? 'Une seule fois : votre répartiteur voit votre camion et vous recevez les nouveaux travaux. Choisissez « Autoriser », pas « Une fois ».'
+                        : 'One time only: dispatch sees your truck and you get new-job alerts. Choose "Allow", not "Allow once".')}
+                  </p>
+                  <div className="mt-2 flex flex-wrap gap-1.5 text-[10px] font-semibold">
+                    {locationPerm !== 'unsupported' && (
+                      <span className={`px-2 py-0.5 rounded-full ${locationPerm === 'granted' ? 'bg-emerald-100 text-emerald-700' : locationPerm === 'denied' ? 'bg-red-100 text-red-700' : 'bg-amber-100 text-amber-800'}`}>
+                        {isFr ? 'Localisation' : 'Location'}: {locationPerm === 'granted' ? (isFr ? 'activée' : 'on') : locationPerm === 'denied' ? (isFr ? 'bloquée' : 'blocked') : (isFr ? 'à activer' : 'off')}
+                      </span>
+                    )}
+                    {notifPerm !== 'unsupported' && (
+                      <span className={`px-2 py-0.5 rounded-full ${notifPerm === 'granted' ? 'bg-emerald-100 text-emerald-700' : notifPerm === 'denied' ? 'bg-red-100 text-red-700' : 'bg-amber-100 text-amber-800'}`}>
+                        {isFr ? 'Notifications' : 'Notifications'}: {notifPerm === 'granted' ? (isFr ? 'activées' : 'on') : notifPerm === 'denied' ? (isFr ? 'bloquées' : 'blocked') : (isFr ? 'à activer' : 'off')}
+                      </span>
+                    )}
+                  </div>
+                </div>
+              </div>
+              <div className="flex gap-2">
+                {!blocked && (
+                  <button type="button" disabled={permBusy} onClick={() => void enableDevicePermissions()} className="flex-1 h-11 rounded-2xl bg-[#2563EB] hover:bg-[#1D4ED8] text-white text-sm font-bold cursor-pointer disabled:opacity-60">
+                    {permBusy ? (isFr ? 'Activation…' : 'Turning on…') : (isFr ? 'Activer' : 'Turn on')}
+                  </button>
+                )}
+                <button type="button" onClick={() => setPermCardHidden(true)} className={`${blocked ? 'flex-1' : ''} h-11 px-4 rounded-2xl border border-zinc-200 text-sm font-semibold text-zinc-600 cursor-pointer`}>
+                  {isFr ? 'Plus tard' : 'Later'}
+                </button>
+              </div>
+            </div>
+          )}
 
           {/* TAB 1: JOBS */}
           {tab === 'jobs' && (
