@@ -1725,14 +1725,13 @@ export function DriverPwaPage({ standalone = false }: { standalone?: boolean }) 
           )}
         </main>
 
-        {/* Full-width bottom navigation docked to the screen edge; fills the safe-area (home indicator) so no white gap shows.
-            Hidden while the iOS/Android keyboard is open so it never floats above the keyboard. */}
+        {/* Fixed Floating Bottom Pill Navigation Bar (hidden while iOS/Android keyboard is open so it never floats above the keyboard) */}
         {!keyboardOpen && (
-        <div className="fixed bottom-0 inset-x-0 z-30 flex justify-center pointer-events-none">
-          <nav
-            className="pointer-events-auto w-full max-w-md rounded-t-3xl bg-[#0F172A] border-t border-white/10 shadow-[0_-8px_24px_rgba(15,23,42,0.25)] px-2 pt-1.5 grid grid-cols-4 gap-1"
-            style={{ paddingBottom: 'calc(env(safe-area-inset-bottom, 0px) + 6px)' }}
-          >
+        <div
+          className="fixed bottom-0 inset-x-0 z-30 flex justify-center px-3 pt-0 pointer-events-none"
+          style={{ paddingBottom: 'max(6px, calc(env(safe-area-inset-bottom, 0px) * 0.4))' }}
+        >
+          <nav className="pointer-events-auto w-full max-w-md rounded-full bg-[#0F172A]/95 backdrop-blur-md border border-white/15 shadow-[0_12px_36px_rgba(15,23,42,0.35)] p-1 grid grid-cols-4 gap-1">
             {[
               { id: 'jobs' as const, icon: Truck, label: isFr ? 'Travaux' : 'Jobs' },
               { id: 'bills' as const, icon: Receipt, label: isFr ? 'Factures' : 'Bills' },
