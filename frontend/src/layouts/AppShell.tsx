@@ -204,7 +204,7 @@ export function AppShell({ children }: { children: ReactNode }) {
     <div className="h-[100dvh] lg:h-screen overflow-hidden flex bg-[var(--bg)] text-[var(--text)]">
       {/* Fixed Collapsible Sidebar (Desktop only — untouched) */}
       <aside
-        className={`hidden lg:flex ${collapsed ? 'w-16' : 'w-64'} h-screen shrink-0 border-r border-[var(--border)] bg-[var(--surface)] flex-col transition-all duration-150`}
+        className={`hidden lg:flex print:hidden ${collapsed ? 'w-16' : 'w-64'} h-screen shrink-0 border-r border-[var(--border)] bg-[var(--surface)] flex-col transition-all duration-150`}
       >
         <div className="h-14 px-3 border-b border-[var(--border)] flex items-center justify-between">
           <div className="flex items-center gap-2.5 overflow-hidden">
@@ -306,8 +306,8 @@ export function AppShell({ children }: { children: ReactNode }) {
       </aside>
 
       {/* Main Column (Fixed Top Bar + Scrollable Content) */}
-      <div className="flex-1 flex flex-col min-w-0 h-[100dvh] lg:h-screen overflow-hidden">
-        <header className="shrink-0 z-20 border-b border-[var(--border)] bg-[var(--surface)] pt-[env(safe-area-inset-top)] lg:pt-0">
+      <div className="flex-1 flex flex-col min-w-0 h-[100dvh] lg:h-screen overflow-hidden print:h-auto print:overflow-visible">
+        <header className="print:hidden shrink-0 z-20 border-b border-[var(--border)] bg-[var(--surface)] pt-[env(safe-area-inset-top)] lg:pt-0">
           <div className="h-14 px-3.5 lg:px-5 flex items-center justify-between gap-2.5 lg:gap-4">
             {/* Mobile Left: Menu Button + Active Section / Brand */}
             <div className="flex lg:hidden items-center gap-2.5 min-w-0 flex-1">
@@ -465,12 +465,13 @@ export function AppShell({ children }: { children: ReactNode }) {
           </div>
         </header>
 
-        <main className="flex-1 p-3.5 pb-24 lg:p-6 lg:pb-6 overflow-y-auto overflow-x-hidden scroll-smooth-panel">{children}</main>
+        <main className="flex-1 print:p-0 print:overflow-visible p-3.5 pb-24 lg:p-6 lg:pb-6 overflow-y-auto overflow-x-hidden scroll-smooth-panel">{children}</main>
       </div>
 
       {/* Mobile Bottom Navigation Bar */}
       <nav
         aria-label="Mobile navigation"
+        data-print-hide=""
         className="lg:hidden fixed bottom-0 inset-x-0 z-30 border-t border-[var(--border)] bg-[var(--surface)]/95 backdrop-blur-md pb-[env(safe-area-inset-bottom)] shadow-[0_-4px_20px_rgba(15,23,42,0.06)]"
       >
         <div className="grid grid-cols-5 h-15 px-1">

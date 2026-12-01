@@ -147,3 +147,10 @@ body {
     transition: none;
   }
 }
+
+/* U-17: clean report printing — hide app chrome, let content flow across pages */
+@media print {
+  html, body, #root { height: auto !important; overflow: visible !important; background: #fff !important; }
+  [data-print-hide] { display: none !important; }
+  .print-avoid-break { break-inside: avoid; }
+}

@@ -2068,7 +2068,8 @@ export function ReportsAnalyticsPage() {
   const [q, setQ] = useState('');
   const [data, setData] = useState<AnalyticsData | null>(null);
   const [reportSections, setReportSections] = useState({ kpis: true, jobTypes: true, driverHours: true, vehicles: true, jobDetails: true, billDetails: true });
-  const reportPeriod = from || to ? `${from || '…'} → ${to || '…'}` : (fr ? 'Toutes les dates' : 'All dates');
+  const [appliedRange, setAppliedRange] = useState({ from: '', to: '' });
+  const reportPeriod = appliedRange.from || appliedRange.to ? `${appliedRange.from || '…'} → ${appliedRange.to || '…'}` : (fr ? 'Toutes les dates' : 'All dates');
 
   const load = () => {
     if (!accessToken) return;
@@ -2076,7 +2077,7 @@ export function ReportsAnalyticsPage() {
     if (from) params.set('from', from);
     if (to) params.set('to', to);
     if (q) params.set('q', q);
-    void apiFetch<AnalyticsData>(`/api/v1/reports/analytics?${params.toString()}`, { token: accessToken }).then(setData);
+    void apiFetch<AnalyticsData>(`/api/v1/reports/analytics?${params.toString()}`, { token: accessToken }).then((result) => { setData(result); setAppliedRange({ from, to }); });
   };
   useEffect(() => { load(); }, [accessToken]);
 
@@ -2116,6 +2117,7 @@ export function ReportsAnalyticsPage() {
       <div className="rounded-2xl border border-[var(--border)] bg-[var(--surface)] p-4 print:border-0 print:p-0">
         <div className="text-xs uppercase tracking-wide text-[var(--text-muted)]">{fr ? 'Période du rapport' : 'Reporting period'}</div>
         <div className="text-lg font-extrabold mt-1">{reportPeriod}</div>
+        <div className="text-[11px] text-[var(--text-muted)] mt-1">{fr ? 'Généré le' : 'Generated'} {new Date().toLocaleString(locale)}{q ? ` · ${fr ? 'Recherche' : 'Search'}: ${q}` : ''}</div>
       </div>
 
       <div className="rounded-2xl border border-[var(--border)] bg-[var(--surface)] p-4 grid sm:grid-cols-4 gap-3 items-end print:hidden shadow-2xs">
