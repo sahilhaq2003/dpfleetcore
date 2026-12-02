@@ -47,6 +47,7 @@ import { ChangePasswordCard, ChangePasswordPrompt } from '../components/driver/C
 import { DevicePermissionsSheet } from '../components/driver/DevicePermissionsSheet.tsx';
 import { promptInstall, useInstallPrompt } from '../utils/installPrompt.ts';
 import { InstallAppSheet } from '../components/driver/InstallAppSheet.tsx';
+import { browserLabel, detectBrowser, installSteps } from '../utils/browserDetect.ts';
 
 const PW_PROMPT_DISMISSED_KEY = 'dpfc_pw_prompt_dismissed';
 const PERM_PROMPT_SNOOZED_KEY = 'dpfc_perm_prompt_snoozed';
@@ -718,6 +719,7 @@ export function DriverPwaPage({ standalone = false }: { standalone?: boolean }) 
     typeof navigator !== 'undefined' &&
     (/iphone|ipad|ipod/i.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1));
   const [showIosGuide, setShowIosGuide] = useState(false);
+  const browserInfo = detectBrowser();
 
   // Post-login install popup (phones only). "Later" = until the app is reopened / next sign-in;
   // "I already installed it" = never again on this browser.
@@ -1740,18 +1742,12 @@ export function DriverPwaPage({ standalone = false }: { standalone?: boolean }) 
                   </button>
                   {showIosGuide && !installPrompt && (
                     <div className="rounded-2xl bg-white/10 border border-white/15 p-3 text-[11px] text-slate-200 space-y-1.5">
-                      {isIos ? (
-                        <>
-                          <div><strong>1.</strong> {isFr ? 'Touchez le bouton Partager (⬆️) en bas de Safari.' : 'Tap the Share button (⬆️) at the bottom of Safari.'}</div>
-                          <div><strong>2.</strong> {isFr ? 'Faites défiler et touchez « Sur l’écran d’accueil ».' : 'Scroll down and tap "Add to Home Screen".'}</div>
-                          <div><strong>3.</strong> {isFr ? 'Touchez « Ajouter » — l’icône DP FleetCore apparaîtra.' : 'Tap "Add" — DP FleetCore will launch like a native app.'}</div>
-                        </>
-                      ) : (
-                        <>
-                          <div><strong>1.</strong> {isFr ? 'Ouvrez le menu du navigateur (⋮).' : 'Open your browser menu (⋮).'}</div>
-                          <div><strong>2.</strong> {isFr ? 'Sélectionnez « Installer l’application » ou « Ajouter à l’écran d’accueil ».' : 'Tap "Install app" or "Add to Home screen".'}</div>
-                        </>
-                      )}
+                      <div className="text-slate-400 font-semibold">
+                        {isFr ? `Instructions pour ${browserLabel(browserInfo, true)}` : `Instructions for ${browserInfo.label}`}
+                      </div>
+                      {installSteps(browserInfo, isFr).steps.map((step, i) => (
+                        <div key={step}><strong>{i + 1}.</strong> {step}</div>
+                      ))}
                     </div>
                   )}
                 </div>
@@ -1809,7 +1805,6 @@ export function DriverPwaPage({ standalone = false }: { standalone?: boolean }) 
         ) : showInstallSheet ? (
           <InstallAppSheet
             isFr={isFr}
-            platform={isIos ? 'ios' : 'android'}
             canInstall={canInstall}
             busy={installBusy}
             onInstall={() => void installFromSheet()}

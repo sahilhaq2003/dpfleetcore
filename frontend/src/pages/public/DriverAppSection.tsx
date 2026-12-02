@@ -14,16 +14,7 @@ import {
   type LucideIcon,
 } from 'lucide-react';
 import { promptInstall, useInstallPrompt } from '../../utils/installPrompt.ts';
-
-type Platform = 'ios' | 'android' | 'desktop';
-
-function detectPlatform(): Platform {
-  if (typeof navigator === 'undefined') return 'desktop';
-  const ua = navigator.userAgent;
-  if (/iPad|iPhone|iPod/.test(ua) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1)) return 'ios';
-  if (/Android/i.test(ua)) return 'android';
-  return 'desktop';
-}
+import { browserLabel, detectBrowser, installSteps } from '../../utils/browserDetect.ts';
 
 const FEATURES: Array<{ icon: LucideIcon; en: string; fr: string; descEn: string; descFr: string }> = [
   {
@@ -71,11 +62,12 @@ const FEATURES: Array<{ icon: LucideIcon; en: string; fr: string; descEn: string
 ];
 
 export function DriverAppSection({ isFr }: { isFr: boolean }) {
-  const platform = detectPlatform();
+  const info = detectBrowser();
   const { canInstall, installed } = useInstallPrompt();
   const [showSteps, setShowSteps] = useState(false);
   const [installing, setInstalling] = useState(false);
   const loginHost = typeof window !== 'undefined' ? `${window.location.host}/login` : '/login';
+  const guide = installSteps(info, isFr);
 
   async function handleInstall() {
     if (canInstall) {
@@ -90,28 +82,17 @@ export function DriverAppSection({ isFr }: { isFr: boolean }) {
     setShowSteps((v) => !v);
   }
 
-  const steps =
-    platform === 'ios'
-      ? isFr
-        ? ['Ouvrez ce site dans Safari.', 'Touchez Partager ⬆️ → « Sur l’écran d’accueil ».', 'Touchez « Ajouter ». L’app apparaît sur votre écran d’accueil.']
-        : ['Open this site in Safari.', 'Tap Share ⬆️ → “Add to Home Screen”.', 'Tap “Add”. The app appears on your Home Screen.']
-      : platform === 'android'
-        ? isFr
-          ? ['Touchez le menu ⋮ du navigateur.', 'Touchez « Installer l’application » ou « Ajouter à l’écran d’accueil ».', 'Confirmez. L’app apparaît sur votre écran d’accueil.']
-          : ['Tap the browser menu ⋮.', 'Tap “Install app” or “Add to Home screen”.', 'Confirm. The app appears on your home screen.']
-        : isFr
-          ? [`Sur le téléphone du chauffeur, ouvrez ${loginHost}.`, 'Android : touchez « Installer l’app ». iPhone : Partager ⬆️ → « Sur l’écran d’accueil ».', 'Connectez-vous avec les identifiants reçus par courriel.']
-          : [`On the driver’s phone, open ${loginHost}.`, 'Android: tap “Install the app”. iPhone: Share ⬆️ → “Add to Home Screen”.', 'Sign in with the login details from the welcome email.'];
-
   const installLabel = installed
     ? isFr ? 'App déjà installée' : 'App installed'
-    : platform === 'ios'
-      ? isFr ? 'Installer sur iPhone' : 'Install on iPhone'
-      : platform === 'android'
-        ? isFr ? 'Installer sur Android' : 'Install on Android'
-        : canInstall
-          ? isFr ? 'Installer l’app' : 'Install the app'
-          : isFr ? 'Comment installer sur un téléphone' : 'How to install on a phone';
+    : canInstall
+      ? isFr ? 'Installer l’app' : 'Install the app'
+      : info.browser === 'in-app'
+        ? isFr ? `Ouvrir dans ${info.os === 'ios' ? 'Safari' : 'Chrome'} pour installer` : `Open in ${info.os === 'ios' ? 'Safari' : 'Chrome'} to install`
+        : info.os === 'ios'
+          ? isFr ? 'Installer sur iPhone' : 'Install on iPhone'
+          : info.os === 'android'
+            ? isFr ? 'Installer sur Android' : 'Install on Android'
+            : isFr ? 'Comment installer l’app' : 'How to install the app';
 
   return (
     <section id="driver-app" className="scroll-mt-24 bg-[#0F172A] text-white py-20 px-6 border-b border-white/10">
@@ -164,8 +145,12 @@ export function DriverAppSection({ isFr }: { isFr: boolean }) {
             </div>
 
             {showSteps && (
-              <ol className="rounded-2xl border border-white/10 bg-white/[0.04] p-4 space-y-2 text-sm text-zinc-300 max-w-xl">
-                {steps.map((s, i) => (
+              <div className="rounded-2xl border border-white/10 bg-white/[0.04] p-4 space-y-3 text-sm text-zinc-300 max-w-xl">
+                <div className="text-xs font-semibold text-zinc-400">
+                  {isFr ? `Instructions pour ${browserLabel(info, true)}` : `Instructions for ${info.label}`}
+                </div>
+              <ol className="space-y-2">
+                {guide.steps.map((s, i) => (
                   <li key={s} className="flex gap-2.5">
                     <span className="h-5 w-5 shrink-0 rounded-full bg-white/10 text-white text-[11px] font-bold flex items-center justify-center">
                       {i + 1}
@@ -174,6 +159,14 @@ export function DriverAppSection({ isFr }: { isFr: boolean }) {
                   </li>
                 ))}
               </ol>
+                {info.os === 'desktop' && (
+                  <p className="text-xs text-zinc-400 border-t border-white/10 pt-3">
+                    {isFr
+                      ? `Pour les chauffeurs : ouvrez ${loginHost} sur leur téléphone — les instructions s’adaptent à leur navigateur.`
+                      : `For drivers: open ${loginHost} on their phone — the instructions adapt to their browser.`}
+                  </p>
+                )}
+              </div>
             )}
 
             <div className="flex flex-wrap gap-x-5 gap-y-2 text-xs text-zinc-400">

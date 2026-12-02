@@ -1,4 +1,5 @@
 import { Download, Smartphone } from 'lucide-react';
+import { browserLabel, detectBrowser, installSteps } from '../../utils/browserDetect.ts';
 
 /**
  * Post-login "install the app" popup. Browsers never install a web app on their own: on Android
@@ -7,7 +8,6 @@ import { Download, Smartphone } from 'lucide-react';
  */
 export function InstallAppSheet({
   isFr,
-  platform,
   canInstall,
   busy,
   onInstall,
@@ -15,37 +15,14 @@ export function InstallAppSheet({
   onAlreadyInstalled,
 }: {
   isFr: boolean;
-  platform: 'ios' | 'android';
   canInstall: boolean;
   busy: boolean;
   onInstall: () => void;
   onLater: () => void;
   onAlreadyInstalled: () => void;
 }) {
-  const steps =
-    platform === 'ios'
-      ? isFr
-        ? [
-            'Touchez le bouton Partager ⬆️ dans la barre de Safari.',
-            'Faites défiler et touchez « Sur l’écran d’accueil ».',
-            'Touchez « Ajouter », puis ouvrez DP FleetCore depuis l’écran d’accueil.',
-          ]
-        : [
-            'Tap the Share button ⬆️ in the Safari toolbar.',
-            'Scroll down and tap “Add to Home Screen”.',
-            'Tap “Add”, then open DP FleetCore from your Home Screen.',
-          ]
-      : isFr
-        ? [
-            'Touchez le menu ⋮ du navigateur (en haut à droite).',
-            'Touchez « Installer l’application » ou « Ajouter à l’écran d’accueil ».',
-            'Confirmez, puis ouvrez DP FleetCore depuis l’écran d’accueil.',
-          ]
-        : [
-            'Tap the browser menu ⋮ (top right).',
-            'Tap “Install app” or “Add to Home screen”.',
-            'Confirm, then open DP FleetCore from your home screen.',
-          ];
+  const info = detectBrowser();
+  const steps = installSteps(info, isFr).steps;
 
   return (
     <div
@@ -78,6 +55,10 @@ export function InstallAppSheet({
               : 'Tap “Install”, then confirm “Install” in your phone’s dialog.'}
           </p>
         ) : (
+          <div className="space-y-2">
+          <div className="text-[11px] font-semibold text-zinc-500">
+            {isFr ? `Instructions pour ${browserLabel(info, true)}` : `Instructions for ${info.label}`}
+          </div>
           <ol className="space-y-2 text-xs text-zinc-700">
             {steps.map((text, i) => (
               <li key={text} className="flex gap-2.5">
@@ -88,6 +69,7 @@ export function InstallAppSheet({
               </li>
             ))}
           </ol>
+          </div>
         )}
 
         <div className="space-y-2 pt-1">
