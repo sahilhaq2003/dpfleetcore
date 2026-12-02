@@ -1,28 +1,7 @@
-import { useEffect, useRef, useState, type ClipboardEvent, type FormEvent, type KeyboardEvent } from 'react';
+import { useEffect, useRef, useState, type ClipboardEvent, type FormEvent, type KeyboardEvent, type ReactNode } from 'react';
 import { Link, useNavigate } from 'react-router';
 import { motion, AnimatePresence } from 'framer-motion';
-import {
-  Truck,
-  Lock,
-  Mail,
-  Globe,
-  AlertCircle,
-  Eye,
-  EyeOff,
-  ArrowRight,
-  ArrowLeft,
-  Smartphone,
-  LayoutDashboard,
-  Check,
-  CheckCircle2,
-  FileCheck2,
-  KeyRound,
-  ShieldCheck,
-  RefreshCw,
-  FileSearch,
-  UserPlus,
-  ChevronRight,
-} from 'lucide-react';
+import { Truck, Globe, AlertCircle, Eye, EyeOff, ArrowLeft, Check, CheckCircle2, RefreshCw } from 'lucide-react';
 import { apiFetch, ApiClientError } from '../services/api/client.ts';
 import { useAuthStore, type AuthUser } from '../stores/authStore.ts';
 
@@ -222,29 +201,18 @@ export function LoginPage() {
     }
   }
 
-  const highlights = [
-    {
-      icon: LayoutDashboard,
-      titleFr: 'Dispatch & opérations en direct',
-      titleEn: 'Live Dispatch & Fleet Control',
-      descFr: 'Planification en 11 étapes, prévention des conflits et carte en direct.',
-      descEn: '11-state dispatch lifecycle, conflict protection, and live operations map.',
-    },
-    {
-      icon: Smartphone,
-      titleFr: 'Portail mobile chauffeur (PWA)',
-      titleEn: 'Mobile-First Driver PWA',
-      descFr: 'Progression étape par étape, reçus photo et feuilles de temps hebdomadaires.',
-      descEn: 'Step-by-step job execution, camera receipts, and weekly timesheets.',
-    },
-    {
-      icon: FileCheck2,
-      titleFr: 'Facturation, paie & rapports',
-      titleEn: 'Billing, Payroll & Analytics',
-      descFr: 'Approbation des reçus, heures exactes et exports CSV prêts pour la comptabilité.',
-      descEn: 'Bill verification, exact driver hours, and accounting-ready CSV exports.',
-    },
-  ];
+
+  const highlights = isFr
+    ? [
+        'Répartition en direct avec prévention des conflits',
+        'Application mobile chauffeur : étapes, reçus et feuilles de temps',
+        'Facturation, paie et exports comptables',
+      ]
+    : [
+        'Live dispatch with built-in conflict checks',
+        'Driver mobile app for job steps, receipts and timesheets',
+        'Billing, payroll and accounting-ready exports',
+      ];
 
   async function handleSubmit(e: FormEvent) {
     e.preventDefault();
@@ -266,11 +234,26 @@ export function LoginPage() {
       }
     } catch (err) {
       if (err instanceof ApiClientError) {
-        setError(
-          isFr
-            ? `Connexion refusée (${err.code}). Vérifiez votre courriel et mot de passe.`
-            : `Sign-in failed (${err.code}). Check your email and password.`,
-        );
+        const messages: Record<string, [string, string]> = {
+          INVALID_CREDENTIALS: ['Courriel ou mot de passe incorrect.', 'Incorrect email or password.'],
+          ACCOUNT_LOCKED: [
+            'Compte temporairement verrouillé après plusieurs tentatives. Réessayez plus tard.',
+            'Account temporarily locked after too many attempts. Please try again later.',
+          ],
+          COMPANY_SUSPENDED: [
+            'L’accès de votre entreprise est suspendu. Contactez votre administrateur.',
+            'Your company’s access is suspended. Please contact your administrator.',
+          ],
+          COMPANY_NOT_ACTIVE: [
+            'L’espace de votre entreprise n’est pas encore actif.',
+            'Your company workspace is not active yet.',
+          ],
+        };
+        const [fr, en] = messages[err.code] ?? [
+          'Connexion impossible. Réessayez dans un instant.',
+          'Unable to sign in. Please try again in a moment.',
+        ];
+        setError(isFr ? fr : en);
       } else {
         setError(isFr ? 'Impossible de joindre le serveur API.' : 'Unable to reach API server.');
       }
@@ -279,90 +262,52 @@ export function LoginPage() {
     }
   }
 
+  const stepIndex = forgotStep === 'email' ? 0 : forgotStep === 'otp' ? 1 : 2;
+
   return (
-    <div className="min-h-screen grid lg:grid-cols-12 bg-[#F8FAFC] text-[#0F172A]">
-      {/* Left Brand Panel (Deep Royal Navy) */}
-      <div
-        className="hidden lg:flex lg:col-span-5 xl:col-span-6 bg-[#0F172A] text-white p-10 xl:p-14 flex-col justify-between relative overflow-hidden"
-        style={{
-          backgroundImage:
-            'radial-gradient(60% 50% at 20% 15%, rgba(37,99,235,0.22), transparent 70%), radial-gradient(40% 35% at 85% 80%, rgba(245,158,11,0.12), transparent 70%), linear-gradient(to right, rgba(255,255,255,0.03) 1px, transparent 1px), linear-gradient(to bottom, rgba(255,255,255,0.03) 1px, transparent 1px)',
-          backgroundSize: '100% 100%, 100% 100%, 44px 44px, 44px 44px',
-        }}
-      >
-        {/* Top Wordmark + Back Link */}
-        <div className="relative z-10 flex items-center justify-between">
-          <Link to="/" className="flex items-center gap-2.5 group">
-            <motion.div
-              whileHover={{ rotate: -6, scale: 1.06 }}
-              className="h-9 w-9 rounded-xl bg-black border border-white/15 text-white flex items-center justify-center shadow"
-            >
-              <Truck className="h-5 w-5 text-white" />
-            </motion.div>
-            <div className="leading-tight">
-              <span className="text-base font-extrabold tracking-[0.06em] text-white block">
-                DP <span className="text-[#60A5FA]">FLEETCORE</span>
-              </span>
-              <span className="text-[10px] text-slate-400 font-medium">by Dulan Progiciel (Pvt) Ltd</span>
-            </div>
-          </Link>
+    <div className="min-h-screen grid lg:grid-cols-2 bg-white text-slate-900">
+      {/* Brand panel */}
+      <aside className="hidden lg:flex flex-col justify-between bg-[#0F172A] text-white p-12 xl:p-16">
+        <div className="flex items-center justify-between">
+          <BrandMark dark />
           <Link
             to="/"
-            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-white/10 hover:bg-white/15 text-xs font-medium text-zinc-200 transition"
+            className="inline-flex items-center gap-1.5 text-xs font-medium text-slate-400 hover:text-white transition-colors"
           >
             <ArrowLeft className="h-3.5 w-3.5" />
             {isFr ? 'Site public' : 'Public site'}
           </Link>
         </div>
 
-        {/* Center Message + Platform Highlights */}
-        <div className="relative z-10 space-y-7 max-w-lg">
-          <motion.div
-            initial={{ opacity: 0, y: 16 }}
-            animate={{ opacity: 1, y: 0 }}
-            transition={{ duration: 0.45 }}
-            className="space-y-3"
-          >
-            <h1 className="text-3xl xl:text-4xl font-extrabold tracking-tight leading-tight">
-              {isFr ? 'Un cœur. Contrôle total.' : 'One Core. Total Control.'}
+        <div className="max-w-md space-y-8">
+          <div className="space-y-4">
+            <h1 className="text-3xl font-semibold tracking-tight leading-snug">
+              {isFr ? 'Un cœur. Contrôle total.' : 'One core. Total control.'}
             </h1>
-            <p className="text-sm text-slate-300 leading-relaxed">
+            <p className="text-sm text-slate-400 leading-relaxed">
               {isFr
-                ? 'DP FleetCore réunit chauffeurs, répartiteurs et administration sur une seule plateforme unifiée par Dulan Progiciel.'
-                : 'Stop paying for separate dispatching tools and office accounting/admin software. DP FleetCore connects your drivers, dispatchers, and back-office team on one single platform.'}
+                ? 'DP FleetCore réunit chauffeurs, répartiteurs et administration sur une seule plateforme.'
+                : 'DP FleetCore connects your drivers, dispatchers and back office on a single platform.'}
             </p>
-          </motion.div>
-
-          <div className="rounded-2xl bg-[#1E293B]/90 backdrop-blur border border-white/15 p-5 space-y-4 shadow-xl">
-            {highlights.map((item) => (
-              <div key={item.titleEn} className="flex items-start gap-3.5">
-                <div className="h-9 w-9 rounded-xl bg-[#2563EB]/20 border border-[#60A5FA]/30 text-[#60A5FA] flex items-center justify-center shrink-0">
-                  <item.icon className="h-4 w-4" />
-                </div>
-                <div className="space-y-0.5">
-                  <div className="font-bold text-xs text-white">
-                    {isFr ? item.titleFr : item.titleEn}
-                  </div>
-                  <p className="text-[11px] text-slate-300 leading-relaxed">
-                    {isFr ? item.descFr : item.descEn}
-                  </p>
-                </div>
-              </div>
-            ))}
           </div>
+          <ul className="space-y-3 border-t border-white/10 pt-6">
+            {highlights.map((text) => (
+              <li key={text} className="flex items-start gap-3 text-sm text-slate-300">
+                <Check className="h-4 w-4 mt-0.5 shrink-0 text-[#60A5FA]" />
+                <span>{text}</span>
+              </li>
+            ))}
+          </ul>
         </div>
 
-        {/* Bottom Security Guarantees */}
-        <div className="relative z-10 flex flex-wrap items-center gap-x-5 gap-y-2 text-[11px] text-zinc-300">
-          <span className="inline-flex items-center gap-1.5"><Check className="h-3.5 w-3.5 text-white" /> {isFr ? 'Isolation stricte MySQL' : 'Strict MySQL tenant isolation'}</span>
-          <span className="inline-flex items-center gap-1.5"><Check className="h-3.5 w-3.5 text-white" /> {isFr ? 'RBAC vérifié serveur' : 'Server-enforced RBAC'}</span>
-          <span className="inline-flex items-center gap-1.5"><Check className="h-3.5 w-3.5 text-white" /> {isFr ? 'Bilingue FR / EN' : 'Bilingual FR / EN'}</span>
-        </div>
-      </div>
+        <p className="text-xs text-slate-500">
+          © {new Date().getFullYear()} Dulan Progiciel (Pvt) Ltd
+        </p>
+      </aside>
 
-      {/* Right Sign-In Panel (with iOS Safe-Area Top & Bottom Insets) */}
-      <div
-        className="lg:col-span-7 xl:col-span-6 flex flex-col justify-between px-6 sm:px-10 relative"
+      {/* Sign-in panel (with iOS safe-area insets) */}
+      <main
+        className="flex flex-col px-6 sm:px-10"
         style={{
           paddingTop: 'calc(env(safe-area-inset-top, 0px) + 20px)',
           paddingBottom: 'calc(env(safe-area-inset-bottom, 0px) + 20px)',
@@ -374,259 +319,160 @@ export function LoginPage() {
           className="lg:hidden fixed top-0 inset-x-0 z-40 bg-[#0F172A] pointer-events-none"
           style={{ height: 'env(safe-area-inset-top, 0px)' }}
         />
-        {/* Top Utility Row */}
-        <div className="flex items-center justify-between max-w-md w-full mx-auto">
-          <Link to="/" className="lg:hidden flex items-center gap-2">
-            <div className="h-8 w-8 rounded-lg bg-black text-white flex items-center justify-center">
-              <Truck className="h-4 w-4 text-white" />
-            </div>
-            <span className="text-sm font-extrabold tracking-[0.06em] text-[#0F172A]">
-              DP <span className="text-[#2563EB] font-bold">FLEETCORE</span>
-            </span>
-          </Link>
-          <div className="hidden lg:block text-xs text-zinc-500">
-            {isFr ? 'Nouvelle entreprise ?' : 'New carrier?'}{' '}
-            <Link to="/request-access" className="font-semibold text-zinc-900 hover:underline">
-              {isFr ? 'Demander l’accès' : 'Request access'}
-            </Link>
+
+        <div className="flex items-center justify-between w-full max-w-sm mx-auto lg:max-w-none">
+          <div className="lg:hidden">
+            <BrandMark />
           </div>
-          <motion.button
+          <button
             type="button"
-            whileHover={{ scale: 1.04 }}
-            whileTap={{ scale: 0.96 }}
             onClick={() => setLocale(isFr ? 'en-CA' : 'fr-CA')}
-            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-white border border-zinc-200 text-xs font-semibold text-zinc-700 hover:bg-zinc-50 cursor-pointer shadow-xs"
+            className="ml-auto inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-md border border-slate-200 text-xs font-medium text-slate-600 hover:bg-slate-50 cursor-pointer transition-colors"
           >
             <Globe className="h-3.5 w-3.5" />
-            {isFr ? 'EN' : 'FR'}
-          </motion.button>
+            {isFr ? 'English' : 'Français'}
+          </button>
         </div>
 
-        {/* Center Sign-In / Forgot Password Card */}
-        <motion.div
-          initial={{ opacity: 0, y: 16 }}
-          animate={{ opacity: 1, y: 0 }}
-          transition={{ duration: 0.35, ease: [0.22, 1, 0.36, 1] }}
-          className="w-full max-w-md mx-auto my-8"
-        >
-          <div className="rounded-3xl border border-zinc-200 bg-white p-7 sm:p-8 shadow-[0_16px_45px_rgba(15,23,42,0.06)] space-y-6">
+        <div className="flex-1 flex items-center">
+          <motion.div
+            initial={{ opacity: 0, y: 8 }}
+            animate={{ opacity: 1, y: 0 }}
+            transition={{ duration: 0.3, ease: 'easeOut' }}
+            className="w-full max-w-sm mx-auto py-10"
+          >
             {forgotStep === 'none' ? (
-              <>
-                <div className="space-y-1">
-                  <h2 className="text-2xl font-extrabold tracking-tight text-[#0F172A]">
-                    {isFr ? 'Connexion à DP FleetCore' : 'Sign in to DP FleetCore'}
+              <div className="space-y-7">
+                <div className="space-y-1.5">
+                  <h2 className="text-2xl font-semibold tracking-tight">
+                    {isFr ? 'Connexion' : 'Sign in'}
                   </h2>
-                  <p className="text-xs text-zinc-500">
+                  <p className="text-sm text-slate-500">
                     {isFr
-                      ? 'Utilisez vos identifiants d’entreprise ou d’administrateur plateforme.'
-                      : 'Enter your company or platform administrator credentials.'}
+                      ? 'Utilisez vos identifiants d’entreprise ou d’administrateur.'
+                      : 'Use your company or platform administrator credentials.'}
                   </p>
                 </div>
 
-                {successNotice && (
-                  <div className="flex items-start gap-2 rounded-xl border border-emerald-200 bg-emerald-50 p-3 text-xs text-emerald-800 font-medium">
-                    <CheckCircle2 className="h-4 w-4 shrink-0 mt-0.5 text-emerald-600" />
-                    <span>{successNotice}</span>
-                  </div>
-                )}
+                {successNotice && <Notice tone="success">{successNotice}</Notice>}
 
-                <form onSubmit={handleSubmit} className="space-y-4">
-                  <div>
-                    <label htmlFor="email" className="block text-xs font-semibold text-zinc-700 mb-1.5">
-                      {isFr ? 'Adresse courriel' : 'Email address'}
-                    </label>
-                    <div className="relative">
-                      <Mail className="h-4 w-4 text-zinc-400 absolute left-3.5 top-3" />
-                      <input
-                        id="email"
-                        type="email"
-                        required
-                        autoComplete="email"
-                        value={email}
-                        onChange={(e) => setEmail(e.target.value)}
-                        placeholder="name@company.com"
-                        className="w-full pl-10 pr-3.5 py-2.5 rounded-xl border border-zinc-200 bg-zinc-50/70 text-sm text-zinc-900 placeholder:text-zinc-400 focus:bg-white focus:outline-none focus:ring-2 focus:ring-[#2563EB]/20 focus:border-[#2563EB] transition"
-                      />
-                    </div>
-                  </div>
+                <form onSubmit={handleSubmit} className="space-y-5">
+                  <Field id="email" label={isFr ? 'Adresse courriel' : 'Email'}>
+                    <input
+                      id="email"
+                      type="email"
+                      required
+                      autoComplete="email"
+                      value={email}
+                      onChange={(e) => setEmail(e.target.value)}
+                      placeholder="name@company.com"
+                      className={inputCls}
+                    />
+                  </Field>
 
-                  <div>
-                    <div className="flex items-center justify-between mb-1.5">
-                      <label htmlFor="password" className="block text-xs font-semibold text-zinc-700">
-                        {isFr ? 'Mot de passe' : 'Password'}
-                      </label>
+                  <Field
+                    id="password"
+                    label={isFr ? 'Mot de passe' : 'Password'}
+                    action={
                       <button
                         type="button"
                         onClick={openForgotPassword}
-                        className="text-xs font-semibold text-[#2563EB] hover:text-[#1D4ED8] hover:underline cursor-pointer"
+                        className="text-xs font-medium text-[#2563EB] hover:text-[#1D4ED8] cursor-pointer"
                       >
                         {isFr ? 'Mot de passe oublié ?' : 'Forgot password?'}
                       </button>
-                    </div>
-                    <div className="relative">
-                      <Lock className="h-4 w-4 text-zinc-400 absolute left-3.5 top-3" />
-                      <input
-                        id="password"
-                        type={showPassword ? 'text' : 'password'}
-                        required
-                        autoComplete="current-password"
-                        value={password}
-                        onChange={(e) => setPassword(e.target.value)}
-                        placeholder="••••••••••••"
-                        className="w-full pl-10 pr-10 py-2.5 rounded-xl border border-zinc-200 bg-zinc-50/70 text-sm text-zinc-900 placeholder:text-zinc-400 focus:bg-white focus:outline-none focus:ring-2 focus:ring-[#2563EB]/20 focus:border-[#2563EB] transition"
-                      />
-                      <button
-                        type="button"
-                        onClick={() => setShowPassword((v) => !v)}
-                        aria-label={showPassword ? 'Hide password' : 'Show password'}
-                        className="absolute right-3 top-2.5 p-1 text-zinc-400 hover:text-zinc-700 cursor-pointer"
-                      >
-                        {showPassword ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
-                      </button>
-                    </div>
-                  </div>
+                    }
+                  >
+                    <PasswordInput
+                      id="password"
+                      value={password}
+                      onChange={setPassword}
+                      visible={showPassword}
+                      onToggle={() => setShowPassword((v) => !v)}
+                      autoComplete="current-password"
+                      isFr={isFr}
+                    />
+                  </Field>
 
-                  <div className="flex items-center justify-between text-xs pt-0.5">
-                    <label className="inline-flex items-center gap-2 cursor-pointer text-slate-600 select-none">
-                      <input
-                        type="checkbox"
-                        checked={rememberMe}
-                        onChange={(e) => setRememberMe(e.target.checked)}
-                        className="h-4 w-4 rounded accent-[#2563EB]"
-                      />
-                      <span>{isFr ? 'Se souvenir de moi (30 jours)' : 'Remember me (30 days)'}</span>
-                    </label>
-                    <Link to="/application-status" className="text-[#2563EB] hover:underline font-medium">
-                      {isFr ? 'Suivre une demande' : 'Check status'}
-                    </Link>
-                  </div>
+                  <label className="flex items-center gap-2 cursor-pointer text-sm text-slate-600 select-none">
+                    <input
+                      type="checkbox"
+                      checked={rememberMe}
+                      onChange={(e) => setRememberMe(e.target.checked)}
+                      className="h-4 w-4 rounded border-slate-300 accent-[#2563EB]"
+                    />
+                    <span>{isFr ? 'Rester connecté 30 jours' : 'Keep me signed in for 30 days'}</span>
+                  </label>
 
                   <AnimatePresence>
                     {error && (
-                      <motion.div
-                        initial={{ opacity: 0, y: -6 }}
-                        animate={{ opacity: 1, y: 0 }}
-                        exit={{ opacity: 0, y: -6 }}
-                        role="alert"
-                        className="flex items-start gap-2 rounded-xl border border-red-200 bg-red-50 p-3 text-xs text-red-700 font-medium"
-                      >
-                        <AlertCircle className="h-4 w-4 shrink-0 mt-0.5" />
-                        <span>{error}</span>
+                      <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }}>
+                        <Notice tone="error">{error}</Notice>
                       </motion.div>
                     )}
                   </AnimatePresence>
 
-                  <motion.button
-                    type="submit"
-                    disabled={loading}
-                    whileHover={{ scale: loading ? 1 : 1.01 }}
-                    whileTap={{ scale: loading ? 1 : 0.99 }}
-                    className="group w-full py-3 px-4 rounded-xl bg-[#2563EB] hover:bg-[#1D4ED8] text-white text-sm font-semibold disabled:opacity-50 cursor-pointer shadow-sm transition flex items-center justify-center gap-2"
-                  >
-                    <span>{loading ? (isFr ? 'Connexion…' : 'Signing in…') : isFr ? 'Se connecter' : 'Sign in'}</span>
-                    {!loading && <ArrowRight className="h-4 w-4 transition-transform group-hover:translate-x-0.5" />}
-                  </motion.button>
+                  <button type="submit" disabled={loading} className={primaryBtnCls}>
+                    {loading ? (isFr ? 'Connexion…' : 'Signing in…') : isFr ? 'Se connecter' : 'Sign in'}
+                  </button>
                 </form>
-              </>
+              </div>
             ) : (
-              /* 3-Step Forgot Password Flow */
-              <div className="space-y-5">
+              /* 3-step forgot password flow */
+              <div className="space-y-7">
                 <div className="flex items-center justify-between">
                   <button
                     type="button"
                     onClick={closeForgotPassword}
-                    className="inline-flex items-center gap-1.5 text-xs font-semibold text-zinc-500 hover:text-[#0F172A] cursor-pointer"
+                    className="inline-flex items-center gap-1.5 text-sm font-medium text-slate-500 hover:text-slate-900 cursor-pointer"
                   >
                     <ArrowLeft className="h-3.5 w-3.5" />
-                    <span>{isFr ? 'Retour à la connexion' : 'Back to sign in'}</span>
+                    {isFr ? 'Retour' : 'Back to sign in'}
                   </button>
-                  {/* Step indicator */}
-                  <div className="flex items-center gap-1.5">
-                    {(['email', 'otp', 'reset'] as const).map((s, idx) => {
-                      const activeIdx = forgotStep === 'email' ? 0 : forgotStep === 'otp' ? 1 : 2;
-                      return (
-                        <span
-                          key={s}
-                          className={`h-1.5 rounded-full transition-all ${
-                            idx === activeIdx ? 'w-6 bg-[#2563EB]' : idx < activeIdx ? 'w-2.5 bg-emerald-500' : 'w-2.5 bg-zinc-200'
-                          }`}
-                        />
-                      );
-                    })}
-                  </div>
+                  <span className="text-xs font-medium text-slate-400">
+                    {isFr ? `Étape ${stepIndex + 1} sur 3` : `Step ${stepIndex + 1} of 3`}
+                  </span>
                 </div>
 
                 {forgotStep === 'email' && (
-                  <form onSubmit={handleRequestOtp} className="space-y-4">
-                    <div className="space-y-1">
-                      <div className="h-10 w-10 rounded-xl bg-[#2563EB]/10 text-[#2563EB] flex items-center justify-center mb-2">
-                        <KeyRound className="h-5 w-5" />
-                      </div>
-                      <h2 className="text-xl font-extrabold tracking-tight text-[#0F172A]">
-                        {isFr ? 'Réinitialiser votre mot de passe' : 'Reset your password'}
-                      </h2>
-                      <p className="text-xs text-zinc-500 leading-relaxed">
-                        {isFr
-                          ? 'Entrez votre adresse courriel. Nous vous enverrons un code de vérification à 6 chiffres depuis info@dpfleetcore.com.'
-                          : 'Enter your account email address. We will send a 6-digit verification code from info@dpfleetcore.com.'}
-                      </p>
-                    </div>
-
-                    <div>
-                      <label htmlFor="fp-email" className="block text-xs font-semibold text-zinc-700 mb-1.5">
-                        {isFr ? 'Adresse courriel' : 'Email address'}
-                      </label>
-                      <div className="relative">
-                        <Mail className="h-4 w-4 text-zinc-400 absolute left-3.5 top-3" />
-                        <input
-                          id="fp-email"
-                          type="email"
-                          required
-                          autoFocus
-                          value={fpEmail}
-                          onChange={(e) => setFpEmail(e.target.value)}
-                          placeholder="name@company.com"
-                          className="w-full pl-10 pr-3.5 py-2.5 rounded-xl border border-zinc-200 bg-zinc-50/70 text-sm text-zinc-900 placeholder:text-zinc-400 focus:bg-white focus:outline-none focus:ring-2 focus:ring-[#2563EB]/20 focus:border-[#2563EB] transition"
-                        />
-                      </div>
-                    </div>
-
-                    {fpError && (
-                      <div role="alert" className="flex items-start gap-2 rounded-xl border border-red-200 bg-red-50 p-3 text-xs text-red-700 font-medium">
-                        <AlertCircle className="h-4 w-4 shrink-0 mt-0.5" />
-                        <span>{fpError}</span>
-                      </div>
-                    )}
-
-                    <button
-                      type="submit"
-                      disabled={fpLoading}
-                      className="w-full py-3 px-4 rounded-xl bg-[#2563EB] hover:bg-[#1D4ED8] text-white text-sm font-semibold disabled:opacity-50 cursor-pointer shadow-sm transition flex items-center justify-center gap-2"
-                    >
-                      <span>{fpLoading ? (isFr ? 'Envoi du code…' : 'Sending code…') : isFr ? 'Envoyer le code OTP' : 'Send Verification Code'}</span>
-                      {!fpLoading && <ArrowRight className="h-4 w-4" />}
+                  <form onSubmit={handleRequestOtp} className="space-y-5">
+                    <StepHeading
+                      title={isFr ? 'Réinitialiser le mot de passe' : 'Reset your password'}
+                      text={
+                        isFr
+                          ? 'Entrez votre adresse courriel. Nous vous enverrons un code de vérification à 6 chiffres.'
+                          : 'Enter your account email and we’ll send you a 6-digit verification code.'
+                      }
+                    />
+                    <Field id="fp-email" label={isFr ? 'Adresse courriel' : 'Email'}>
+                      <input
+                        id="fp-email"
+                        type="email"
+                        required
+                        autoFocus
+                        value={fpEmail}
+                        onChange={(e) => setFpEmail(e.target.value)}
+                        placeholder="name@company.com"
+                        className={inputCls}
+                      />
+                    </Field>
+                    {fpError && <Notice tone="error">{fpError}</Notice>}
+                    <button type="submit" disabled={fpLoading} className={primaryBtnCls}>
+                      {fpLoading ? (isFr ? 'Envoi du code…' : 'Sending code…') : isFr ? 'Envoyer le code' : 'Send code'}
                     </button>
                   </form>
                 )}
 
                 {forgotStep === 'otp' && (
-                  <form onSubmit={handleVerifyOtp} className="space-y-4">
-                    <div className="space-y-1">
-                      <div className="h-10 w-10 rounded-xl bg-[#2563EB]/10 text-[#2563EB] flex items-center justify-center mb-2">
-                        <ShieldCheck className="h-5 w-5" />
-                      </div>
-                      <h2 className="text-xl font-extrabold tracking-tight text-[#0F172A]">
-                        {isFr ? 'Entrez le code de vérification' : 'Enter verification code'}
-                      </h2>
-                      <p className="text-xs text-zinc-500 leading-relaxed">
-                        {fpInfo ||
-                          (isFr
-                            ? `Code envoyé à ${fpEmail}. Vérifiez votre boîte de réception.`
-                            : `We sent a 6-digit code from info@dpfleetcore.com to ${fpEmail}.`)}
-                      </p>
-                    </div>
-
-                    <div className="flex items-center justify-between gap-2 pt-1">
+                  <form onSubmit={handleVerifyOtp} className="space-y-5">
+                    <StepHeading
+                      title={isFr ? 'Code de vérification' : 'Enter verification code'}
+                      text={
+                        fpInfo ||
+                        (isFr ? `Code envoyé à ${fpEmail}.` : `We sent a 6-digit code to ${fpEmail}.`)
+                      }
+                    />
+                    <div className="flex items-center justify-between gap-2">
                       {otpDigits.map((digit, idx) => (
                         <input
                           key={idx}
@@ -635,25 +481,25 @@ export function LoginPage() {
                           }}
                           type="text"
                           inputMode="numeric"
+                          aria-label={`${isFr ? 'Chiffre' : 'Digit'} ${idx + 1}`}
                           autoComplete={idx === 0 ? 'one-time-code' : 'off'}
                           maxLength={1}
                           value={digit}
                           onChange={(e) => handleOtpChange(idx, e.target.value)}
                           onKeyDown={(e) => handleOtpKeyDown(idx, e)}
                           onPaste={handleOtpPaste}
-                          className="w-11 h-12 sm:w-12 sm:h-13 text-center font-mono text-lg font-extrabold rounded-xl border border-zinc-200 bg-zinc-50/70 text-[#0F172A] focus:bg-white focus:outline-none focus:ring-2 focus:ring-[#2563EB]/25 focus:border-[#2563EB] transition"
+                          className="w-11 h-12 text-center font-mono text-lg font-semibold rounded-md border border-slate-300 bg-white text-slate-900 focus:outline-none focus:ring-2 focus:ring-[#2563EB]/20 focus:border-[#2563EB] transition"
                         />
                       ))}
                     </div>
-
-                    <div className="flex items-center justify-between text-xs pt-0.5">
+                    <div className="flex items-center justify-between text-sm">
                       <button
                         type="button"
                         onClick={() => {
                           setFpError(null);
                           setForgotStep('email');
                         }}
-                        className="text-zinc-500 hover:text-zinc-900 font-medium cursor-pointer"
+                        className="text-slate-500 hover:text-slate-900 font-medium cursor-pointer"
                       >
                         {isFr ? 'Changer de courriel' : 'Change email'}
                       </button>
@@ -661,205 +507,221 @@ export function LoginPage() {
                         type="button"
                         disabled={resendCooldown > 0 || fpLoading}
                         onClick={() => void handleRequestOtp()}
-                        className="inline-flex items-center gap-1 font-semibold text-[#2563EB] hover:underline disabled:text-zinc-400 disabled:no-underline cursor-pointer"
+                        className="inline-flex items-center gap-1.5 font-medium text-[#2563EB] hover:text-[#1D4ED8] disabled:text-slate-400 disabled:cursor-not-allowed cursor-pointer"
                       >
-                        <RefreshCw className="h-3 w-3" />
-                        <span>
-                          {resendCooldown > 0
-                            ? `${isFr ? 'Renvoyer dans' : 'Resend in'} ${resendCooldown}s`
-                            : isFr
-                              ? 'Renvoyer le code'
-                              : 'Resend code'}
-                        </span>
+                        <RefreshCw className="h-3.5 w-3.5" />
+                        {resendCooldown > 0
+                          ? `${isFr ? 'Renvoyer dans' : 'Resend in'} ${resendCooldown}s`
+                          : isFr
+                            ? 'Renvoyer le code'
+                            : 'Resend code'}
                       </button>
                     </div>
-
-                    {fpError && (
-                      <div role="alert" className="flex items-start gap-2 rounded-xl border border-red-200 bg-red-50 p-3 text-xs text-red-700 font-medium">
-                        <AlertCircle className="h-4 w-4 shrink-0 mt-0.5" />
-                        <span>{fpError}</span>
-                      </div>
-                    )}
-
-                    <button
-                      type="submit"
-                      disabled={fpLoading || otpDigits.join('').length !== 6}
-                      className="w-full py-3 px-4 rounded-xl bg-[#2563EB] hover:bg-[#1D4ED8] text-white text-sm font-semibold disabled:opacity-50 cursor-pointer shadow-sm transition flex items-center justify-center gap-2"
-                    >
-                      <span>{fpLoading ? (isFr ? 'Vérification…' : 'Verifying…') : isFr ? 'Valider le code' : 'Verify Code'}</span>
-                      {!fpLoading && <ArrowRight className="h-4 w-4" />}
+                    {fpError && <Notice tone="error">{fpError}</Notice>}
+                    <button type="submit" disabled={fpLoading || otpDigits.join('').length !== 6} className={primaryBtnCls}>
+                      {fpLoading ? (isFr ? 'Vérification…' : 'Verifying…') : isFr ? 'Valider le code' : 'Verify code'}
                     </button>
                   </form>
                 )}
 
                 {forgotStep === 'reset' && (
-                  <form onSubmit={handleResetPassword} className="space-y-4">
-                    <div className="space-y-1">
-                      <div className="h-10 w-10 rounded-xl bg-emerald-50 text-emerald-600 flex items-center justify-center mb-2">
-                        <Lock className="h-5 w-5" />
-                      </div>
-                      <h2 className="text-xl font-extrabold tracking-tight text-[#0F172A]">
-                        {isFr ? 'Créer un nouveau mot de passe' : 'Create new password'}
-                      </h2>
-                      <p className="text-xs text-zinc-500">
-                        {isFr
-                          ? 'Votre identité est vérifiée. Choisissez un nouveau mot de passe sécurisé.'
-                          : 'Code verified. Choose a strong new password for your account.'}
-                      </p>
-                    </div>
-
-                    <div>
-                      <label htmlFor="fp-new-pass" className="block text-xs font-semibold text-zinc-700 mb-1.5">
-                        {isFr ? 'Nouveau mot de passe' : 'New password'}
-                      </label>
-                      <div className="relative">
-                        <Lock className="h-4 w-4 text-zinc-400 absolute left-3.5 top-3" />
-                        <input
-                          id="fp-new-pass"
-                          type={showNewPassword ? 'text' : 'password'}
-                          required
-                          autoFocus
-                          minLength={8}
-                          value={newPassword}
-                          onChange={(e) => setNewPassword(e.target.value)}
-                          placeholder="••••••••••••"
-                          className="w-full pl-10 pr-10 py-2.5 rounded-xl border border-zinc-200 bg-zinc-50/70 text-sm text-zinc-900 placeholder:text-zinc-400 focus:bg-white focus:outline-none focus:ring-2 focus:ring-[#2563EB]/20 focus:border-[#2563EB] transition"
-                        />
-                        <button
-                          type="button"
-                          onClick={() => setShowNewPassword((v) => !v)}
-                          className="absolute right-3 top-2.5 p-1 text-zinc-400 hover:text-zinc-700 cursor-pointer"
-                        >
-                          {showNewPassword ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
-                        </button>
-                      </div>
-                    </div>
-
-                    <div>
-                      <label htmlFor="fp-confirm-pass" className="block text-xs font-semibold text-zinc-700 mb-1.5">
-                        {isFr ? 'Confirmer le nouveau mot de passe' : 'Confirm new password'}
-                      </label>
-                      <div className="relative">
-                        <Lock className="h-4 w-4 text-zinc-400 absolute left-3.5 top-3" />
-                        <input
-                          id="fp-confirm-pass"
-                          type={showConfirmPassword ? 'text' : 'password'}
-                          required
-                          minLength={8}
-                          value={confirmPassword}
-                          onChange={(e) => setConfirmPassword(e.target.value)}
-                          placeholder="••••••••••••"
-                          className="w-full pl-10 pr-10 py-2.5 rounded-xl border border-zinc-200 bg-zinc-50/70 text-sm text-zinc-900 placeholder:text-zinc-400 focus:bg-white focus:outline-none focus:ring-2 focus:ring-[#2563EB]/20 focus:border-[#2563EB] transition"
-                        />
-                        <button
-                          type="button"
-                          onClick={() => setShowConfirmPassword((v) => !v)}
-                          className="absolute right-3 top-2.5 p-1 text-zinc-400 hover:text-zinc-700 cursor-pointer"
-                        >
-                          {showConfirmPassword ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
-                        </button>
-                      </div>
-                    </div>
-
-                    {/* Live password validation checklist */}
-                    <div className="rounded-xl bg-zinc-50 border border-zinc-200/80 p-3 space-y-1.5 text-[11px]">
-                      <div className={`flex items-center gap-1.5 font-medium ${newPassword.length >= 8 ? 'text-emerald-700' : 'text-zinc-500'}`}>
-                        <CheckCircle2 className={`h-3.5 w-3.5 ${newPassword.length >= 8 ? 'text-emerald-600' : 'text-zinc-300'}`} />
-                        <span>{isFr ? 'Au moins 8 caractères' : 'At least 8 characters'}</span>
-                      </div>
-                      <div
-                        className={`flex items-center gap-1.5 font-medium ${
-                          confirmPassword.length > 0 && newPassword === confirmPassword ? 'text-emerald-700' : 'text-zinc-500'
-                        }`}
-                      >
-                        <CheckCircle2
-                          className={`h-3.5 w-3.5 ${
-                            confirmPassword.length > 0 && newPassword === confirmPassword ? 'text-emerald-600' : 'text-zinc-300'
-                          }`}
-                        />
-                        <span>{isFr ? 'Les deux mots de passe correspondent' : 'Passwords match'}</span>
-                      </div>
-                    </div>
-
-                    {fpError && (
-                      <div role="alert" className="flex items-start gap-2 rounded-xl border border-red-200 bg-red-50 p-3 text-xs text-red-700 font-medium">
-                        <AlertCircle className="h-4 w-4 shrink-0 mt-0.5" />
-                        <span>{fpError}</span>
-                      </div>
-                    )}
-
+                  <form onSubmit={handleResetPassword} className="space-y-5">
+                    <StepHeading
+                      title={isFr ? 'Nouveau mot de passe' : 'Create a new password'}
+                      text={
+                        isFr
+                          ? 'Votre identité est vérifiée. Choisissez un nouveau mot de passe.'
+                          : 'Code verified. Choose a strong new password for your account.'
+                      }
+                    />
+                    <Field id="fp-new-pass" label={isFr ? 'Nouveau mot de passe' : 'New password'}>
+                      <PasswordInput
+                        id="fp-new-pass"
+                        value={newPassword}
+                        onChange={setNewPassword}
+                        visible={showNewPassword}
+                        onToggle={() => setShowNewPassword((v) => !v)}
+                        autoComplete="new-password"
+                        autoFocus
+                        minLength={8}
+                        isFr={isFr}
+                      />
+                    </Field>
+                    <Field id="fp-confirm-pass" label={isFr ? 'Confirmer le mot de passe' : 'Confirm new password'}>
+                      <PasswordInput
+                        id="fp-confirm-pass"
+                        value={confirmPassword}
+                        onChange={setConfirmPassword}
+                        visible={showConfirmPassword}
+                        onToggle={() => setShowConfirmPassword((v) => !v)}
+                        autoComplete="new-password"
+                        minLength={8}
+                        isFr={isFr}
+                      />
+                    </Field>
+                    <ul className="space-y-1.5 text-xs">
+                      <Requirement met={newPassword.length >= 8}>
+                        {isFr ? 'Au moins 8 caractères' : 'At least 8 characters'}
+                      </Requirement>
+                      <Requirement met={confirmPassword.length > 0 && newPassword === confirmPassword}>
+                        {isFr ? 'Les mots de passe correspondent' : 'Passwords match'}
+                      </Requirement>
+                    </ul>
+                    {fpError && <Notice tone="error">{fpError}</Notice>}
                     <button
                       type="submit"
                       disabled={fpLoading || newPassword.length < 8 || newPassword !== confirmPassword}
-                      className="w-full py-3 px-4 rounded-xl bg-[#2563EB] hover:bg-[#1D4ED8] text-white text-sm font-semibold disabled:opacity-50 cursor-pointer shadow-sm transition flex items-center justify-center gap-2"
+                      className={primaryBtnCls}
                     >
-                      <span>{fpLoading ? (isFr ? 'Enregistrement…' : 'Updating password…') : isFr ? 'Mettre à jour le mot de passe' : 'Update Password'}</span>
-                      {!fpLoading && <Check className="h-4 w-4" />}
+                      {fpLoading
+                        ? isFr ? 'Enregistrement…' : 'Updating password…'
+                        : isFr ? 'Mettre à jour le mot de passe' : 'Update password'}
                     </button>
                   </form>
                 )}
               </div>
             )}
-          </div>
-        </motion.div>
 
-        {/* Account options for companies that are not signed in yet */}
-        <div className="max-w-md w-full mx-auto space-y-3">
-          <div className="flex items-center gap-3 text-[11px] font-semibold uppercase tracking-[0.14em] text-zinc-400">
-            <span className="h-px flex-1 bg-zinc-200" />
-            {isFr ? 'Pas encore de compte ?' : 'New to DP FleetCore?'}
-            <span className="h-px flex-1 bg-zinc-200" />
-          </div>
-
-          <Link
-            to="/request-access"
-            className="group flex items-center gap-3.5 rounded-2xl bg-[#0F172A] hover:bg-[#1E293B] text-white px-4 py-3.5 shadow-md transition hover:-translate-y-0.5"
-          >
-            <span className="h-10 w-10 shrink-0 rounded-xl bg-[#F59E0B] text-[#0F172A] flex items-center justify-center">
-              <UserPlus className="h-5 w-5" />
-            </span>
-            <span className="min-w-0 flex-1 text-left">
-              <span className="block text-sm font-bold">{isFr ? 'Demander l’accès' : 'Request access'}</span>
-              <span className="block text-xs text-slate-300">
-                {isFr ? 'Ouvrez un espace DP FleetCore pour votre entreprise' : 'Open a DP FleetCore workspace for your company'}
-              </span>
-            </span>
-            <ArrowRight className="h-4 w-4 shrink-0 text-slate-300 transition-transform group-hover:translate-x-0.5" />
-          </Link>
-
-          <div className="grid grid-cols-2 gap-3">
-            {[
-              {
-                to: '/application-status',
-                icon: FileSearch,
-                title: isFr ? 'Suivre une demande' : 'Track application',
-                sub: isFr ? 'Voir le statut de votre demande' : 'Check your request status',
-              },
-              {
-                to: '/activate-account',
-                icon: KeyRound,
-                title: isFr ? 'Activer un compte' : 'Activate account',
-                sub: isFr ? 'Utiliser votre clé d’activation' : 'Use your activation key',
-              },
-            ].map((item) => (
-              <Link
-                key={item.to}
-                to={item.to}
-                className="group flex items-center gap-3 rounded-2xl border border-zinc-200 bg-white px-3.5 py-3 shadow-xs transition hover:border-[#2563EB]/40 hover:shadow-md hover:-translate-y-0.5"
-              >
-                <span className="h-9 w-9 shrink-0 rounded-xl bg-blue-50 text-[#2563EB] flex items-center justify-center">
-                  <item.icon className="h-4 w-4" />
-                </span>
-                <span className="min-w-0 flex-1">
-                  <span className="block text-xs font-bold text-zinc-900 leading-tight">{item.title}</span>
-                  <span className="block text-[11px] text-zinc-500 leading-snug">{item.sub}</span>
-                </span>
-                <ChevronRight className="h-4 w-4 shrink-0 text-zinc-300 transition group-hover:text-[#2563EB] group-hover:translate-x-0.5" />
-              </Link>
-            ))}
-          </div>
+            {forgotStep === 'none' && (
+              <div className="mt-10 pt-6 border-t border-slate-200 space-y-3 text-sm">
+                <p className="text-slate-600">
+                  {isFr ? 'Nouvelle entreprise ?' : 'New to DP FleetCore?'}{' '}
+                  <Link to="/request-access" className="font-medium text-[#2563EB] hover:text-[#1D4ED8]">
+                    {isFr ? 'Demander l’accès' : 'Request access'}
+                  </Link>
+                </p>
+                <p className="flex flex-wrap gap-x-4 gap-y-1 text-slate-500">
+                  <Link to="/application-status" className="hover:text-slate-900">
+                    {isFr ? 'Suivre une demande' : 'Track an application'}
+                  </Link>
+                  <Link to="/activate-account" className="hover:text-slate-900">
+                    {isFr ? 'Activer un compte' : 'Activate an account'}
+                  </Link>
+                  <Link to="/" className="lg:hidden hover:text-slate-900">
+                    {isFr ? 'Site public' : 'Public site'}
+                  </Link>
+                </p>
+              </div>
+            )}
+          </motion.div>
         </div>
-      </div>
+      </main>
     </div>
+  );
+}
+
+const inputCls =
+  'w-full h-10 px-3 rounded-md border border-slate-300 bg-white text-sm text-slate-900 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-[#2563EB]/20 focus:border-[#2563EB] transition';
+
+const primaryBtnCls =
+  'w-full h-10 px-4 rounded-md bg-[#2563EB] hover:bg-[#1D4ED8] text-white text-sm font-medium disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-[#2563EB]/40 focus-visible:ring-offset-2';
+
+function BrandMark({ dark = false }: { dark?: boolean }) {
+  return (
+    <Link to="/" className="flex items-center gap-2.5">
+      <span className={`h-8 w-8 rounded-md flex items-center justify-center ${dark ? 'bg-white/10' : 'bg-[#0F172A]'}`}>
+        <Truck className="h-4 w-4 text-white" />
+      </span>
+      <span className="leading-tight">
+        <span className={`block text-sm font-semibold tracking-wide ${dark ? 'text-white' : 'text-slate-900'}`}>
+          DP <span className={dark ? 'text-[#60A5FA]' : 'text-[#2563EB]'}>FleetCore</span>
+        </span>
+        {dark && <span className="block text-[11px] text-slate-500">by Dulan Progiciel</span>}
+      </span>
+    </Link>
+  );
+}
+
+function Field({ id, label, action, children }: { id: string; label: string; action?: ReactNode; children: ReactNode }) {
+  return (
+    <div className="space-y-1.5">
+      <div className="flex items-center justify-between">
+        <label htmlFor={id} className="block text-sm font-medium text-slate-700">
+          {label}
+        </label>
+        {action}
+      </div>
+      {children}
+    </div>
+  );
+}
+
+function PasswordInput({
+  id,
+  value,
+  onChange,
+  visible,
+  onToggle,
+  autoComplete,
+  autoFocus,
+  minLength,
+  isFr,
+}: {
+  id: string;
+  value: string;
+  onChange: (value: string) => void;
+  visible: boolean;
+  onToggle: () => void;
+  autoComplete: string;
+  autoFocus?: boolean;
+  minLength?: number;
+  isFr: boolean;
+}) {
+  return (
+    <div className="relative">
+      <input
+        id={id}
+        type={visible ? 'text' : 'password'}
+        required
+        autoFocus={autoFocus}
+        minLength={minLength}
+        autoComplete={autoComplete}
+        value={value}
+        onChange={(e) => onChange(e.target.value)}
+        className={`${inputCls} pr-10`}
+      />
+      <button
+        type="button"
+        onClick={onToggle}
+        aria-label={visible ? (isFr ? 'Masquer le mot de passe' : 'Hide password') : isFr ? 'Afficher le mot de passe' : 'Show password'}
+        className="absolute inset-y-0 right-0 px-3 flex items-center text-slate-400 hover:text-slate-700 cursor-pointer"
+      >
+        {visible ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+      </button>
+    </div>
+  );
+}
+
+function StepHeading({ title, text }: { title: string; text: string }) {
+  return (
+    <div className="space-y-1.5">
+      <h2 className="text-2xl font-semibold tracking-tight text-slate-900">{title}</h2>
+      <p className="text-sm text-slate-500 leading-relaxed">{text}</p>
+    </div>
+  );
+}
+
+function Notice({ tone, children }: { tone: 'error' | 'success'; children: ReactNode }) {
+  const isError = tone === 'error';
+  const Icon = isError ? AlertCircle : CheckCircle2;
+  return (
+    <div
+      role={isError ? 'alert' : 'status'}
+      className={`flex items-start gap-2 rounded-md border px-3 py-2.5 text-sm ${
+        isError ? 'border-red-200 bg-red-50 text-red-700' : 'border-emerald-200 bg-emerald-50 text-emerald-800'
+      }`}
+    >
+      <Icon className="h-4 w-4 shrink-0 mt-0.5" />
+      <span>{children}</span>
+    </div>
+  );
+}
+
+function Requirement({ met, children }: { met: boolean; children: ReactNode }) {
+  return (
+    <li className={`flex items-center gap-2 ${met ? 'text-emerald-700' : 'text-slate-500'}`}>
+      <Check className={`h-3.5 w-3.5 ${met ? 'text-emerald-600' : 'text-slate-300'}`} />
+      <span>{children}</span>
+    </li>
   );
 }
