@@ -102,7 +102,8 @@ export async function sendEmail(opts: {
   if (!tx) return false;
   try {
     await tx.sendMail({
-      from: env.SMTP_FROM,
+      // A blank SMTP_FROM in .env must still send from the info address.
+      from: env.SMTP_FROM.trim() || 'DP FleetCore <info@dpfleetcore.com>',
       to: opts.to,
       replyTo: opts.replyTo ?? 'info@dpfleetcore.com',
       subject: opts.subject,
@@ -231,8 +232,15 @@ export async function sendDriverWelcomeEmail(opts: {
   companyName: string;
   password: string;
   isReset?: boolean;
+  /** Set when the admin moved this login to a new email address (this one). */
+  emailChanged?: boolean;
 }): Promise<boolean> {
   const loginUrl = `${env.APP_URL.replace(/\/$/, '')}/login`;
+  const intro = opts.emailChanged
+    ? `Your administrator at <strong>${escapeHtml(opts.companyName)}</strong> has changed the login email of your DP FleetCore driver account to this address and issued a new temporary password.`
+    : opts.isReset
+      ? `Your administrator at <strong>${escapeHtml(opts.companyName)}</strong> has issued new login credentials for your DP FleetCore driver account.`
+      : `Your administrator at <strong>${escapeHtml(opts.companyName)}</strong> has created your DP FleetCore driver account. Use the credentials below to sign in to the Driver App.`;
   const steps = [
     'Open the DP FleetCore app (or the link below) and sign in with the username and temporary password above.',
     'Tap <strong>Profile</strong> in the bottom menu, then <strong>Change password</strong>.',
@@ -241,18 +249,20 @@ export async function sendDriverWelcomeEmail(opts: {
   ];
   const stepsText = steps.map((step) => step.replace(/<\/?strong>/g, ''));
   const html = wrapBrandedLayout({
-    preheader: opts.isReset
-      ? `Your DP FleetCore driver login was updated by your administrator`
-      : `Your DP FleetCore driver account for ${opts.companyName} has been created`,
-    badge: opts.isReset ? 'Login Updated' : 'Account Created',
-    heading: opts.isReset ? 'Your driver login was updated' : 'Your driver account has been created',
+    preheader: opts.emailChanged
+      ? `Your DP FleetCore driver login email was changed to this address`
+      : opts.isReset
+        ? `Your DP FleetCore driver login was updated by your administrator`
+        : `Your DP FleetCore driver account for ${opts.companyName} has been created`,
+    badge: opts.emailChanged ? 'Login Email Changed' : opts.isReset ? 'Login Updated' : 'Account Created',
+    heading: opts.emailChanged
+      ? 'Your login email was updated'
+      : opts.isReset
+        ? 'Your driver login was updated'
+        : 'Your driver account has been created',
     bodyHtml: `
       <p style="margin:0 0 12px">Hello <strong>${escapeHtml(opts.driverName)}</strong>,</p>
-      <p style="margin:0 0 16px">${
-        opts.isReset
-          ? `Your administrator at <strong>${escapeHtml(opts.companyName)}</strong> has issued new login credentials for your DP FleetCore driver account.`
-          : `Your administrator at <strong>${escapeHtml(opts.companyName)}</strong> has created your DP FleetCore driver account. Use the credentials below to sign in to the Driver App.`
-      }</p>
+      <p style="margin:0 0 16px">${intro}</p>
       <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="background:#F8FAFC;border:1px solid #E2E8F0;border-radius:12px;margin:16px 0;font-size:14px">
         <tr>
           <td style="padding:14px 16px 6px;color:#64748B;width:150px">Username</td>
@@ -278,16 +288,16 @@ export async function sendDriverWelcomeEmail(opts: {
   });
   return sendEmail({
     to: opts.to,
-    subject: opts.isReset
-      ? `[DP FleetCore] Your driver login was updated — ${opts.companyName}`
-      : `[DP FleetCore] Your driver account has been created — ${opts.companyName}`,
+    subject: opts.emailChanged
+      ? `[DP FleetCore] Your driver login email was changed — ${opts.companyName}`
+      : opts.isReset
+        ? `[DP FleetCore] Your driver login was updated — ${opts.companyName}`
+        : `[DP FleetCore] Your driver account has been created — ${opts.companyName}`,
     html,
     text: [
       `Hello ${opts.driverName},`,
       '',
-      opts.isReset
-        ? `Your administrator at ${opts.companyName} has issued new login credentials for your DP FleetCore driver account.`
-        : `Your administrator at ${opts.companyName} has created your DP FleetCore driver account.`,
+      intro.replace(/<\/?strong>/g, ''),
       '',
       `Username: ${opts.to}`,
       `Temporary password: ${opts.password}`,
@@ -300,6 +310,34 @@ export async function sendDriverWelcomeEmail(opts: {
       '',
       '— DP FleetCore (info@dpfleetcore.com)',
     ].join('\n'),
+  });
+}
+
+/** Security notice to the OLD address when an admin moves a login to a new email. No credentials. */
+export async function sendLoginEmailChangedNoticeEmail(opts: {
+  to: string;
+  driverName: string;
+  companyName: string;
+  newEmail: string;
+}): Promise<boolean> {
+  const [local = '', domain = ''] = opts.newEmail.split('@');
+  const maskedNew = `${local.slice(0, 2)}${'•'.repeat(Math.max(1, local.length - 2))}@${domain}`;
+  const html = wrapBrandedLayout({
+    preheader: 'Your DP FleetCore login email was changed',
+    badge: 'Security Notice',
+    heading: 'Your login email was changed',
+    bodyHtml: `
+      <p style="margin:0 0 12px">Hello <strong>${escapeHtml(opts.driverName)}</strong>,</p>
+      <p style="margin:0 0 16px">Your administrator at <strong>${escapeHtml(opts.companyName)}</strong> changed the login email of your DP FleetCore driver account to <strong>${escapeHtml(maskedNew)}</strong>. This address can no longer be used to sign in.</p>
+      <p style="margin:0">If you did not expect this change, please contact your administrator right away.</p>
+    `,
+    footerNote: 'This is an automatic security notice. No action is needed if you expected this change.',
+  });
+  return sendEmail({
+    to: opts.to,
+    subject: `[DP FleetCore] Your login email was changed — ${opts.companyName}`,
+    html,
+    text: `Hello ${opts.driverName},\n\nYour administrator at ${opts.companyName} changed the login email of your DP FleetCore driver account to ${maskedNew}. This address can no longer be used to sign in.\n\nIf you did not expect this change, please contact your administrator right away.\n\n— DP FleetCore (info@dpfleetcore.com)`,
   });
 }
 

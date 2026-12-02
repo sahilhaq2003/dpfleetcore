@@ -8,7 +8,7 @@ import { truckStep, type TruckAction } from '../domain/status/workflows.ts';
 import { requireAuth, requirePermission, requireTenant } from '../middleware/auth.ts';
 import { AppError } from '../middleware/errorHandler.ts';
 import { writeAudit } from '../services/audit.ts';
-import { sendDriverWelcomeEmail } from '../services/email.ts';
+import { sendDriverWelcomeEmail, sendLoginEmailChangedNoticeEmail } from '../services/email.ts';
 import { notifyCompanyStaff } from '../services/notifications.ts';
 
 export const masterDataRouter = Router();
@@ -363,14 +363,28 @@ masterDataRouter.post('/drivers/:id/credentials', requireAuth, requireTenant, re
       newValue: { driverId: driver.id, loginEmail: normalizedEmail },
     });
     const company = await prisma.company.findUnique({ where: { id: companyId }, select: { tradingName: true, legalName: true } });
+    const companyName = company?.tradingName || company?.legalName || 'DP FleetCore';
+    const previousEmail = driver.user?.email?.toLowerCase() ?? null;
+    const emailChanged = Boolean(previousEmail && previousEmail !== normalizedEmail);
     const welcomeEmailSent = await sendDriverWelcomeEmail({
       to: normalizedEmail,
       driverName: driver.fullName,
-      companyName: company?.tradingName || company?.legalName || 'DP FleetCore',
+      companyName,
       password: data.password,
       isReset: Boolean(driver.userId),
+      emailChanged,
     }).catch(() => false);
-    res.json({ ...updated, welcomeEmailSent });
+    // Tell the old address its login moved (security notice, no credentials).
+    const previousEmailNotified =
+      emailChanged && previousEmail
+        ? await sendLoginEmailChangedNoticeEmail({
+            to: previousEmail,
+            driverName: driver.fullName,
+            companyName,
+            newEmail: normalizedEmail,
+          }).catch(() => false)
+        : null;
+    res.json({ ...updated, welcomeEmailSent, emailChanged, previousEmailNotified });
   } catch (err) {
     next(err);
   }

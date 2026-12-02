@@ -330,6 +330,8 @@ export function DriversPage() {
   const [licenceClass, setLicenceClass] = useState('1');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
+  /** Login email the driver had when the edit form was opened ('' = no login yet). */
+  const [editOriginalEmail, setEditOriginalEmail] = useState('');
   const [feedback, setFeedback] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
   const [credDriverId, setCredDriverId] = useState<string | null>(null);
   const [credEmail, setCredEmail] = useState('');
@@ -360,7 +362,8 @@ export function DriversPage() {
     setEmployeeNo(d.employeeNo ?? '');
     setPhoneE164(d.phoneE164 ?? '');
     setLicenceClass(d.licenceClass ?? '1');
-    setEmail('');
+    setEmail(d.user?.email ?? '');
+    setEditOriginalEmail(d.user?.email ?? '');
     setPassword('');
     setFormOpen(true);
   }
@@ -381,7 +384,32 @@ export function DriversPage() {
             licenceClass: licenceClass || null,
           }),
         });
-        setFeedback({ type: 'ok', text: isFr ? 'Chauffeur mis à jour.' : 'Driver updated.' });
+        const loginEmail = email.trim().toLowerCase();
+        const emailChanged = Boolean(loginEmail) && loginEmail !== editOriginalEmail.trim().toLowerCase();
+        if (loginEmail && (emailChanged || password)) {
+          // New email and/or password: save the login and email the driver (sent from info@dpfleetcore.com).
+          const saved = await apiFetch<{ welcomeEmailSent?: boolean; previousEmailNotified?: boolean | null }>(
+            `/api/v1/drivers/${editDriverId}/credentials`,
+            { method: 'POST', token: accessToken, body: JSON.stringify({ email: loginEmail, password }) },
+          );
+          if (saved.welcomeEmailSent) {
+            setFeedback({
+              type: 'ok',
+              text: isFr
+                ? `Chauffeur mis à jour. Les nouveaux identifiants ont été envoyés par courriel à ${loginEmail}.`
+                : `Driver updated. The new login details were emailed to ${loginEmail}.`,
+            });
+          } else {
+            setFeedback({
+              type: 'err',
+              text: isFr
+                ? `Chauffeur mis à jour, mais le courriel n’a pas pu être envoyé à ${loginEmail}. Transmettez-lui ses identifiants vous-même.`
+                : `Driver updated, but the email to ${loginEmail} could not be sent. Please share the login details with the driver yourself.`,
+            });
+          }
+        } else {
+          setFeedback({ type: 'ok', text: isFr ? 'Chauffeur mis à jour.' : 'Driver updated.' });
+        }
       } else {
         const created = await apiFetch<{ welcomeEmailSent?: boolean | null }>('/api/v1/drivers', {
           method: 'POST',
@@ -517,7 +545,7 @@ export function DriversPage() {
 
       <CollapsibleFormPanel
         open={formOpen}
-        title={isFr ? 'Nouveau chauffeur' : 'Add New Driver'}
+        title={editDriverId ? (isFr ? 'Modifier le chauffeur' : 'Edit Driver') : isFr ? 'Nouveau chauffeur' : 'Add New Driver'}
         subtitle={isFr ? 'Ajoutez courriel + mot de passe pour un accès immédiat au Portail Chauffeur.' : 'Include email + password for instant Driver Portal access.'}
         onClose={() => setFormOpen(false)}
       >
@@ -546,7 +574,23 @@ export function DriversPage() {
           </div>
           <div>
             <label className={fieldLabel}>{isFr ? 'Mot de passe (min 8 car.)' : 'Password (min 8 chars)'}</label>
-            <input type="password" minLength={email.trim() ? 8 : undefined} required={Boolean(email.trim())} value={password} onChange={(e) => setPassword(e.target.value)} placeholder="••••••••" className={fieldInput} />
+            <input
+              type="password"
+              autoComplete="new-password"
+              minLength={email.trim() ? 8 : undefined}
+              required={editDriverId ? Boolean(email.trim()) && email.trim().toLowerCase() !== editOriginalEmail.trim().toLowerCase() : Boolean(email.trim())}
+              value={password}
+              onChange={(e) => setPassword(e.target.value)}
+              placeholder={editDriverId && editOriginalEmail ? (isFr ? 'Laisser vide pour conserver' : 'Leave blank to keep current') : '••••••••'}
+              className={fieldInput}
+            />
+            {editDriverId && (
+              <p className="mt-1 text-[11px] text-[var(--text-muted)]">
+                {isFr
+                  ? 'Un nouveau courriel ou mot de passe sera envoyé au chauffeur par courriel.'
+                  : 'A new email or password will be emailed to the driver.'}
+              </p>
+            )}
           </div>
           <div className="sm:col-span-3 flex justify-end gap-2 pt-2 border-t border-[var(--border)]">
             <button type="button" onClick={() => setFormOpen(false)} className={secondaryBtn}>{isFr ? 'Annuler' : 'Cancel'}</button>
