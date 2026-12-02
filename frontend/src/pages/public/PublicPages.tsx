@@ -34,6 +34,7 @@ import {
 import { apiFetch, ApiClientError } from '../../services/api/client.ts';
 import { useAuthStore, type AuthUser } from '../../stores/authStore.ts';
 import { InteractiveProductSimulation } from './InteractiveProductSimulation.tsx';
+import { DriverAppSection } from './DriverAppSection.tsx';
 
 // ── Shared public-site content (single source of truth for Landing / Why / Modules / How it works) ──
 // Plain business language that matches what the product does today. Keep FR and EN in sync.
@@ -577,6 +578,17 @@ export function LandingPage() {
             >
               <span>{isFr ? 'Se connecter' : 'Sign in'}</span>
             </Link>
+            <a
+              href="#driver-app"
+              onClick={(e) => {
+                e.preventDefault();
+                document.getElementById('driver-app')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+              }}
+              className="w-full sm:w-auto justify-center px-6 py-3 rounded-xl text-zinc-300 hover:text-white font-semibold text-sm flex items-center gap-2 transition"
+            >
+              <Smartphone className="h-4 w-4" />
+              <span>{isFr ? 'Application chauffeur' : 'Driver app'}</span>
+            </a>
           </motion.div>
 
           {/* Micro Trust Row */}
@@ -778,6 +790,9 @@ export function LandingPage() {
           </div>
         </div>
       </section>
+
+      {/* Driver app: details + install */}
+      <DriverAppSection isFr={isFr} />
 
       {/* 5-Step How It Works + Final CTA */}
       <section id="how-it-works" className="scroll-mt-24 bg-white text-zinc-800 py-20 px-6">
