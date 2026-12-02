@@ -260,7 +260,7 @@ export function AppShell({ children }: { children: ReactNode }) {
                 <button
                   type="button"
                   onClick={() => navigate(`${base}/maintenance`)}
-                  className="py-1.5 px-2.5 rounded-xl border border-[var(--border)] bg-[var(--bg)]/60 hover:bg-[var(--bg)] hover:border-zinc-300 text-[var(--text)] font-medium flex items-center justify-center gap-1.5 cursor-pointer"
+                  className="py-1.5 px-2.5 rounded-xl border border-[var(--border)] bg-[var(--bg)]/60 hover:bg-[var(--bg)] hover:border-zinc-300 dark:hover:border-white/20 text-[var(--text)] font-medium flex items-center justify-center gap-1.5 cursor-pointer"
                 >
                   <Wrench className="h-3 w-3 text-[var(--text-muted)]" />
                   <span className="truncate">{isFr ? 'Entretien' : 'Maintenance'}</span>
@@ -268,7 +268,7 @@ export function AppShell({ children }: { children: ReactNode }) {
                 <button
                   type="button"
                   onClick={() => void quickExportExcel()}
-                  className="py-1.5 px-2.5 rounded-xl border border-[var(--border)] bg-[var(--bg)]/60 hover:bg-[var(--bg)] hover:border-zinc-300 text-[var(--text)] font-medium flex items-center justify-center gap-1.5 cursor-pointer"
+                  className="py-1.5 px-2.5 rounded-xl border border-[var(--border)] bg-[var(--bg)]/60 hover:bg-[var(--bg)] hover:border-zinc-300 dark:hover:border-white/20 text-[var(--text)] font-medium flex items-center justify-center gap-1.5 cursor-pointer"
                 >
                   <Download className="h-3 w-3 text-[var(--text-muted)]" />
                   <span className="truncate">{isFr ? 'Export CSV' : 'Export CSV'}</span>
@@ -289,7 +289,7 @@ export function AppShell({ children }: { children: ReactNode }) {
                 className={`w-full flex items-center justify-between gap-2 px-2.5 py-2 rounded-xl text-[13px] font-medium cursor-pointer text-left ${
                   isActive
                     ? 'bg-[#2563EB]/10 text-[#0F172A] border border-[#2563EB]/25 font-semibold shadow-2xs dark:bg-[#2563EB]/20 dark:text-white'
-                    : 'text-[var(--text-muted)] border border-transparent hover:bg-[#F8FAFC] hover:text-[#0F172A] hover:translate-x-0.5 dark:hover:bg-white/[0.05]'
+                    : 'text-[var(--text-muted)] border border-transparent hover:bg-[#F8FAFC] hover:text-[#0F172A] hover:translate-x-0.5 dark:hover:bg-white/[0.06] dark:hover:text-white'
                 }`}
               >
                 <span className="flex items-center gap-2.5 min-w-0">
