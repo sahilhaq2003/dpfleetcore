@@ -45,6 +45,7 @@ import { NotificationCenter } from '../components/ui/NotificationCenter.tsx';
 import { NotificationPreferencesCard } from '../components/ui/NotificationPreferencesCard.tsx';
 import { ChangePasswordCard, ChangePasswordPrompt } from '../components/driver/ChangePassword.tsx';
 import { DevicePermissionsSheet } from '../components/driver/DevicePermissionsSheet.tsx';
+import { promptInstall, useInstallPrompt } from '../utils/installPrompt.ts';
 
 const PW_PROMPT_DISMISSED_KEY = 'dpfc_pw_prompt_dismissed';
 const PERM_PROMPT_SNOOZED_KEY = 'dpfc_perm_prompt_snoozed';
@@ -707,48 +708,21 @@ export function DriverPwaPage({ standalone = false }: { standalone?: boolean }) 
   }
 
   const [autoBuiltWeek, setAutoBuiltWeek] = useState(false);
-  const [installPrompt, setInstallPrompt] = useState<
-    (Event & { prompt: () => Promise<void>; userChoice: Promise<{ outcome: string }> }) | null
-  >(null);
-  const [isInstalled, setIsInstalled] = useState(false);
-  const [isIos, setIsIos] = useState(false);
+  // One-tap install on Android/desktop browsers; iPhone needs Share → Add to Home Screen (no API).
+  const { canInstall, installed: isInstalled } = useInstallPrompt();
+  const installPrompt = canInstall;
+  const isIos =
+    typeof navigator !== 'undefined' &&
+    (/iphone|ipad|ipod/i.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1));
   const [showIosGuide, setShowIosGuide] = useState(false);
 
-  useEffect(() => {
-    const standaloneMode =
-      window.matchMedia('(display-mode: standalone)').matches ||
-      Boolean((window.navigator as unknown as { standalone?: boolean }).standalone);
-    setIsInstalled(standaloneMode);
-    setIsIos(/iphone|ipad|ipod/i.test(window.navigator.userAgent));
-
-    const onBeforeInstall = (e: Event) => {
-      e.preventDefault();
-      setInstallPrompt(e as Event & { prompt: () => Promise<void>; userChoice: Promise<{ outcome: string }> });
-    };
-    const onInstalled = () => {
-      setIsInstalled(true);
-      setInstallPrompt(null);
-    };
-    window.addEventListener('beforeinstallprompt', onBeforeInstall);
-    window.addEventListener('appinstalled', onInstalled);
-    return () => {
-      window.removeEventListener('beforeinstallprompt', onBeforeInstall);
-      window.removeEventListener('appinstalled', onInstalled);
-    };
-  }, []);
-
   async function triggerInstallApp() {
-    if (installPrompt) {
-      await installPrompt.prompt();
-      const choice = await installPrompt.userChoice;
-      if (choice.outcome === 'accepted') {
-        setIsInstalled(true);
-        setInstallPrompt(null);
-        showToast(isFr ? 'Application installée !' : 'App installed on your phone!');
-      }
+    const outcome = await promptInstall();
+    if (outcome === 'accepted') {
+      showToast(isFr ? 'Application installée !' : 'App installed on your phone!');
       return;
     }
-    setShowIosGuide((v) => !v);
+    if (outcome === 'unavailable') setShowIosGuide((v) => !v);
   }
 
   async function buildCurrentWeek(silent = false) {

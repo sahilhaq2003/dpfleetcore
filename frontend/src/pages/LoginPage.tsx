@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState, type ClipboardEvent, type FormEvent, type KeyboardEvent, type ReactNode } from 'react';
 import { Link, useNavigate } from 'react-router';
 import { motion, AnimatePresence } from 'framer-motion';
-import { Truck, Globe, AlertCircle, Eye, EyeOff, ArrowLeft, Check, CheckCircle2, RefreshCw } from 'lucide-react';
+import { Truck, Globe, AlertCircle, Eye, EyeOff, ArrowLeft, Check, CheckCircle2, RefreshCw, Download } from 'lucide-react';
+import { promptInstall, useInstallPrompt } from '../utils/installPrompt.ts';
 import { apiFetch, ApiClientError } from '../services/api/client.ts';
 import { useAuthStore, type AuthUser } from '../stores/authStore.ts';
 
@@ -48,6 +49,7 @@ export function LoginPage() {
   }, [resendCooldown]);
 
   const isFr = locale === 'fr-CA';
+  const { canInstall } = useInstallPrompt();
 
   function openForgotPassword() {
     setError(null);
@@ -587,6 +589,17 @@ export function LoginPage() {
                   </form>
                 )}
               </div>
+            )}
+
+            {forgotStep === 'none' && canInstall && (
+              <button
+                type="button"
+                onClick={() => void promptInstall()}
+                className="mt-6 w-full h-10 px-4 rounded-md border border-slate-300 bg-white text-sm font-medium text-slate-700 hover:bg-slate-50 cursor-pointer transition-colors flex items-center justify-center gap-2"
+              >
+                <Download className="h-4 w-4" />
+                {isFr ? 'Installer l’app sur ce téléphone' : 'Install the app on this phone'}
+              </button>
             )}
 
             {forgotStep === 'none' && (
