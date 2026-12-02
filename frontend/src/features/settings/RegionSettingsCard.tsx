@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { Globe2, CheckCircle2 } from 'lucide-react';
 import { apiFetch } from '../../services/api/client.ts';
 import { setCompanyRegion } from './companyRegion.ts';
-import { COUNTRY_TIME_ZONES, countryForZone, findCountry, zoneCityLabel, zoneOffsetLabel } from './countryTimeZones.ts';
+import { COUNTRY_TIME_ZONES, countryForZone, findCountry, primaryZoneForCountry, zoneCityLabel, zoneOffsetLabel } from './countryTimeZones.ts';
 
 interface CompanyProfile {
   country: string;
@@ -48,8 +48,9 @@ export function RegionSettingsCard({ token, isFr }: { token: string; isFr: boole
   function onCountryChange(code: string) {
     setCountry(code);
     setMessage(null);
-    const c = findCountry(code);
-    if (c && !c.zones.includes(timeZone)) setTimeZone(c.zones[0]!);
+    // Auto-adjust: switch to the selected country's main time zone.
+    const zone = primaryZoneForCountry(code);
+    if (zone) setTimeZone(zone);
   }
 
   const dirty = !!saved && (saved.country !== country || saved.timeZone !== timeZone);
@@ -88,8 +89,8 @@ export function RegionSettingsCard({ token, isFr }: { token: string; isFr: boole
       </h2>
       <p className="text-xs text-[var(--text-muted)]">
         {isFr
-          ? 'Choisissez le pays de l’entreprise, puis son fuseau horaire. Il sert aux dates des bons, aux feuilles de temps et aux rappels.'
-          : 'Choose the company’s country, then its time zone. It’s used for job dates, timesheets and reminders.'}
+          ? 'Choisissez le pays de l’entreprise : le fuseau horaire s’ajuste automatiquement. Il sert aux dates des bons, aux feuilles de temps, aux rappels et aux cartes.'
+          : 'Choose the company’s country — the time zone adjusts automatically. It’s used for job dates, timesheets, reminders and maps.'}
       </p>
       <div className="grid gap-3 sm:grid-cols-2">
         <label className="space-y-1 text-xs">
@@ -108,16 +109,27 @@ export function RegionSettingsCard({ token, isFr }: { token: string; isFr: boole
         </label>
         <label className="space-y-1 text-xs">
           <span className="font-medium">{isFr ? 'Fuseau horaire' : 'Time zone'}</span>
-          <select
-            value={timeZone}
-            onChange={(e) => { setTimeZone(e.target.value); setMessage(null); }}
-            disabled={!saved || zones.length === 0}
-            className="w-full rounded-md border border-[var(--border)] bg-[var(--surface)] px-2.5 py-2 text-sm"
-          >
-            {zones.map((z) => (
-              <option key={z} value={z}>{zoneCityLabel(z)} ({zoneOffsetLabel(z, now)})</option>
-            ))}
-          </select>
+          {zones.length > 1 ? (
+            <select
+              value={timeZone}
+              onChange={(e) => { setTimeZone(e.target.value); setMessage(null); }}
+              disabled={!saved}
+              className="w-full rounded-md border border-[var(--border)] bg-[var(--surface)] px-2.5 py-2 text-sm"
+            >
+              {zones.map((z) => (
+                <option key={z} value={z}>{zoneCityLabel(z)} ({zoneOffsetLabel(z, now)})</option>
+              ))}
+            </select>
+          ) : (
+            <div className="w-full rounded-md border border-[var(--border)] bg-[var(--surface-muted,transparent)] px-2.5 py-2 text-sm text-[var(--text-muted)]">
+              {timeZone ? `${zoneCityLabel(timeZone)} (${zoneOffsetLabel(timeZone, now)})` : '—'}
+            </div>
+          )}
+          <span className="block text-[11px] text-[var(--text-muted)]">
+            {zones.length > 1
+              ? isFr ? 'Réglé automatiquement sur le fuseau principal du pays — modifiable si votre entreprise est dans une autre région.' : 'Set automatically to the country’s main zone — change it if your company is in another region.'
+              : isFr ? 'Réglé automatiquement selon le pays.' : 'Set automatically from the country.'}
+          </span>
         </label>
       </div>
       <div className="flex flex-wrap items-center justify-between gap-2 text-xs">

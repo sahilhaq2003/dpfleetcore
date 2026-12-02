@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { apiFetch } from '../../services/api/client.ts';
 import { useAuthStore } from '../../stores/authStore.ts';
+import { countryAnchor } from './countryTimeZones.ts';
 
 /**
  * The active company's country + time zone (Settings → Region), shared by every map.
@@ -78,7 +79,12 @@ const COUNTRY_MAP_VIEWS: Record<string, MapView> = {
 };
 
 export function mapViewForCountry(country: string | null | undefined): MapView {
-  return COUNTRY_MAP_VIEWS[(country ?? '').toUpperCase()] ?? COUNTRY_MAP_VIEWS.CA!;
+  const cc = (country ?? '').toUpperCase();
+  const tuned = COUNTRY_MAP_VIEWS[cc];
+  if (tuned) return tuned;
+  // Any other country: its main time-zone city (IANA zone.tab coordinates).
+  const anchor = countryAnchor(cc);
+  return anchor ? { center: anchor, zoom: 9 } : COUNTRY_MAP_VIEWS.CA!;
 }
 
 let cached: { companyId: string; region: CompanyRegion } | null = null;
