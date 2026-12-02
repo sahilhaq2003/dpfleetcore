@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.6.0 — 2026-12-02 (Paste client message → New Job form)
+### Added
+- New Job: "Coller le message du client / Paste client message" panel. It parses SMS / WhatsApp / email text with rules only (no LLM, no network) and pre-fills the form. Badges show "à vérifier" / "incertain", focusing a field highlights its source text, and unused fragments and warnings are listed. Fields the dispatcher already edited are only replaced after confirmation. A client not in master data offers "Créer le client « X »". Nothing is saved automatically.
+- Shared domain module `dispatch-message/parse.ts` (`parseDispatchMessage`). It is an adapter over the existing rule engine and is synced to the frontend with `sms/*`.
+- `POST /api/v1/jobs/parse-message` (dispatch ability) returns the same `ParseResult`.
+- Jobs: client job ref, site contact, pickup, dump, material and the original message are saved, shown in job details, and searchable by client ref. Migration `20261202090000_dispatch_message_fields` adds `pickupLocation` and `dumpLocation`.
+- Engine: billing cues "au tonnage" and "à voyage"; truck category "toile".
+- Tests: 23 backend parser tests (goldens A/B/C plus synthetic variants), 5 frontend fill-logic tests, and a Playwright spec `frontend/tests/e2e/paste-dispatch-message.spec.ts`.
+
 ## 0.5.0 — 2026-12-01 (DP FleetCore UPDATES U-01..U-17)
 ### Added
 - Dispatch Board Recycle Bin: deleting a job moves it to a 30-day bin (restore or delete forever); expired jobs are purged automatically. Migration `20261201120000_job_recycle_bin`.

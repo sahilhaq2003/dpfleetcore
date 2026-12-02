@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
+import { tr } from '../../features/dispatch-message/fill.ts';
 import {
   X,
   MapPin,
@@ -40,6 +41,12 @@ interface JobDetailsPayload {
     truckQuantity: number;
     billingMethod: string | null;
     instructions: string | null;
+    clientReference?: string | null;
+    foremanName?: string | null;
+    pickupLocation?: string | null;
+    dumpLocation?: string | null;
+    materialText?: string | null;
+    originalSms?: string | null;
     travelHours: string | null;
     workHours: string | null;
     enRouteAt?: string | null;
@@ -329,6 +336,17 @@ export function JobDetailsModal({
                   <div className="text-[11px] text-[var(--text-muted)]">
                     {data.job.jobType ?? '—'} · {data.job.billingMethod ?? '—'} · {data.job.truckQuantity}× {data.job.truckType ?? '—'}
                   </div>
+                  {([['clientJobRef', data.job.clientReference], ['siteContact', data.job.foremanName], ['pickupLocation', data.job.pickupLocation], ['dumpLocation', data.job.dumpLocation], ['material', data.job.materialText]] as const)
+                    .filter(([, v]) => v)
+                    .map(([k, v]) => (
+                      <div key={k} className="text-[11px]"><span className="text-[var(--text-muted)]">{tr(isFr ? 'fr-CA' : 'en-CA', `dispatchMessage.field.${k}`)}:</span> {v}</div>
+                    ))}
+                  {data.job.originalSms && (
+                    <details className="text-[11px]">
+                      <summary className="cursor-pointer text-[var(--text-muted)]">{tr(isFr ? 'fr-CA' : 'en-CA', 'dispatchMessage.field.sourceMessage')}</summary>
+                      <pre className="mt-1 whitespace-pre-wrap font-mono rounded border border-[var(--border)] p-2">{data.job.originalSms}</pre>
+                    </details>
+                  )}
                   {(data.job.travelHours || data.job.workHours) && (
                     <div className="inline-flex items-center gap-2 pt-1 font-mono text-[11px] font-semibold text-emerald-700">
                       <span>{isFr ? 'Dépl' : 'Travel'}: {data.job.travelHours ?? '0'}h</span>

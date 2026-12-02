@@ -24,6 +24,9 @@ Nothing below is company policy. Each item is stored as a `system_settings` row 
 | D-18 | "VIDE AU" semantics (Example B) | Read as "report empty at" → pickup/loading location, flagged with the reason `reportEmptyAt` | `extract.ts` |
 | D-19 | Date order in numeric dates | DD/MM (Quebec usage, as on the FMJ ticket). When both parts are ≤ 12 the date is flagged ambiguous | `extract.ts`, `receipt.py` |
 | D-20 | Truck status on cancellation | A truck returns to Available only when it has no other live assignment | API service (to implement) |
+| D-21 | Paste dispatch message → job form truck category (task 2026-12-02) | **Provisional.** "3 ess hybride" → "3 essieux hybride"; "3ESS" / "2X3ESS" / "semi 3ss" → "3 essieux (3ESS)" and raises a "confirm truck category" warning; "toile" → "Toile". Edit `TRUCK_CATEGORY_BY_EQUIPMENT` once the office confirms (see D-02) | `dispatch-message/parse.ts` |
+| D-22 | Columns for the pasted-message fields (task 2026-12-02 §5) | **Provisional.** Reuse existing `jobs` columns instead of adding duplicates: client_job_ref → `clientReference`, site_contact_name → `foremanName`, material → `materialText`, source_message → `originalSms`. Only `pickupLocation` and `dumpLocation` are new. API field names match the columns | migration `20261202090000_dispatch_message_fields` |
+| D-23 | Inferred values in the paste box (task 2026-12-02) | **Provisional.** Missing year → nearest future date and "demain"/"aujourd'hui" → relative to today, both pre-filled as "à vérifier". DD/MM ambiguity or a weekday that contradicts the date → "incertain". Weekday-only or several dates/times → left blank. An unlabelled 2-word name (Example B) → site contact, "à vérifier" | `dispatch-message/parse.ts` |
 
 ## Legal and privacy confirmations required before production (R-SEC-07)
 - Quebec *Law 25* obligations: privacy officer, privacy impact assessment for GPS tracking, and the employee tracking notice text.

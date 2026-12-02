@@ -44,6 +44,7 @@ export const DEFAULT_DICTIONARIES: ExtractionDictionaries = {
     { id: 'eq-2ss', label: 'Semi 2 essieux', aliases: ['semi 2ss', '2ss', '2 ess', '2ess', '2 essieux'] },
     { id: 'eq-4ss', label: 'Semi 4 essieux', aliases: ['semi 4ss', '4ss', '4 ess', '4ess', '4 essieux'] },
     { id: 'eq-flowboy', label: 'Flow Boy', aliases: ['flow boy', 'flowboy', 'flow-boy'] },
+    { id: 'eq-toile', label: 'Toile', aliases: ['toile', 'benne a toile', 'tarp trailer'] },
     { id: 'eq-10r', label: '10 roues', aliases: ['10 roues', '10roues', '10 wheeler', '10-wheeler', 'dix roues'] },
     { id: 'eq-12r', label: '12 roues', aliases: ['12 roues', '12roues', '12 wheeler', '12-wheeler', 'douze roues'] },
   ],

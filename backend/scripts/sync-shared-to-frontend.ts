@@ -22,6 +22,10 @@ export const SHARED_DOMAIN_FILES = [
   'money/decimal.ts',
   'money/billing.ts',
   'export/tabular.ts',
+  'sms/text.ts',
+  'sms/dictionaries.ts',
+  'sms/extract.ts',
+  'dispatch-message/parse.ts',
 ] as const;
 
 export const LOCALE_FILES = ['fr-CA.json', 'en-CA.json'] as const;

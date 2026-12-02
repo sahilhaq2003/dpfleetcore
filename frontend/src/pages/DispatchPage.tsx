@@ -1,5 +1,9 @@
 import { appConfirm, appPrompt } from '../components/ui/AppDialog';
-import { useEffect, useState, type FormEvent } from 'react';
+import { useEffect, useRef, useState, type FormEvent } from 'react';
+import { PasteMessagePanel, FillBadge } from '../features/dispatch-message/PasteMessagePanel.tsx';
+import { dirtyFields, planFill, tr, withoutConflicts, type FillPlan, type FormField, type FormValues } from '../features/dispatch-message/fill.ts';
+import { TRUCK_CATEGORIES, type ParseResult } from '../shared/dispatch-message/parse.ts';
+import type { Span } from '../shared/sms/text.ts';
 import { useLocation } from 'react-router';
 import { SearchableSelect } from '../components/ui/WorkspacePrimitives.tsx';
 import { LocationSearchInput } from '../components/ui/LocationSearchInput.tsx';
@@ -27,6 +31,7 @@ import { StatusBadge } from '../components/ui/StatusBadge.tsx';
 
 const JOB_TYPES = ['Excavation', 'Asphalte/Planage', 'Béton liquide', 'Gros calibre', 'Double', 'Neige'];
 const SEMI_TRUCK_TYPES = ['Semi 3 Axle', 'Semi 4 Axle', 'Flow Boy'];
+const ALL_TRUCK_TYPES = [...new Set([...SEMI_TRUCK_TYPES, ...TRUCK_CATEGORIES])];
 const ALL_STATUSES = [
   'requested',
   'scheduled',
@@ -64,6 +69,12 @@ interface JobItem {
   assignedDriver?: { id: string; fullName: string; phoneE164: string | null } | null;
   assignedVehicle?: { id: string; unitNumber: string; plate: string; status: string; vehicleType?: string | null; equipmentType?: { labelEn: string; labelFr: string } } | null;
   instructions: string | null;
+  clientReference?: string | null;
+  foremanName?: string | null;
+  pickupLocation?: string | null;
+  dumpLocation?: string | null;
+  materialText?: string | null;
+  originalSms?: string | null;
   travelHours: string | null;
   workHours: string | null;
   navigationUrl?: string;
@@ -85,7 +96,7 @@ export function DispatchPage() {
   const canDeleteJobs = Boolean(user?.abilities?.includes('delete_jobs'));
 
   const [jobs, setJobs] = useState<JobItem[]>([]);
-  const [clients, setClients] = useState<Array<{ id: string; name: string }>>([]);
+  const [clients, setClients] = useState<Array<{ id: string; name: string; aliases?: unknown }>>([]);
   const [drivers, setDrivers] = useState<Array<{ id: string; fullName: string; status?: string }>>([]);
   const [trucks, setTrucks] = useState<Array<{ id: string; unitNumber: string; plate: string; status: string; vehicleType?: string | null; equipmentType?: { labelEn: string; labelFr: string } }>>([]);
   const [statusFilter, setStatusFilter] = useState('');
@@ -127,6 +138,78 @@ export function DispatchPage() {
   const [assignedVehicleId, setAssignedVehicleId] = useState('');
   const [instructions, setInstructions] = useState('');
   const [editOverrideReason, setEditOverrideReason] = useState('');
+  // Fields filled from a pasted client message
+  const [clientReference, setClientReference] = useState('');
+  const [foremanName, setForemanName] = useState('');
+  const [pickupLocation, setPickupLocation] = useState('');
+  const [dumpLocation, setDumpLocation] = useState('');
+  const [materialText, setMaterialText] = useState('');
+  const [originalSms, setOriginalSms] = useState('');
+  const [pasteText, setPasteText] = useState('');
+  const [fillMeta, setFillMeta] = useState<Pick<FillPlan, 'confidence' | 'sources'>>({ confidence: {}, sources: {} });
+  const [highlight, setHighlight] = useState<Span | null>(null);
+  /** Form values right after open / last fill: anything different since then was edited by the dispatcher. */
+  const baselineRef = useRef<FormValues | null>(null);
+
+  const formValues = (): FormValues => ({
+    clientId, clientReference, jobDate, startTime, truckQuantity, truckType, location, foremanName,
+    pickupLocation, materialText, dumpLocation, jobType, billingMethod, instructions,
+  });
+  const setters: Record<FormField, (v: string | number) => void> = {
+    clientId: (v) => setClientId(String(v)), clientReference: (v) => setClientReference(String(v)), jobDate: (v) => setJobDate(String(v)),
+    startTime: (v) => setStartTime(String(v)), truckQuantity: (v) => setTruckQuantity(Number(v)), truckType: (v) => setTruckType(String(v)),
+    location: (v) => setLocation(String(v)), foremanName: (v) => setForemanName(String(v)), pickupLocation: (v) => setPickupLocation(String(v)),
+    materialText: (v) => setMaterialText(String(v)), dumpLocation: (v) => setDumpLocation(String(v)), jobType: (v) => setJobType(String(v)),
+    billingMethod: (v) => setBillingMethod(v as 'by_hour' | 'by_ton' | 'voyage'), instructions: (v) => setInstructions(String(v)),
+  };
+  const FIELD_LABEL: Record<FormField, string> = {
+    clientId: 'Client', clientReference: tr(locale, 'dispatchMessage.field.clientJobRef'), jobDate: 'Date', startTime: isFr ? 'Début' : 'Start',
+    truckQuantity: isFr ? 'Qté' : 'Qty', truckType: isFr ? 'Catégorie camion' : 'Truck type', location: isFr ? 'Adresse' : 'Location',
+    foremanName: tr(locale, 'dispatchMessage.field.siteContact'), pickupLocation: tr(locale, 'dispatchMessage.field.pickupLocation'),
+    materialText: tr(locale, 'dispatchMessage.field.material'), dumpLocation: tr(locale, 'dispatchMessage.field.dumpLocation'),
+    jobType: isFr ? 'Type de travail' : 'Job type', billingMethod: isFr ? 'Facturation' : 'Billing', instructions: 'Instructions',
+  };
+
+  async function handleParsed(result: ParseResult, text: string) {
+    const current = formValues();
+    const dirty = dirtyFields(current, baselineRef.current ?? current);
+    let plan = planFill(result, current, dirty, { jobTypes: JOB_TYPES });
+    if (plan.conflicts.length) {
+      const ok = await appConfirm({
+        title: tr(locale, 'dispatchMessage.panelTitle'),
+        message: tr(locale, 'dispatchMessage.confirmOverwrite', { fields: plan.conflicts.map((f) => FIELD_LABEL[f]).join(', ') }),
+        tone: 'warning',
+      });
+      if (!ok) plan = withoutConflicts(plan);
+    }
+    for (const [f, v] of Object.entries(plan.values) as [FormField, string | number][]) setters[f](v);
+    baselineRef.current = { ...current, ...plan.values };
+    setFillMeta({ confidence: plan.confidence, sources: plan.sources });
+    setOriginalSms(text);
+    setFormError(null);
+  }
+
+  async function createClientFromMessage(name: string) {
+    if (!accessToken) return;
+    const finalName = await appPrompt({ title: tr(locale, 'dispatchMessage.createClient', { name }), input: { label: 'Client', required: true, defaultValue: name } });
+    if (!finalName?.trim()) return;
+    try {
+      const created = await apiFetch<{ id?: string }>('/api/v1/clients', { method: 'POST', token: accessToken, body: JSON.stringify({ name: finalName.trim() }) });
+      const cRes = await apiFetch<{ items: Array<{ id: string; name: string; aliases?: unknown }> }>('/api/v1/clients', { token: accessToken });
+      setClients(cRes.items);
+      const newId = created.id ?? cRes.items.find((c) => c.name === finalName.trim())?.id;
+      if (newId) setClientId(newId);
+    } catch (err) {
+      setFormError(err instanceof ApiClientError ? `${err.code}: ${err.messageKey}` : 'Failed to create client');
+    }
+  }
+
+  /** Focus/hover on a filled field highlights where it came from in the pasted text. */
+  const srcProps = (f: FormField) => ({
+    onFocusCapture: () => setHighlight(fillMeta.sources[f] ?? null),
+    onMouseEnter: () => setHighlight(fillMeta.sources[f] ?? null),
+  });
+  const badge = (f: FormField) => <FillBadge confidence={fillMeta.confidence[f]} locale={locale} />;
 
   function notify(msg: string) {
     setToast(msg);
@@ -137,7 +220,7 @@ export function DispatchPage() {
     if (!accessToken) return;
     const [jRes, cRes, dRes, tRes] = await Promise.all([
       apiFetch<{ items: JobItem[] }>('/api/v1/jobs', { token: accessToken }),
-      apiFetch<{ items: Array<{ id: string; name: string }> }>('/api/v1/clients', { token: accessToken }),
+      apiFetch<{ items: Array<{ id: string; name: string; aliases?: unknown }> }>('/api/v1/clients', { token: accessToken }),
       apiFetch<{ items: Array<{ id: string; fullName: string; status?: string }> }>('/api/v1/drivers', { token: accessToken }),
       apiFetch<{ items: Array<{ id: string; unitNumber: string; plate: string; status: string; vehicleType?: string | null; equipmentType?: { labelEn: string; labelFr: string } }> }>('/api/v1/trucks', { token: accessToken }),
     ]);
@@ -179,6 +262,20 @@ export function DispatchPage() {
     setAssignedVehicleId('');
     setInstructions('');
     setEditOverrideReason('');
+    setClientReference('');
+    setForemanName('');
+    setPickupLocation('');
+    setDumpLocation('');
+    setMaterialText('');
+    setOriginalSms('');
+    setPasteText('');
+    setFillMeta({ confidence: {}, sources: {} });
+    setHighlight(null);
+    baselineRef.current = {
+      clientId, clientReference: '', jobDate: new Date().toISOString().slice(0, 10), startTime: '07:00', truckQuantity: 1,
+      truckType: SEMI_TRUCK_TYPES[0]!, location: '', foremanName: '', pickupLocation: '', materialText: '', dumpLocation: '',
+      jobType: JOB_TYPES[0]!, billingMethod: 'by_hour', instructions: '',
+    };
     setError(null);
     setFormError(null);
     setCreateOpen(true);
@@ -200,6 +297,14 @@ export function DispatchPage() {
     setAssignedDriverId(job.assignedDriverId ?? '');
     setAssignedVehicleId(job.assignedVehicleId ?? '');
     setInstructions(job.instructions ?? '');
+    setClientReference(job.clientReference ?? '');
+    setForemanName(job.foremanName ?? '');
+    setPickupLocation(job.pickupLocation ?? '');
+    setDumpLocation(job.dumpLocation ?? '');
+    setMaterialText(job.materialText ?? '');
+    setOriginalSms(job.originalSms ?? '');
+    setFillMeta({ confidence: {}, sources: {} });
+    setHighlight(null);
     setEditOverrideReason('');
     setError(null);
     setFormError(null);
@@ -272,6 +377,12 @@ export function DispatchPage() {
       assignedDriverId: assignedDriverId || null,
       assignedVehicleId: assignedVehicleId || null,
       instructions: instructions.trim() || null,
+      clientReference: clientReference.trim() || null,
+      foremanName: foremanName.trim() || null,
+      pickupLocation: pickupLocation.trim() || null,
+      dumpLocation: dumpLocation.trim() || null,
+      materialText: materialText.trim() || null,
+      ...(editJob ? {} : { originalSms: originalSms.trim() || null }),
     };
     try {
       if (editJob) {
@@ -421,6 +532,7 @@ export function DispatchPage() {
     const q = searchQ.toLowerCase();
     return (
       j.jobNumber.toLowerCase().includes(q) ||
+      (j.clientReference ?? '').toLowerCase().includes(q) ||
       (j.title ?? '').toLowerCase().includes(q) ||
       (j.clientNameSnapshot ?? '').toLowerCase().includes(q) ||
       (j.location ?? '').toLowerCase().includes(q) ||
@@ -899,6 +1011,17 @@ export function DispatchPage() {
             </div>
 
             <div className="grid sm:grid-cols-2 gap-3">
+              {!editJob && (
+                <PasteMessagePanel
+                  locale={locale}
+                  clients={clients}
+                  text={pasteText}
+                  onTextChange={setPasteText}
+                  onParsed={handleParsed}
+                  onCreateClient={(name) => void createClientFromMessage(name)}
+                  highlight={highlight}
+                />
+              )}
               {/* 1. Driver & Vehicle at Top */}
               <div>
                 <label className="block mb-1 font-medium">{isFr ? 'Chauffeur assigné' : 'Assigned driver'}</label>
@@ -1059,13 +1182,13 @@ export function DispatchPage() {
               )}
 
               {/* 2. Date & Time right below Driver/Vehicle */}
-              <div>
-                <label className="block mb-1 font-medium">{isFr ? 'Date *' : 'Date *'}</label>
+              <div {...srcProps('jobDate')}>
+                <label className="block mb-1 font-medium">{isFr ? 'Date *' : 'Date *'}{badge('jobDate')}</label>
                 <input type="date" required value={jobDate} onChange={(e) => { setJobDate(e.target.value); setFormError(null); }} className="w-full px-2.5 py-1.5 rounded border border-[var(--border)] bg-transparent" />
               </div>
               <div className="grid grid-cols-2 gap-2">
-                <div>
-                  <label className="block mb-1 font-medium">{isFr ? 'Début *' : 'Start *'}</label>
+                <div {...srcProps('startTime')}>
+                  <label className="block mb-1 font-medium">{isFr ? 'Début *' : 'Start *'}{badge('startTime')}</label>
                   <input type="time" required value={startTime} onChange={(e) => { setStartTime(e.target.value); setFormError(null); }} className="w-full px-2.5 py-1.5 rounded border border-[var(--border)] bg-transparent" />
                 </div>
                 <div>
@@ -1086,8 +1209,8 @@ export function DispatchPage() {
               </div>
 
               {/* 3. Client & Optional Job Title */}
-              <div>
-                <label className="block mb-1 font-medium">{isFr ? 'Client *' : 'Client *'}</label>
+              <div {...srcProps('clientId')}>
+                <label className="block mb-1 font-medium">{isFr ? 'Client *' : 'Client *'}{badge('clientId')}</label>
                 <SearchableSelect
                   value={clientId}
                   onChange={(v) => { setClientId(v); setFormError(null); }}
@@ -1104,14 +1227,14 @@ export function DispatchPage() {
               </div>
 
               {/* 4. Job Type & Billing Method */}
-              <div>
-                <label className="block mb-1 font-medium">{isFr ? 'Type de travail' : 'Job type'}</label>
+              <div {...srcProps('jobType')}>
+                <label className="block mb-1 font-medium">{isFr ? 'Type de travail' : 'Job type'}{badge('jobType')}</label>
                 <select value={jobType} onChange={(e) => setJobType(e.target.value)} className="w-full px-2.5 py-1.5 rounded border border-[var(--border)] bg-[var(--surface)]">
                   {JOB_TYPES.map((t) => <option key={t} value={t}>{t}</option>)}
                 </select>
               </div>
-              <div>
-                <label className="block mb-1 font-medium">{isFr ? 'Méthode de facturation' : 'Billing method'}</label>
+              <div {...srcProps('billingMethod')}>
+                <label className="block mb-1 font-medium">{isFr ? 'Méthode de facturation' : 'Billing method'}{badge('billingMethod')}</label>
                 <select value={billingMethod} onChange={(e) => setBillingMethod(e.target.value as 'by_hour' | 'by_ton' | 'voyage')} className="w-full px-2.5 py-1.5 rounded border border-[var(--border)] bg-[var(--surface)]">
                   <option value="by_hour">{isFr ? 'À l’heure (By Hour)' : 'By Hour'}</option>
                   <option value="by_ton">{isFr ? 'À la tonne (By Ton)' : 'By Ton'}</option>
@@ -1121,11 +1244,15 @@ export function DispatchPage() {
 
               {/* 5. Truck Type & Qty */}
               <div className="sm:col-span-2 grid grid-cols-3 gap-3">
-                <div className="col-span-2">
-                  <label className="block mb-1 font-medium">{isFr ? 'Catégorie camion' : 'Truck type'}</label>
+                <div className="col-span-2" {...srcProps('truckType')}>
+                  <label className="block mb-1 font-medium">{isFr ? 'Catégorie camion' : 'Truck type'}{badge('truckType')}</label>
                   {selectedVehicleIsSemi ? (
                     <select value={truckType} onChange={(e) => setTruckType(e.target.value)} className="w-full px-2.5 py-1.5 rounded border border-[var(--border)] bg-[var(--surface)]">
                       {SEMI_TRUCK_TYPES.map((t) => <option key={t} value={t}>{t}</option>)}
+                    </select>
+                  ) : !assignedVehicleId ? (
+                    <select value={truckType} onChange={(e) => setTruckType(e.target.value)} aria-label={isFr ? 'Catégorie camion' : 'Truck type'} className="w-full px-2.5 py-1.5 rounded border border-[var(--border)] bg-[var(--surface)]">
+                      {(ALL_TRUCK_TYPES.includes(truckType) ? ALL_TRUCK_TYPES : [truckType, ...ALL_TRUCK_TYPES]).map((t) => <option key={t} value={t}>{t}</option>)}
                     </select>
                   ) : (
                     <div className="w-full px-2.5 py-1.5 rounded border border-[var(--border)] bg-[var(--bg)] text-[var(--text-muted)]">
@@ -1133,15 +1260,15 @@ export function DispatchPage() {
                     </div>
                   )}
                 </div>
-                <div>
-                  <label className="block mb-1 font-medium">{isFr ? 'Qté' : 'Qty'}</label>
+                <div {...srcProps('truckQuantity')}>
+                  <label className="block mb-1 font-medium">{isFr ? 'Qté' : 'Qty'}{badge('truckQuantity')}</label>
                   <input type="number" min={1} max={99} value={truckQuantity} onChange={(e) => { setTruckQuantity(Number(e.target.value)); setFormError(null); }} className="w-full px-2.5 py-1.5 rounded border border-[var(--border)] bg-transparent" />
                 </div>
               </div>
 
               {/* 6. Location & Google Maps URL */}
-              <div className="sm:col-span-2">
-                <label className="block mb-1 font-medium">{isFr ? 'Adresse / Lieu * (recherche Google Maps)' : 'Location * (Google Maps search)'}</label>
+              <div className="sm:col-span-2" {...srcProps('location')}>
+                <label className="block mb-1 font-medium">{isFr ? 'Adresse / Lieu * (recherche Google Maps)' : 'Location * (Google Maps search)'}{badge('location')}</label>
                 <LocationSearchInput
                   required
                   value={location}
@@ -1160,9 +1287,23 @@ export function DispatchPage() {
                 <input type="url" value={googleMapsUrl} onChange={(e) => { setGoogleMapsUrl(e.target.value); setFormError(null); }} placeholder="https://maps.google.com/@45.5017,-73.5673,15z" className="w-full px-2.5 py-1.5 rounded border border-[var(--border)] bg-transparent" />
               </div>
 
+              {/* 6b. Details from the client's message */}
+              {([
+                ['clientReference', clientReference, setClientReference, 'clientJobRef', 64],
+                ['foremanName', foremanName, setForemanName, 'siteContact', 160],
+                ['pickupLocation', pickupLocation, setPickupLocation, 'pickupLocation', 500],
+                ['dumpLocation', dumpLocation, setDumpLocation, 'dumpLocation', 500],
+                ['materialText', materialText, setMaterialText, 'material', 160],
+              ] as const).map(([field, value, set, labelKey, max]) => (
+                <div key={field} {...srcProps(field)}>
+                  <label htmlFor={`job-${field}`} className="block mb-1 font-medium">{tr(locale, `dispatchMessage.field.${labelKey}`)}{badge(field)}</label>
+                  <input id={`job-${field}`} value={value} maxLength={max} onChange={(e) => set(e.target.value)} className="w-full px-2.5 py-1.5 rounded border border-[var(--border)] bg-transparent" />
+                </div>
+              ))}
+
               {/* 7. Instructions */}
-              <div className="sm:col-span-2">
-                <label className="block mb-1 font-medium">{isFr ? 'Instructions' : 'Instructions'}</label>
+              <div className="sm:col-span-2" {...srcProps('instructions')}>
+                <label className="block mb-1 font-medium">{isFr ? 'Instructions' : 'Instructions'}{badge('instructions')}</label>
                 <textarea rows={2} value={instructions} onChange={(e) => setInstructions(e.target.value)} className="w-full px-2.5 py-1.5 rounded border border-[var(--border)] bg-transparent" />
               </div>
               {editJob && canOverride && (

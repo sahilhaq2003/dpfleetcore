@@ -297,8 +297,8 @@ export function extractSms(text: string, opts: ExtractOptions = {}): SmsDraft {
   const bases: { v: BillingBasis; span: Span }[] = [];
   const BASIS: [BillingBasis, RegExp][] = [
     ['HOURLY', /(?<![\p{L}])(?:(?:a|au)\s*l\s*'?\s*heure|hourly|per\s+hour|by\s+the\s+hour|taux\s+horaire|a\s+taux\s+horaire)(?![\p{L}])/gu],
-    ['PER_TONNE', /(?<![\p{L}])(?:a\s+la\s+tonne|par\s+tonne|per\s+(?:metric\s+)?ton(?:ne)?s?|by\s+the\s+ton(?:ne)?)(?![\p{L}])/gu],
-    ['PER_TRIP', /(?<![\p{L}])(?:au\s+voyage|par\s+voyage|per\s+(?:trip|load)|by\s+the\s+(?:trip|load))(?![\p{L}])/gu],
+    ['PER_TONNE', /(?<![\p{L}])(?:a\s+la\s+tonne|au\s+tonnage|par\s+tonne|per\s+(?:metric\s+)?ton(?:ne)?s?|by\s+the\s+ton(?:ne)?)(?![\p{L}])/gu],
+    ['PER_TRIP', /(?<![\p{L}])(?:au\s+voyage|a\s+voyage|par\s+voyage|per\s+(?:trip|load)|by\s+the\s+(?:trip|load))(?![\p{L}])/gu],
   ];
   for (const [v, re] of BASIS) for (const m of scan(re)) {
     bases.push({ v, span: spanOf(m) });

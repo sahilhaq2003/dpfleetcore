@@ -49,6 +49,14 @@ All 17 items (U-01..U-17) are implemented. See docs/UPDATES-CHECKLIST.md.
 ### Resume here
 - Fix or update the 2 failing domain tests, install pytest and run the OCR tests, apply the migration, then do the visual check against docs/updates/image-notes.md.
 
+## Paste client message → New Job — 2026-12-02
+- Backend domain tests: **99 / 99 pass** (76 existing + 23 new). Frontend unit tests: **6 / 6 pass**. `check:sync` passes (12 modules + 2 locales). Locale key-parity passes.
+- Frontend `tsc`: 0 errors. Backend `tsc`: only the 3 errors that were already there (seed-full-demo null check, @types/nodemailer, `req.file`).
+- Migration applied to the local DB. The two 2026-12-01 migrations were already present in the DB, applied outside Prisma, so they were marked applied with `prisma migrate resolve`. `migrate status`: up to date.
+- **Not verified:** `vite build` and the Playwright E2E. Both crashed with out-of-memory: C: had 0.17 GB free, so the page file could not grow. esbuild transpiles every changed file without error. Once disk space is freed, re-run `npx vite build` and `npx playwright test` (uses system Edge, needs API :5000 + `npm run dev`).
+- Client Requests "convert to job" screen: still hidden (U-updates). It can call `POST /api/v1/jobs/parse-message` when it is re-enabled. No UI was added there.
+- No lint script exists in either package.
+
 ## Next steps
 1. Add Vitest + Supertest API integration test suite against `veloce_fleet_test` and Playwright E2E tests (AT-01…AT-11).
 2. Wire BullMQ + Redis worker for asynchronous OCR calls to `backend/ocr-service` and optional Ollama enrichment once Docker/Ollama are running.

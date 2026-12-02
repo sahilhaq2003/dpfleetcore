@@ -740,7 +740,9 @@ model Job {
   foremanContact         String?          @db.VarChar(64)
   safetyInstructions     String?          @db.Text // verbatim, original language
   notes                  String?          @db.Text
-  originalSms            String?          @db.Text // verbatim (R-I18N-03)
+  originalSms            String?          @db.Text // verbatim (R-I18N-03); also the pasted dispatch message (source_message)
+  pickupLocation         String?          @db.VarChar(500) // loading / "vide au" location from the client message
+  dumpLocation           String?          @db.VarChar(500)
   aiExtractionId         String?          @db.Char(26)
   status                 AssignmentStatus @default(DRAFT) // derived aggregate, recomputed in-transaction
   duplicatedFromId       String?          @db.Char(26)

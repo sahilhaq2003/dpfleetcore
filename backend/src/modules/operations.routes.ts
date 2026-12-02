@@ -18,6 +18,7 @@ import { broadcastLiveLocation, notifyCompanyStaff, notifyDriverById } from '../
 import { assignmentsLocked, driverNextStatus, driverPrevStatus, transitionJob, type JobActor, type JobStatus } from '../domain/status/job.ts';
 import { canTransitionWeek, financialPeriodLocked, type WeeklyTimesheetStatus } from '../domain/status/business.ts';
 import { weekStartFor } from '../domain/timesheet/weekly.ts';
+import { parseDispatchMessage } from '../domain/dispatch-message/parse.ts';
 
 export const operationsRouter = Router();
 
@@ -106,6 +107,10 @@ const jobInput = z.object({
   truckType: z.string().max(64).nullable().optional(), truckQuantity: z.number().int().min(1).max(99).default(1),
   billingMethod: z.enum(['by_hour', 'by_ton', 'voyage']), assignedDriverId: id.nullable().optional(),
   assignedVehicleId: id.nullable().optional(), instructions: z.string().max(10000).nullable().optional(),
+  // From a pasted client dispatch message (all optional; originalSms = the raw pasted text, kept for audit).
+  clientReference: z.string().trim().max(64).nullable().optional(), foremanName: z.string().trim().max(160).nullable().optional(),
+  pickupLocation: z.string().trim().max(500).nullable().optional(), dumpLocation: z.string().trim().max(500).nullable().optional(),
+  materialText: z.string().trim().max(160).nullable().optional(), originalSms: z.string().max(20000).nullable().optional(),
 });
 
 const SEMI_TRUCK_TYPES = new Set(['Semi 3 Axle', 'Semi 4 Axle', 'Flow Boy']);
@@ -198,6 +203,21 @@ operationsRouter.get('/jobs', requireAuth, requireTenant, async (req, res, next)
   } catch (error) { next(error); }
 });
 
+/** Rules-only parse of a pasted client message (same code the browser runs). Nothing is saved. */
+operationsRouter.post('/jobs/parse-message', requireAuth, requireTenant, requireAbility('dispatch'), async (req, res, next) => {
+  try {
+    const body = z.object({ text: z.string().max(20000), today: dateOnly.optional() }).parse(req.body);
+    const companyId = req.tenant!.companyId;
+    const clients = await prisma.client.findMany({ where: { companyId }, select: { id: true, name: true, aliases: true } });
+    const timezone = 'America/Toronto';
+    const today = body.today ?? new Intl.DateTimeFormat('en-CA', { timeZone: timezone }).format(new Date());
+    res.json(parseDispatchMessage(body.text, {
+      today, timezone,
+      clients: clients.map((c) => ({ id: c.id, name: c.name, aliases: Array.isArray(c.aliases) ? c.aliases.filter((a): a is string => typeof a === 'string') : [] })),
+    }));
+  } catch (error) { next(error); }
+});
+
 operationsRouter.post('/jobs', requireAuth, requireTenant, requireAbility('dispatch'), async (req, res, next) => {
   try {
     const body = jobInput.parse(req.body);
@@ -218,6 +238,8 @@ operationsRouter.post('/jobs', requireAuth, requireTenant, requireAbility('dispa
         googleMapsUrl: body.googleMapsUrl, truckType, truckQuantity: body.truckQuantity,
         trucksRequested: body.truckQuantity, billingMethod: body.billingMethod, assignedDriverId: body.assignedDriverId,
         assignedVehicleId: body.assignedVehicleId, instructions: body.instructions, status: initialStatus,
+        clientReference: body.clientReference || null, foremanName: body.foremanName || null, pickupLocation: body.pickupLocation || null,
+        dumpLocation: body.dumpLocation || null, materialText: body.materialText || null, originalSms: body.originalSms || null,
         createdById: req.principal!.userId,
       } });
       await tx.jobStatusLog.create({ data: { id: ulid(), jobId: job.id, userId: req.principal!.userId, oldStatus: 'requested', newStatus: toPublicJobStatus(initialStatus), notes: 'Job created' } });
@@ -1249,7 +1271,7 @@ async function queryAnalytics(companyId: string, from?: string, to?: string, q?:
       where: {
         companyId,
         ...(dateFilter ? { serviceDate: dateFilter } : {}),
-        ...(q ? { OR: [{ jobNumber: { contains: q } }, { title: { contains: q } }, { clientNameSnapshot: { contains: q } }, { location: { contains: q } }] } : {}),
+        ...(q ? { OR: [{ jobNumber: { contains: q } }, { clientReference: { contains: q } }, { title: { contains: q } }, { clientNameSnapshot: { contains: q } }, { location: { contains: q } }] } : {}),
       },
       orderBy: { serviceDate: 'desc' },
       take: 300,
