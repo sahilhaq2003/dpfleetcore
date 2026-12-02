@@ -107,7 +107,7 @@ const jobInput = z.object({
   startTime: timeOnly, endTime: timeOnly, priority: z.enum(['low', 'medium', 'high', 'urgent']).default('medium'),
   location: z.string().min(1).max(500), googleMapsUrl: z.string().url().max(1000).nullable().optional(),
   truckType: z.string().max(64).nullable().optional(), truckQuantity: z.number().int().min(1).max(99).default(1),
-  billingMethod: z.enum(['by_hour', 'by_ton', 'voyage']), assignedDriverId: id.nullable().optional(),
+  billingMethod: z.string().trim().min(1).max(24), assignedDriverId: id.nullable().optional(),
   assignedVehicleId: id.nullable().optional(), instructions: z.string().max(10000).nullable().optional(),
   // From a pasted client dispatch message (all optional; originalSms = the raw pasted text, kept for audit).
   clientReference: z.string().trim().max(64).nullable().optional(), foremanName: z.string().trim().max(160).nullable().optional(),
@@ -842,7 +842,7 @@ const convertRequestInput = z.object({
   priority: z.enum(['low', 'medium', 'high', 'urgent']).default('medium'),
   truckType: z.string().max(64).nullable().optional(),
   truckQuantity: z.number().int().min(1).max(99).default(1),
-  billingMethod: z.enum(['by_hour', 'by_ton', 'voyage']),
+  billingMethod: z.string().trim().min(1).max(24),
   instructions: z.string().max(10000).nullable().optional(),
 });
 
@@ -1490,6 +1490,41 @@ operationsRouter.get('/company/preferences', requireAuth, requireTenant, async (
   } catch (error) { next(error); }
 });
 
+const DEFAULT_JOB_TYPES = ['Excavation', 'Asphalte/Planage', 'Béton liquide', 'Gros calibre', 'Double', 'Neige'] as const;
+
+operationsRouter.get('/job-types', requireAuth, requireTenant, requireAbility('dispatch'), async (req, res, next) => {
+  try {
+    const setting = await prisma.appSetting.findUnique({
+      where: { companyId_key: { companyId: req.tenant!.companyId, key: 'job_types' } },
+    });
+    const custom = Array.isArray(setting?.value)
+      ? setting.value.filter((value): value is string => typeof value === 'string' && Boolean(value.trim()))
+      : [];
+    res.json({ items: [...new Set([...DEFAULT_JOB_TYPES, ...custom])] });
+  } catch (error) { next(error); }
+});
+
+operationsRouter.post('/job-types', requireAuth, requireTenant, requireAbility('dispatch'), async (req, res, next) => {
+  try {
+    const { name } = z.object({ name: z.string().trim().min(2).max(64) }).parse(req.body);
+    const companyId = req.tenant!.companyId;
+    const current = await prisma.appSetting.findUnique({ where: { companyId_key: { companyId, key: 'job_types' } } });
+    const saved = Array.isArray(current?.value)
+      ? current.value.filter((value): value is string => typeof value === 'string' && Boolean(value.trim()))
+      : [];
+    const existing = [...DEFAULT_JOB_TYPES, ...saved].find((value) => value.localeCompare(name, undefined, { sensitivity: 'accent' }) === 0);
+    const resolvedName = existing ?? name;
+    const nextTypes = existing ? saved : [...saved, name];
+    await prisma.appSetting.upsert({
+      where: { companyId_key: { companyId, key: 'job_types' } },
+      create: { id: ulid(), companyId, key: 'job_types', value: nextTypes },
+      update: { value: nextTypes },
+    });
+    if (!existing) await writeAudit({ req, action: 'JOB_TYPE_CREATED', entityType: 'AppSetting', newValue: { name } });
+    res.status(existing ? 200 : 201).json({ name: resolvedName, items: [...new Set([...DEFAULT_JOB_TYPES, ...nextTypes])] });
+  } catch (error) { next(error); }
+});
+
 operationsRouter.post('/app-settings/test-email', requireAuth, requireTenant, requireAbility('settings'), async (req, res, next) => {
   try {
     const { to } = z.object({ to: z.string().email().max(254) }).parse(req.body);
@@ -1527,7 +1562,7 @@ const AVATAR_EXT_MIME: Readonly<Record<string, string>> = {
 
 operationsRouter.post('/profile/avatar', requireAuth, uploadFile.single('file'), async (req, res, next) => {
   try {
-    const file = req.file;
+    const file = (req as unknown as { file?: { originalname: string; mimetype: string; size: number; buffer: Buffer } }).file;
     if (!file) throw new AppError(400, 'FILE_REQUIRED', 'upload.fileRequired');
     const ext = AVATAR_MIME_EXT[file.mimetype];
     if (!ext) throw new AppError(415, 'UNSUPPORTED_IMAGE', 'upload.unsupportedType');

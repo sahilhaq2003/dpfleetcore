@@ -23,6 +23,7 @@ async function main() {
   const companyId = company.id;
   const adminUser = await prisma.user.findUnique({ where: { email: 'admin@veloce.local' } });
   if (!adminUser) throw new Error('admin@veloce.local not found.');
+  const adminUserId = adminUser.id;
 
   const demoPassHash = await argon2.hash('Veloce2026!', { type: argon2.argon2id });
 
@@ -433,9 +434,9 @@ async function main() {
         totalNetWorkSec: totalSec,
         totalTravelSec: travelSec,
         totalPaidSec: totalSec,
-        submittedById: status !== 'draft' ? adminUser.id : null,
+        submittedById: status !== 'draft' ? adminUserId : null,
         submittedAt: status !== 'draft' ? new Date() : null,
-        reviewedById: status === 'approved' ? adminUser.id : null,
+        reviewedById: status === 'approved' ? adminUserId : null,
         reviewedAt: status === 'approved' ? new Date() : null,
       },
     });

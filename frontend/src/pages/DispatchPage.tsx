@@ -100,6 +100,7 @@ export function DispatchPage() {
   const [clients, setClients] = useState<Array<{ id: string; name: string; aliases?: unknown }>>([]);
   const [drivers, setDrivers] = useState<Array<{ id: string; fullName: string; status?: string }>>([]);
   const [trucks, setTrucks] = useState<Array<{ id: string; unitNumber: string; plate: string; status: string; vehicleType?: string | null; equipmentType?: { labelEn: string; labelFr: string } }>>([]);
+  const [savedJobTypes, setSavedJobTypes] = useState<string[]>(JOB_TYPES);
   const [statusFilter, setStatusFilter] = useState('');
   const [jobTypeFilter, setJobTypeFilter] = useState('');
   const [searchQ, setSearchQ] = useState('');
@@ -134,7 +135,7 @@ export function DispatchPage() {
   const [googleMapsUrl, setGoogleMapsUrl] = useState('');
   const [truckType, setTruckType] = useState(SEMI_TRUCK_TYPES[0]!);
   const [truckQuantity, setTruckQuantity] = useState(1);
-  const [billingMethod, setBillingMethod] = useState<'by_hour' | 'by_ton' | 'voyage'>('by_hour');
+  const [billingMethod, setBillingMethod] = useState('by_hour');
   const [assignedDriverId, setAssignedDriverId] = useState('');
   const [assignedVehicleId, setAssignedVehicleId] = useState('');
   const [instructions, setInstructions] = useState('');
@@ -167,7 +168,7 @@ export function DispatchPage() {
     startTime: (v) => setStartTime(String(v)), truckQuantity: (v) => setTruckQuantity(Number(v)), truckType: (v) => setTruckType(String(v)),
     location: (v) => setLocation(String(v)), foremanName: (v) => setForemanName(String(v)), pickupLocation: (v) => setPickupLocation(String(v)),
     materialText: (v) => setMaterialText(String(v)), dumpLocation: (v) => setDumpLocation(String(v)), jobType: (v) => setJobType(String(v)),
-    billingMethod: (v) => setBillingMethod(v as 'by_hour' | 'by_ton' | 'voyage'), instructions: (v) => setInstructions(String(v)),
+    billingMethod: (v) => setBillingMethod(String(v)), instructions: (v) => setInstructions(String(v)),
   };
   const FIELD_LABEL: Record<FormField, string> = {
     clientId: 'Client', clientReference: tr(locale, 'dispatchMessage.field.clientJobRef'), jobDate: 'Date', startTime: isFr ? 'Début' : 'Start',
@@ -257,16 +258,18 @@ export function DispatchPage() {
 
   async function load() {
     if (!accessToken) return;
-    const [jRes, cRes, dRes, tRes] = await Promise.all([
+    const [jRes, cRes, dRes, tRes, jtRes] = await Promise.all([
       apiFetch<{ items: JobItem[] }>('/api/v1/jobs', { token: accessToken }),
       apiFetch<{ items: Array<{ id: string; name: string; aliases?: unknown }> }>('/api/v1/clients', { token: accessToken }),
       apiFetch<{ items: Array<{ id: string; fullName: string; status?: string }> }>('/api/v1/drivers', { token: accessToken }),
       apiFetch<{ items: Array<{ id: string; unitNumber: string; plate: string; status: string; vehicleType?: string | null; equipmentType?: { labelEn: string; labelFr: string } }> }>('/api/v1/trucks', { token: accessToken }),
+      apiFetch<{ items: string[] }>('/api/v1/job-types', { token: accessToken }).catch(() => ({ items: [...JOB_TYPES] })),
     ]);
     setJobs(jRes.items);
     setClients(cRes.items);
     setDrivers(dRes.items);
     setTrucks(tRes.items);
+    setSavedJobTypes(jtRes.items);
     if (!clientId && cRes.items[0]) setClientId(cRes.items[0].id);
     setInitialLoading(false);
   }
@@ -283,7 +286,36 @@ export function DispatchPage() {
     void loadRecycleBin();
   }, [recycleRoute, canDeleteJobs, accessToken]);
 
-  useLiveRefresh(load, 10_000, Boolean(accessToken));
+  useLiveRefresh(load, 10_000, Boolean(accessToken) && !createOpen);
+
+  useEffect(() => {
+    if (!createOpen) return;
+    const previousOverflow = document.body.style.overflow;
+    const previousOverscroll = document.body.style.overscrollBehavior;
+    document.body.style.overflow = 'hidden';
+    document.body.style.overscrollBehavior = 'none';
+    return () => {
+      document.body.style.overflow = previousOverflow;
+      document.body.style.overscrollBehavior = previousOverscroll;
+    };
+  }, [createOpen]);
+
+  async function createJobType(value: string) {
+    const name = value.trim();
+    if (!accessToken || name.length < 2) return;
+    try {
+      const result = await apiFetch<{ name: string; items: string[] }>('/api/v1/job-types', {
+        method: 'POST',
+        token: accessToken,
+        body: JSON.stringify({ name }),
+      });
+      setSavedJobTypes(result.items);
+      setJobType(result.name);
+      setFormError(null);
+    } catch (err) {
+      setFormError(err instanceof ApiClientError ? `${err.code}: ${err.messageKey}` : (isFr ? 'Impossible d’ajouter ce type.' : 'Unable to add this job type.'));
+    }
+  }
 
   function openCreate() {
     setEditJob(null);
@@ -335,7 +367,7 @@ export function DispatchPage() {
     setGoogleMapsUrl(job.googleMapsUrl ?? '');
     setTruckType(job.truckType ?? SEMI_TRUCK_TYPES[0]!);
     setTruckQuantity(job.truckQuantity || 1);
-    setBillingMethod((job.billingMethod as 'by_hour' | 'by_ton' | 'voyage') || 'by_hour');
+    setBillingMethod(job.billingMethod || 'by_hour');
     setAssignedDriverId(job.assignedDriverId ?? '');
     setAssignedVehicleId(job.assignedVehicleId ?? '');
     setInstructions(job.instructions ?? '');
@@ -632,6 +664,21 @@ export function DispatchPage() {
   const selectedVehicle = trucks.find((truck) => truck.id === assignedVehicleId);
   const selectedVehicleType = selectedVehicle?.vehicleType || selectedVehicle?.equipmentType?.labelEn || '';
   const selectedVehicleIsSemi = /semi/i.test(selectedVehicleType);
+  const jobTypeValues = [...new Set([
+    ...savedJobTypes,
+    ...jobs.map((job) => job.jobType).filter((value): value is string => Boolean(value)),
+    jobType,
+  ])];
+  const standardBillingLabels: Record<string, string> = {
+    by_hour: isFr ? 'À l’heure (By Hour)' : 'By Hour',
+    by_ton: isFr ? 'À la tonne (By Ton)' : 'By Ton',
+    voyage: isFr ? 'Au voyage (A Voyage)' : 'A Voyage',
+  };
+  const billingMethodValues = [...new Set([
+    ...Object.keys(standardBillingLabels),
+    ...jobs.map((job) => job.billingMethod).filter((value): value is string => Boolean(value)),
+    billingMethod,
+  ])];
 
   function staffActionsFor(job: JobItem): Array<{ label: string; to: string; tone?: string }> {
     const out: Array<{ label: string; to: string; tone?: string }> = [];
@@ -686,7 +733,7 @@ export function DispatchPage() {
           className="px-2.5 py-1.5 rounded-lg border border-[var(--border)] bg-[var(--surface)]"
         >
           <option value="">{isFr ? 'Toutes catégories' : 'All categories'}</option>
-          {JOB_TYPES.map((t) => (
+          {jobTypeValues.map((t) => (
             <option key={t} value={t}>{t}</option>
           ))}
         </select>
@@ -1041,11 +1088,12 @@ export function DispatchPage() {
 
       {/* Create / Edit Modal */}
       {createOpen && (
-        <div className="fixed inset-0 z-50 bg-black/50 flex items-end sm:items-center justify-center p-0 sm:p-4">
+        <div className="fixed inset-0 z-50 bg-black/50 flex items-end sm:items-center justify-center p-0 sm:p-4 overscroll-none">
           <form
             noValidate
             onSubmit={handleSaveJob}
-            className="w-full max-w-2xl max-h-[92dvh] sm:max-h-[90vh] overflow-y-auto rounded-t-2xl sm:rounded-2xl border border-[var(--border)] bg-[var(--surface)] p-4 pb-[calc(1rem+env(safe-area-inset-bottom))] sm:p-6 space-y-4 text-xs"
+            style={{ scrollbarGutter: 'stable' }}
+            className="w-full max-w-2xl max-h-[92dvh] sm:max-h-[90vh] overflow-y-auto overflow-x-hidden overscroll-contain rounded-t-2xl sm:rounded-2xl border border-[var(--border)] bg-[var(--surface)] p-4 pb-[calc(1rem+env(safe-area-inset-bottom))] sm:p-6 space-y-4 text-xs"
           >
             <div className="flex items-center justify-between">
               <h2 className="text-base font-bold">
@@ -1275,17 +1323,31 @@ export function DispatchPage() {
               {/* 4. Job Type & Billing Method */}
               <div {...srcProps('jobType')}>
                 <label className="block mb-1 font-medium">{isFr ? 'Type de travail' : 'Job type'}{badge('jobType')}</label>
-                <select value={jobType} onChange={(e) => setJobType(e.target.value)} className="w-full px-2.5 py-1.5 rounded border border-[var(--border)] bg-[var(--surface)]">
-                  {JOB_TYPES.map((t) => <option key={t} value={t}>{t}</option>)}
-                </select>
+                <SearchableSelect
+                  value={jobType}
+                  onChange={setJobType}
+                  allowClear={false}
+                  options={jobTypeValues.map((type) => ({ value: type, label: type }))}
+                  placeholder={isFr ? 'Choisir un type...' : 'Select a type...'}
+                  searchPlaceholder={isFr ? 'Rechercher ou créer un type...' : 'Search or create a type...'}
+                  emptyLabel={isFr ? 'Aucun type trouvé' : 'No job type found'}
+                  onCreateOption={(value) => void createJobType(value)}
+                  createLabel={(value) => isFr ? `Créer « ${value} »` : `Create “${value}”`}
+                />
               </div>
               <div {...srcProps('billingMethod')}>
                 <label className="block mb-1 font-medium">{isFr ? 'Méthode de facturation' : 'Billing method'}{badge('billingMethod')}</label>
-                <select value={billingMethod} onChange={(e) => setBillingMethod(e.target.value as 'by_hour' | 'by_ton' | 'voyage')} className="w-full px-2.5 py-1.5 rounded border border-[var(--border)] bg-[var(--surface)]">
-                  <option value="by_hour">{isFr ? 'À l’heure (By Hour)' : 'By Hour'}</option>
-                  <option value="by_ton">{isFr ? 'À la tonne (By Ton)' : 'By Ton'}</option>
-                  <option value="voyage">{isFr ? 'Au voyage (A Voyage)' : 'A Voyage'}</option>
-                </select>
+                <SearchableSelect
+                  value={billingMethod}
+                  onChange={setBillingMethod}
+                  allowClear={false}
+                  options={billingMethodValues.map((method) => ({ value: method, label: standardBillingLabels[method] ?? method }))}
+                  placeholder={isFr ? 'Choisir une méthode...' : 'Select a method...'}
+                  searchPlaceholder={isFr ? 'Rechercher ou créer une méthode...' : 'Search or create a method...'}
+                  emptyLabel={isFr ? 'Aucune méthode trouvée' : 'No billing method found'}
+                  onCreateOption={setBillingMethod}
+                  createLabel={(value) => isFr ? `Créer « ${value} »` : `Create “${value}”`}
+                />
               </div>
 
               {/* 5. Truck Type & Qty */}

@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { createPortal } from 'react-dom';
 import { AnimatePresence, motion } from 'framer-motion';
 import { AlertTriangle, Check, ChevronDown, FileText, Loader2, Plus, Search, Trash2, Upload, X } from 'lucide-react';
 
@@ -68,10 +69,10 @@ export function CollapsibleFormPanel({
     <AnimatePresence initial={false}>
       {open && (
         <motion.div
-          initial={{ opacity: 0, y: -8, scale: 0.99 }}
-          animate={{ opacity: 1, y: 0, scale: 1 }}
-          exit={{ opacity: 0, y: -8, scale: 0.99 }}
-          transition={{ duration: 0.2, ease: [0.22, 1, 0.36, 1] }}
+          initial={{ opacity: 0 }}
+          animate={{ opacity: 1 }}
+          exit={{ opacity: 0 }}
+          transition={{ duration: 0.15, ease: 'easeOut' }}
           className="rounded-2xl border border-[var(--border)] bg-[var(--surface)] shadow-md overflow-hidden"
         >
           <div className="px-4 py-3 sm:px-5 sm:py-3.5 border-b border-[var(--border)] bg-[var(--bg)]/50 flex items-center justify-between gap-2">
@@ -272,6 +273,8 @@ export function SearchableSelect({
   searchPlaceholder = 'Search...',
   emptyLabel = 'No matches found',
   allowClear = true,
+  onCreateOption,
+  createLabel = (value) => `Create “${value}”`,
 }: {
   value: string;
   onChange: (value: string) => void;
@@ -280,11 +283,15 @@ export function SearchableSelect({
   searchPlaceholder?: string;
   emptyLabel?: string;
   allowClear?: boolean;
+  onCreateOption?: (value: string) => void;
+  createLabel?: (value: string) => string;
 }) {
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState('');
   const rootRef = useRef<HTMLDivElement>(null);
+  const menuRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLInputElement>(null);
+  const [menuStyle, setMenuStyle] = useState<{ left: number; width: number; top?: number; bottom?: number }>({ left: 0, width: 220, top: 0 });
 
   const selected = useMemo(() => options.find((o) => o.value === value) ?? null, [options, value]);
 
@@ -297,11 +304,32 @@ export function SearchableSelect({
     });
   }, [options, query]);
 
+  const createValue = query.trim();
+  const canCreate = Boolean(
+    onCreateOption && createValue && !options.some((o) =>
+      o.value.toLocaleLowerCase() === createValue.toLocaleLowerCase() ||
+      o.label.toLocaleLowerCase() === createValue.toLocaleLowerCase(),
+    ),
+  );
+
   useEffect(() => {
     if (!open) return;
-    const timer = setTimeout(() => inputRef.current?.focus(), 20);
+    const positionMenu = () => {
+      const rect = rootRef.current?.getBoundingClientRect();
+      if (!rect) return;
+      const width = Math.min(Math.max(rect.width, 220), window.innerWidth - 16);
+      const left = Math.max(8, Math.min(rect.left, window.innerWidth - width - 8));
+      const roomBelow = window.innerHeight - rect.bottom;
+      const roomAbove = rect.top;
+      setMenuStyle(roomBelow >= 300 || roomBelow >= roomAbove
+        ? { left, width, top: rect.bottom + 6 }
+        : { left, width, bottom: window.innerHeight - rect.top + 6 });
+    };
+    positionMenu();
+    const timer = setTimeout(() => inputRef.current?.focus({ preventScroll: true }), 20);
     const onDocClick = (e: MouseEvent) => {
-      if (rootRef.current && !rootRef.current.contains(e.target as Node)) {
+      const target = e.target as Node;
+      if (rootRef.current && !rootRef.current.contains(target) && !menuRef.current?.contains(target)) {
         setOpen(false);
       }
     };
@@ -310,10 +338,14 @@ export function SearchableSelect({
     };
     document.addEventListener('mousedown', onDocClick);
     document.addEventListener('keydown', onKeyDown);
+    window.addEventListener('resize', positionMenu);
+    window.addEventListener('scroll', positionMenu, true);
     return () => {
       clearTimeout(timer);
       document.removeEventListener('mousedown', onDocClick);
       document.removeEventListener('keydown', onKeyDown);
+      window.removeEventListener('resize', positionMenu);
+      window.removeEventListener('scroll', positionMenu, true);
     };
   }, [open]);
 
@@ -364,8 +396,12 @@ export function SearchableSelect({
         </span>
       </button>
 
-      {open && (
-        <div className="absolute z-50 mt-1.5 w-full min-w-[220px] rounded-xl border border-[var(--border)] bg-[var(--surface)] shadow-xl overflow-hidden">
+      {open && createPortal(
+        <div
+          ref={menuRef}
+          style={menuStyle}
+          className="fixed z-[100] rounded-xl border border-[var(--border)] bg-[var(--surface)] shadow-xl overflow-hidden"
+        >
           <div className="p-2 border-b border-[var(--border)] bg-[var(--bg)]/40">
             <div className="relative">
               <Search className="h-3.5 w-3.5 text-[var(--text-muted)] absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
@@ -404,7 +440,7 @@ export function SearchableSelect({
             )}
 
             {filtered.length === 0 ? (
-              <div className="px-3 py-3 text-center text-[11px] text-[var(--text-muted)]">{emptyLabel}</div>
+              !canCreate && <div className="px-3 py-3 text-center text-[11px] text-[var(--text-muted)]">{emptyLabel}</div>
             ) : (
               filtered.map((opt) => {
                 const isActive = opt.value === value;
@@ -433,8 +469,23 @@ export function SearchableSelect({
                 );
               })
             )}
+            {canCreate && (
+              <button
+                type="button"
+                onClick={() => {
+                  onCreateOption?.(createValue);
+                  setOpen(false);
+                  setQuery('');
+                }}
+                className="w-full flex items-center gap-2 border-t border-[var(--border)] px-3 py-2 text-xs text-left font-semibold text-[#2563EB] hover:bg-blue-50/70 cursor-pointer"
+              >
+                <Plus className="h-3.5 w-3.5 shrink-0" />
+                <span className="truncate">{createLabel(createValue)}</span>
+              </button>
+            )}
           </div>
-        </div>
+        </div>,
+        document.body,
       )}
     </div>
   );
