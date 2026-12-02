@@ -34,53 +34,78 @@ function wrapBrandedLayout(opts: {
   ctaUrl?: string;
   footerNote?: string;
 }): string {
+  const appUrl = env.APP_URL.replace(/\/$/, '');
+  const appHost = appUrl.replace(/^https?:\/\//, '');
   const ctaBlock =
     opts.ctaLabel && opts.ctaUrl
-      ? `<div style="margin:28px 0 8px">
-          <a href="${escapeHtml(opts.ctaUrl)}" style="display:inline-block;background:#2563EB;color:#FFFFFF;text-decoration:none;font-weight:700;font-size:14px;padding:13px 26px;border-radius:10px">${escapeHtml(opts.ctaLabel)}</a>
-        </div>`
-      : '';
-
-  return `<!doctype html>
-<html lang="en">
-<head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"></head>
-<body style="margin:0;padding:0;background:#F1F5F9;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Inter,Helvetica,Arial,sans-serif;color:#0F172A">
-  <span style="display:none;max-height:0;overflow:hidden;opacity:0">${escapeHtml(opts.preheader)}</span>
-  <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="background:#F1F5F9;padding:32px 16px">
-    <tr>
-      <td align="center">
-        <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="max-width:600px;background:#FFFFFF;border-radius:16px;overflow:hidden;border:1px solid #E2E8F0;box-shadow:0 6px 24px rgba(15,23,42,0.06)">
-          <!-- Header -->
+      ? `<table role="presentation" cellspacing="0" cellpadding="0" class="cta" style="margin:28px 0 4px">
           <tr>
-            <td style="background:#0F172A;padding:24px 28px;border-bottom:3px solid #F59E0B">
-              <table role="presentation" width="100%" cellspacing="0" cellpadding="0">
-                <tr>
-                  <td>
-                    <div style="font-size:18px;font-weight:800;color:#FFFFFF;letter-spacing:-0.02em">DP FleetCore</div>
-                    <div style="font-size:11px;color:#94A3B8;margin-top:2px">Dulan Progiciel (Pvt) Ltd · Fleet &amp; Dispatch Operating System</div>
-                  </td>
-                  <td align="right">
-                    <span style="display:inline-block;background:rgba(245,158,11,0.16);color:#F59E0B;border:1px solid rgba(245,158,11,0.4);font-size:10px;font-weight:700;text-transform:uppercase;letter-spacing:0.08em;padding:4px 10px;border-radius:999px">${escapeHtml(opts.badge)}</span>
-                  </td>
-                </tr>
-              </table>
+            <td style="border-radius:8px;background:#2563EB">
+              <a href="${escapeHtml(opts.ctaUrl)}" class="cta-link" style="display:inline-block;padding:12px 24px;font-size:15px;font-weight:600;line-height:20px;color:#FFFFFF;text-decoration:none;border-radius:8px">${escapeHtml(opts.ctaLabel)}</a>
             </td>
           </tr>
-          <!-- Body -->
+        </table>`
+      : '';
+
+  // Mobile-first: everything stacks and fills the width by default; the media query only
+  // trims padding on small screens. Inline styles remain for clients that drop <style>.
+  return `<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="x-apple-disable-message-reformatting">
+<meta name="color-scheme" content="light">
+<meta name="supported-color-schemes" content="light">
+<title>${escapeHtml(opts.heading)}</title>
+<style>
+  body { margin:0 !important; padding:0 !important; width:100% !important; -webkit-text-size-adjust:100%; -ms-text-size-adjust:100%; }
+  table { border-collapse:collapse; }
+  img { border:0; line-height:100%; outline:none; text-decoration:none; }
+  a { word-break:break-word; }
+  @media only screen and (max-width:620px) {
+    .outer { padding:0 !important; }
+    .card { border-radius:0 !important; border-left:0 !important; border-right:0 !important; }
+    .px { padding-left:20px !important; padding-right:20px !important; }
+    .body-pad { padding-top:24px !important; padding-bottom:24px !important; }
+    .h1 { font-size:20px !important; }
+    .cta { width:100% !important; }
+    .cta-link { display:block !important; text-align:center !important; }
+    .code { font-size:28px !important; letter-spacing:0.18em !important; }
+  }
+</style>
+</head>
+<body style="margin:0;padding:0;background:#F1F5F9;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;color:#0F172A">
+  <div style="display:none;max-height:0;max-width:0;overflow:hidden;opacity:0;mso-hide:all">${escapeHtml(opts.preheader)}</div>
+  <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="background:#F1F5F9">
+    <tr>
+      <td align="center" class="outer" style="padding:32px 12px">
+        <table role="presentation" width="100%" cellspacing="0" cellpadding="0" class="card" style="width:100%;max-width:560px;background:#FFFFFF;border:1px solid #E2E8F0;border-radius:12px;overflow:hidden">
           <tr>
-            <td style="padding:28px 28px 24px">
-              <h1 style="margin:0 0 14px;font-size:20px;line-height:1.3;color:#0F172A;font-weight:800">${escapeHtml(opts.heading)}</h1>
-              <div style="font-size:14px;line-height:1.65;color:#334155">
+            <td class="px" style="background:#0F172A;padding:20px 32px">
+              <div style="font-size:17px;font-weight:700;color:#FFFFFF;letter-spacing:-0.01em">DP <span style="color:#60A5FA">FleetCore</span></div>
+              <div style="font-size:12px;color:#94A3B8;margin-top:2px">Fleet &amp; Dispatch Operating System</div>
+            </td>
+          </tr>
+          <tr>
+            <td class="px body-pad" style="padding:32px 32px 28px">
+              <div style="font-size:11px;font-weight:700;text-transform:uppercase;letter-spacing:0.08em;color:#2563EB;margin:0 0 8px">${escapeHtml(opts.badge)}</div>
+              <h1 class="h1" style="margin:0 0 16px;font-size:22px;line-height:1.3;color:#0F172A;font-weight:700">${escapeHtml(opts.heading)}</h1>
+              <div style="font-size:15px;line-height:1.6;color:#334155">
                 ${opts.bodyHtml}
               </div>
               ${ctaBlock}
             </td>
           </tr>
-          <!-- Footer -->
           <tr>
-            <td style="background:#F8FAFC;padding:18px 28px;border-top:1px solid #E2E8F0;font-size:12px;color:#64748B;line-height:1.5">
-              ${opts.footerNote ? `<div style="margin-bottom:8px">${escapeHtml(opts.footerNote)}</div>` : ''}
-              <div>Sent by <strong>DP FleetCore</strong> · <a href="mailto:info@dpfleetcore.com" style="color:#2563EB;text-decoration:none">info@dpfleetcore.com</a> · <a href="${escapeHtml(env.APP_URL)}" style="color:#2563EB;text-decoration:none">${escapeHtml(env.APP_URL)}</a></div>
+            <td class="px" style="background:#F8FAFC;padding:20px 32px;border-top:1px solid #E2E8F0;font-size:12px;color:#64748B;line-height:1.6">
+              ${opts.footerNote ? `<p style="margin:0 0 10px">${escapeHtml(opts.footerNote)}</p>` : ''}
+              <p style="margin:0">Sent by DP FleetCore · Dulan Progiciel (Pvt) Ltd</p>
+              <p style="margin:0">
+                <a href="mailto:info@dpfleetcore.com" style="color:#2563EB;text-decoration:none">info@dpfleetcore.com</a>
+                &nbsp;·&nbsp;
+                <a href="${escapeHtml(appUrl)}" style="color:#2563EB;text-decoration:none">${escapeHtml(appHost)}</a>
+              </p>
             </td>
           </tr>
         </table>
@@ -263,22 +288,26 @@ export async function sendDriverWelcomeEmail(opts: {
     bodyHtml: `
       <p style="margin:0 0 12px">Hello <strong>${escapeHtml(opts.driverName)}</strong>,</p>
       <p style="margin:0 0 16px">${intro}</p>
-      <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="background:#F8FAFC;border:1px solid #E2E8F0;border-radius:12px;margin:16px 0;font-size:14px">
+      <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="width:100%;background:#F8FAFC;border:1px solid #E2E8F0;border-radius:8px;margin:20px 0">
         <tr>
-          <td style="padding:14px 16px 6px;color:#64748B;width:150px">Username</td>
-          <td style="padding:14px 16px 6px;font-family:monospace;font-weight:700;color:#0F172A;word-break:break-all">${escapeHtml(opts.to)}</td>
+          <td style="padding:14px 16px 0">
+            <div style="font-size:12px;color:#64748B;margin:0 0 2px">Username</div>
+            <div style="font-family:'SFMono-Regular',Consolas,Menlo,monospace;font-size:15px;font-weight:600;color:#0F172A;word-break:break-all">${escapeHtml(opts.to)}</div>
+          </td>
         </tr>
         <tr>
-          <td style="padding:6px 16px 14px;color:#64748B">Temporary password</td>
-          <td style="padding:6px 16px 14px;font-family:monospace;font-weight:700;color:#0F172A;word-break:break-all">${escapeHtml(opts.password)}</td>
+          <td style="padding:12px 16px 14px">
+            <div style="font-size:12px;color:#64748B;margin:0 0 2px">Temporary password</div>
+            <div style="font-family:'SFMono-Regular',Consolas,Menlo,monospace;font-size:15px;font-weight:600;color:#0F172A;word-break:break-all">${escapeHtml(opts.password)}</div>
+          </td>
         </tr>
       </table>
-      <p style="margin:20px 0 8px;font-weight:700;color:#0F172A">Change your password after you sign in</p>
-      <p style="margin:0 0 8px">This password was set by your administrator. For your security, replace it with your own password right after your first sign-in:</p>
-      <ol style="margin:0 0 16px;padding-left:20px">
-        ${steps.map((step) => `<li style="margin:0 0 6px">${step}</li>`).join('')}
+      <p style="margin:24px 0 6px;font-weight:600;color:#0F172A">Change your password after you sign in</p>
+      <p style="margin:0 0 10px">This password was set by your administrator. For your security, replace it with your own right after your first sign-in:</p>
+      <ol style="margin:0 0 20px;padding-left:20px">
+        ${steps.map((step) => `<li style="margin:0 0 8px;padding-left:4px">${step}</li>`).join('')}
       </ol>
-      <div style="background:#FEF2F2;border:1px solid #FECACA;border-radius:12px;padding:12px 16px;margin:16px 0 0;font-size:12px;line-height:1.6;color:#7F1D1D">
+      <div style="background:#FEF2F2;border:1px solid #FECACA;border-radius:8px;padding:12px 14px;margin:20px 0 0;font-size:12px;line-height:1.6;color:#7F1D1D">
         <strong>CONFIDENTIAL</strong> — This email contains login credentials intended only for ${escapeHtml(opts.driverName)}. Do not forward, share or print it. DP FleetCore and your administrator will never ask you for your password. If you received this email by mistake, please delete it immediately and notify <a href="mailto:info@dpfleetcore.com" style="color:#7F1D1D">info@dpfleetcore.com</a>.
       </div>
     `,
@@ -366,7 +395,7 @@ export async function sendPasswordResetOtpEmail(opts: {
       }</p>
       <div style="background:#F8FAFC;border:1px solid #CBD5E1;border-radius:14px;padding:20px;margin:20px 0;text-align:center">
         <div style="font-size:11px;font-weight:700;text-transform:uppercase;letter-spacing:0.12em;color:#64748B;margin-bottom:8px">One-Time Verification Code</div>
-        <div style="font-family:'SFMono-Regular',Consolas,'Liberation Mono',Menlo,monospace;font-size:34px;font-weight:800;letter-spacing:0.28em;color:#0F172A;padding-left:0.28em">${escapeHtml(opts.otp)}</div>
+        <div class="code" style="font-family:'SFMono-Regular',Consolas,'Liberation Mono',Menlo,monospace;font-size:32px;font-weight:700;letter-spacing:0.22em;color:#0F172A;padding-left:0.22em;white-space:nowrap">${escapeHtml(opts.otp)}</div>
         <div style="font-size:12px;color:#64748B;margin-top:10px">This code expires in <strong>${mins} minutes</strong> and can only be used once.</div>
       </div>
       <p style="margin:0;font-size:13px;color:#64748B">If you did not request this, you can safely ignore this email — your password will not change.</p>
