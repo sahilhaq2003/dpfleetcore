@@ -661,6 +661,80 @@ export function DispatchPage() {
   const selectedDriverConflicts = assignedDriverId ? conflictsForDriver(assignedDriverId) : [];
   const selectedVehicleConflicts = assignedVehicleId ? conflictsForVehicle(assignedVehicleId) : [];
   const hasScheduleConflict = selectedDriverConflicts.length > 0 || selectedVehicleConflicts.length > 0;
+  const scheduleConflictDetails = (() => {
+    const byJob = new Map<string, { job: JobItem; resources: string[] }>();
+    for (const job of selectedDriverConflicts) {
+      byJob.set(job.id, { job, resources: [isFr ? 'chauffeur' : 'driver'] });
+    }
+    for (const job of selectedVehicleConflicts) {
+      const current = byJob.get(job.id);
+      if (current) current.resources.push(isFr ? 'vehicule' : 'vehicle');
+      else byJob.set(job.id, { job, resources: [isFr ? 'vehicule' : 'vehicle'] });
+    }
+    return [...byJob.values()];
+  })();
+
+  const recommendedSlots = (() => {
+    if (!hasScheduleConflict || !jobDate || !startTime || !endTime) return [];
+    const requested = scheduleRange(jobDate, startTime, endTime);
+    const duration = requested.to - requested.from;
+    if (!Number.isFinite(duration) || duration <= 0) return [];
+
+    const resourceJobs = new Map<string, JobItem>();
+    for (const job of [...selectedDriverBookings, ...selectedVehicleBookings]) resourceJobs.set(job.id, job);
+    const bookedRanges = [...resourceJobs.values()]
+      .filter((job) => Boolean(job.startTime && job.endTime))
+      .map((job) => scheduleRange(job.serviceDate.slice(0, 10), job.startTime!, job.endTime!));
+    const isAvailable = (from: number) => {
+      const to = from + duration;
+      return !bookedRanges.some((booked) => from < booked.to && booked.from < to);
+    };
+    const dateKey = (value: number) => {
+      const date = new Date(value);
+      return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`;
+    };
+    const timeKey = (value: number) => {
+      const date = new Date(value);
+      return `${String(date.getHours()).padStart(2, '0')}:${String(date.getMinutes()).padStart(2, '0')}`;
+    };
+    const makeSlot = (from: number, kind: 'next' | 'same-time') => ({
+      date: dateKey(from),
+      start: timeKey(from),
+      end: timeKey(from + duration),
+      kind,
+    });
+
+    const suggestions: Array<ReturnType<typeof makeSlot>> = [];
+    const step = 15 * 60 * 1000;
+    const searchLimit = requested.from + 14 * 24 * 60 * 60 * 1000;
+    for (let candidate = requested.from + step; candidate <= searchLimit; candidate += step) {
+      if (isAvailable(candidate)) {
+        suggestions.push(makeSlot(candidate, 'next'));
+        break;
+      }
+    }
+
+    for (let day = 1; day <= 30; day += 1) {
+      const candidateDate = new Date(requested.from);
+      candidateDate.setDate(candidateDate.getDate() + day);
+      const candidate = candidateDate.getTime();
+      if (isAvailable(candidate)) {
+        const sameTime = makeSlot(candidate, 'same-time');
+        if (!suggestions.some((slot) => slot.date === sameTime.date && slot.start === sameTime.start)) {
+          suggestions.push(sameTime);
+        }
+        break;
+      }
+    }
+    return suggestions;
+  })();
+
+  const applyRecommendedSlot = (slot: (typeof recommendedSlots)[number]) => {
+    setJobDate(slot.date);
+    setStartTime(slot.start);
+    setEndTime(slot.end);
+    setFormError(null);
+  };
   const selectedVehicle = trucks.find((truck) => truck.id === assignedVehicleId);
   const selectedVehicleType = selectedVehicle?.vehicleType || selectedVehicle?.equipmentType?.labelEn || '';
   const selectedVehicleIsSemi = /semi/i.test(selectedVehicleType);
@@ -1206,6 +1280,29 @@ export function DispatchPage() {
                     </span>
                   </div>
 
+                  {hasScheduleConflict && scheduleConflictDetails.length > 0 && (
+                    <div className="rounded-lg border border-red-300 bg-white/80 p-2.5 dark:border-red-800 dark:bg-slate-950/50">
+                      <div className="mb-1.5 font-bold text-red-700 dark:text-red-300">
+                        {isFr ? 'Travaux en conflit' : 'Conflicting jobs'}
+                      </div>
+                      <div className="space-y-1.5">
+                        {scheduleConflictDetails.map(({ job, resources }) => (
+                          <div key={`conflict-${job.id}`} className="flex flex-wrap items-center gap-x-2 gap-y-0.5 rounded-md bg-red-50 px-2 py-1.5 dark:bg-red-950/40">
+                            <span className="rounded bg-red-600 px-1.5 py-0.5 font-bold text-white">
+                              {resources.join(' + ')}
+                            </span>
+                            <span className="font-mono font-bold">{job.jobNumber}</span>
+                            <span className="font-semibold">{job.clientNameSnapshot ?? job.title ?? '—'}</span>
+                            <span className="font-mono">
+                              {job.serviceDate.slice(0, 10)} {job.startTime ?? '--:--'}–{job.endTime ?? '--:--'}
+                            </span>
+                            {job.location && <span className="min-w-0 truncate opacity-75">{job.location}</span>}
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+
                   {selectedDriverBookings.length > 0 && (
                     <div className="space-y-1">
                       <div className="font-semibold flex items-center gap-1 text-[10px] uppercase tracking-wide opacity-80">
@@ -1269,6 +1366,32 @@ export function DispatchPage() {
                             </span>
                           );
                         })}
+                      </div>
+                    </div>
+                  )}
+
+                  {hasScheduleConflict && recommendedSlots.length > 0 && (
+                    <div className="rounded-lg border border-emerald-300 bg-emerald-50/90 p-2.5 text-emerald-950 dark:border-emerald-800 dark:bg-emerald-950/35 dark:text-emerald-100">
+                      <div className="mb-1.5 flex items-center gap-1.5 font-bold">
+                        <Clock className="h-3.5 w-3.5" />
+                        <span>{isFr ? 'Créneaux disponibles recommandés' : 'Recommended conflict-free slots'}</span>
+                      </div>
+                      <div className="flex flex-wrap gap-2">
+                        {recommendedSlots.map((slot) => (
+                          <button
+                            key={`${slot.kind}-${slot.date}-${slot.start}`}
+                            type="button"
+                            onClick={() => applyRecommendedSlot(slot)}
+                            className="rounded-lg border border-emerald-400 bg-white px-2.5 py-1.5 text-left shadow-sm transition hover:bg-emerald-100 dark:bg-slate-950 dark:hover:bg-emerald-950 cursor-pointer"
+                          >
+                            <span className="block text-[9px] font-bold uppercase tracking-wide opacity-70">
+                              {slot.kind === 'next'
+                                ? isFr ? 'Prochain disponible' : 'Next available'
+                                : isFr ? 'Même heure, prochain jour' : 'Same time, nearest day'}
+                            </span>
+                            <span className="font-mono font-bold">{slot.date} · {slot.start}–{slot.end}</span>
+                          </button>
+                        ))}
                       </div>
                     </div>
                   )}
