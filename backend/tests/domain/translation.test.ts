@@ -64,6 +64,14 @@ describe('translateParsedMessage', () => {
     assert.equal(parsed.fields.siteContact.value, 'Bruno Blais');
   });
 
+  test('ALL-CAPS text is sent in sentence case and returned in capitals', async () => {
+    const client = mockClient();
+    const r = await translateParsedMessage(fx.C, parseDispatchMessage(fx.C, ctx), 'en-CA', { enabled: true, client, ...quiet });
+    assert.equal(client.calls[0]![0], 'Pas de chandail avec capuchon');
+    assert.equal(r.instructions, 'EN:PAS DE CHANDAIL AVEC CAPUCHON');
+    assert.equal(client.calls[0]![1], 'Dolomite 100-200 mm'); // mixed case untouched
+  });
+
   test('API error → originals kept, warning logged, nothing thrown', async () => {
     const logs: string[] = [];
     const r = await translateParsedMessage(fx.C, parseDispatchMessage(fx.C, ctx), 'en-CA', { enabled: true, client: mockClient('error'), log: (m) => logs.push(m) });

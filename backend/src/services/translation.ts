@@ -81,6 +81,16 @@ export function myMemoryClient(email = '', fetchFn: FetchFn = fetch): TranslateC
   };
 }
 
+/**
+ * Machine translation handles ALL-CAPS badly ("NO CHANDAL WITH CAPUCHON"). All-caps text is sent
+ * in sentence case and the result is upper-cased again, so safety notes keep their emphasis.
+ */
+const isShouting = (t: string): boolean => {
+  const letters = t.replace(/[^\p{L}]/gu, '');
+  return letters.length >= 4 && letters === letters.toUpperCase() && letters !== letters.toLowerCase();
+};
+const forTranslation = (t: string): string => (isShouting(t) ? t.charAt(0) + t.slice(1).toLowerCase() : t);
+
 const MAX_CACHE = 1000;
 const cache = new Map<string, string>();
 const keyOf = (text: string, source: string, target: string): string => createHash('sha256').update(`${source}>${target}\n${text}`).digest('hex');
@@ -108,8 +118,9 @@ export async function translateParsedMessage(original: string, parsed: ParseResu
   const missing = texts.map((t, i) => ({ t, i })).filter(({ i }) => out[i] === undefined);
   if (missing.length) {
     try {
-      const result = await cfg.client.translate(missing.map((m) => m.t), sourceLanguage, target, AbortSignal.timeout(cfg.timeoutMs ?? 3000));
+      const result = await cfg.client.translate(missing.map((m) => forTranslation(m.t)), sourceLanguage, target, AbortSignal.timeout(cfg.timeoutMs ?? 3000));
       missing.forEach(({ t, i }, k) => {
+        if (isShouting(t)) result[k] = result[k]!.toUpperCase();
         out[i] = result[k]!;
         if (cache.size >= MAX_CACHE) cache.delete(cache.keys().next().value!);
         cache.set(keyOf(t, sourceLanguage, target), result[k]!);
