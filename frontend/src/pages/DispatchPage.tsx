@@ -148,6 +148,7 @@ export function DispatchPage() {
   const [originalSms, setOriginalSms] = useState('');
   const [pasteText, setPasteText] = useState('');
   const [sourceMessageTranslated, setSourceMessageTranslated] = useState('');
+  const [translating, setTranslating] = useState(false);
   const [sourceLanguage, setSourceLanguage] = useState<'fr' | 'en' | 'unknown' | ''>('');
   const [fillMeta, setFillMeta] = useState<Pick<FillPlan, 'confidence' | 'sources'>>({ confidence: {}, sources: {} });
   const [highlight, setHighlight] = useState<Span | null>(null);
@@ -201,6 +202,7 @@ export function DispatchPage() {
   /** Silent translation of the free-text fields (D-24). Never blocks saving; failures keep the original. */
   async function translateFilled(text: string, filled: FormValues) {
     if (!accessToken) return;
+    setTranslating(true);
     try {
       const t = await apiFetch<{ translated: boolean; instructions: string | null; material: string | null; messageTranslated: string | null }>(
         '/api/v1/translate', { method: 'POST', token: accessToken, body: JSON.stringify({ text, locale }) });
@@ -212,6 +214,8 @@ export function DispatchPage() {
       setSourceMessageTranslated(t.messageTranslated ?? '');
     } catch (err) {
       console.warn('translation skipped', err);
+    } finally {
+      setTranslating(false);
     }
   }
 
@@ -235,7 +239,16 @@ export function DispatchPage() {
     onFocusCapture: () => setHighlight(fillMeta.sources[f] ?? null),
     onMouseEnter: () => setHighlight(fillMeta.sources[f] ?? null),
   });
-  const badge = (f: FormField) => <FillBadge confidence={fillMeta.confidence[f]} locale={locale} />;
+  const badge = (f: FormField) => (
+    <>
+      <FillBadge confidence={fillMeta.confidence[f]} locale={locale} />
+      {translating && (f === 'instructions' || f === 'materialText') && (fillMeta.confidence[f] !== undefined) && (
+        <span role="status" className="ml-1.5 inline-flex items-center gap-1 text-[10px] font-medium text-[var(--text-muted)]">
+          <Loader2 className="h-3 w-3 animate-spin" />{tr(locale, 'dispatchMessage.translating')}
+        </span>
+      )}
+    </>
+  );
 
   function notify(msg: string) {
     setToast(msg);
@@ -297,6 +310,7 @@ export function DispatchPage() {
     setPasteText('');
     setSourceMessageTranslated('');
     setSourceLanguage('');
+    setTranslating(false);
     setFillMeta({ confidence: {}, sources: {} });
     setHighlight(null);
     baselineRef.current = {
