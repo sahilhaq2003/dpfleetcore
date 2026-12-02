@@ -26,6 +26,8 @@ export interface AuthUser {
   email: string | null;
   displayName: string;
   isPlatformAdmin?: boolean;
+  /** True while the user still has an administrator-issued password (new driver logins). */
+  mustChangePassword?: boolean;
   roles: Role[];
   role: VeloceRole;
   abilities: Ability[];

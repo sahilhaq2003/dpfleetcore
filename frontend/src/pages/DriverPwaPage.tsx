@@ -43,6 +43,9 @@ import { StatusBadge } from '../components/ui/StatusBadge.tsx';
 import { JobMapPreview } from '../components/ui/JobMapPreview.tsx';
 import { NotificationCenter } from '../components/ui/NotificationCenter.tsx';
 import { NotificationPreferencesCard } from '../components/ui/NotificationPreferencesCard.tsx';
+import { ChangePasswordCard, ChangePasswordPrompt } from '../components/driver/ChangePassword.tsx';
+
+const PW_PROMPT_DISMISSED_KEY = 'dpfc_pw_prompt_dismissed';
 import { buildGoogleMapsDirectionsUrl } from '../utils/googleMaps.ts';
 
 type DriverTab = 'jobs' | 'bills' | 'timesheet' | 'profile';
@@ -132,6 +135,30 @@ export function DriverPwaPage({ standalone = false }: { standalone?: boolean }) 
   const isFr = locale === 'fr-CA';
 
   const [tab, setTab] = useState<DriverTab>('jobs');
+  const [passwordCardOpen, setPasswordCardOpen] = useState(false);
+  const [pwPromptDismissed, setPwPromptDismissed] = useState(() => {
+    try {
+      return sessionStorage.getItem(PW_PROMPT_DISMISSED_KEY) === '1';
+    } catch {
+      return false;
+    }
+  });
+  const dismissPwPrompt = () => {
+    setPwPromptDismissed(true);
+    try {
+      sessionStorage.setItem(PW_PROMPT_DISMISSED_KEY, '1');
+    } catch {
+      /* ignore */
+    }
+  };
+  const openChangePassword = () => {
+    dismissPwPrompt();
+    setTab('profile');
+    setPasswordCardOpen(true);
+    window.setTimeout(() => {
+      document.getElementById('driver-change-password')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    }, 120);
+  };
   const [jobScope, setJobScope] = useState<'active' | 'completed' | 'all'>('active');
   const [activeSort, setActiveSort] = useState<'soonest' | 'latest' | 'status' | 'client'>('soonest');
   const [jobSearch, setJobSearch] = useState('');
@@ -1685,6 +1712,8 @@ export function DriverPwaPage({ standalone = false }: { standalone?: boolean }) 
                 </div>
               </div>
 
+              <ChangePasswordCard isFr={isFr} open={passwordCardOpen} onOpenChange={setPasswordCardOpen} />
+
               <NotificationPreferencesCard variant="driver" />
 
               {!isInstalled && (
@@ -1782,6 +1811,10 @@ export function DriverPwaPage({ standalone = false }: { standalone?: boolean }) 
             })}
           </nav>
         </div>
+        )}
+
+        {user?.mustChangePassword && !pwPromptDismissed && (
+          <ChangePasswordPrompt isFr={isFr} onChangeNow={openChangePassword} onLater={dismissPwPrompt} />
         )}
 
         <NotificationCenter

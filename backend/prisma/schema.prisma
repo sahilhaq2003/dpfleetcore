@@ -78,6 +78,7 @@ model User {
   deactivatedAt    DateTime? @db.DateTime(3)
   failedLoginCount Int       @default(0)
   lockedUntil      DateTime? @db.DateTime(3)
+  mustChangePassword Boolean @default(false) // admin-issued password; cleared when the user changes it
   createdAt        DateTime  @default(now()) @db.DateTime(3)
   updatedAt        DateTime  @updatedAt @db.DateTime(3)
 

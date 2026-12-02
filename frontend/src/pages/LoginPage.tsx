@@ -224,6 +224,12 @@ export function LoginPage() {
         body: JSON.stringify({ email, password, rememberMe }),
       });
       setSession(res.accessToken, res.user, res.refreshToken ?? null);
+      try {
+        // Show the "change your password" prompt again on every fresh sign-in.
+        sessionStorage.removeItem('dpfc_pw_prompt_dismissed');
+      } catch {
+        /* ignore */
+      }
       if (res.user.isPlatformAdmin) {
         navigate('/platform/dashboard');
       } else if (res.user.activeCompany?.slug) {

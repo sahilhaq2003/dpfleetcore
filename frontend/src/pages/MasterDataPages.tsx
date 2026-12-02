@@ -383,7 +383,7 @@ export function DriversPage() {
         });
         setFeedback({ type: 'ok', text: isFr ? 'Chauffeur mis à jour.' : 'Driver updated.' });
       } else {
-        await apiFetch('/api/v1/drivers', {
+        const created = await apiFetch<{ welcomeEmailSent?: boolean | null }>('/api/v1/drivers', {
           method: 'POST',
           token: accessToken,
           body: JSON.stringify({
@@ -395,12 +395,24 @@ export function DriversPage() {
             password: password.trim() || null,
           }),
         });
-        setFeedback({
-          type: 'ok',
-          text: email.trim()
-            ? isFr ? `Chauffeur créé et compte mobile activé (${email.trim()}).` : `Driver created with login account (${email.trim()}).`
-            : isFr ? 'Chauffeur créé.' : 'Driver created.',
-        });
+        const loginEmail = email.trim();
+        if (!loginEmail) {
+          setFeedback({ type: 'ok', text: isFr ? 'Chauffeur créé.' : 'Driver created.' });
+        } else if (created.welcomeEmailSent) {
+          setFeedback({
+            type: 'ok',
+            text: isFr
+              ? `Chauffeur créé. Les identifiants ont été envoyés par courriel à ${loginEmail}.`
+              : `Driver created. Login credentials were emailed to ${loginEmail}.`,
+          });
+        } else {
+          setFeedback({
+            type: 'err',
+            text: isFr
+              ? `Chauffeur créé, mais le courriel n’a pas pu être envoyé à ${loginEmail}. Transmettez-lui ses identifiants vous-même.`
+              : `Driver created, but the welcome email to ${loginEmail} could not be sent. Please share the login details with the driver yourself.`,
+          });
+        }
       }
       setEditDriverId(null);
       setFullName('');
@@ -439,15 +451,27 @@ export function DriversPage() {
     if (!accessToken || !credDriverId) return;
     setFeedback(null);
     try {
-      await apiFetch(`/api/v1/drivers/${credDriverId}/credentials`, {
+      const saved = await apiFetch<{ welcomeEmailSent?: boolean }>(`/api/v1/drivers/${credDriverId}/credentials`, {
         method: 'POST',
         token: accessToken,
         body: JSON.stringify({ email: credEmail.trim(), password: credPassword }),
       });
-      setFeedback({
-        type: 'ok',
-        text: isFr ? `Identifiants enregistrés (${credEmail.trim()}).` : `Driver login saved (${credEmail.trim()}).`,
-      });
+      const loginEmail = credEmail.trim();
+      setFeedback(
+        saved.welcomeEmailSent
+          ? {
+              type: 'ok',
+              text: isFr
+                ? `Identifiants enregistrés et envoyés par courriel à ${loginEmail}.`
+                : `Driver login saved and emailed to ${loginEmail}.`,
+            }
+          : {
+              type: 'err',
+              text: isFr
+                ? `Identifiants enregistrés, mais le courriel n’a pas pu être envoyé à ${loginEmail}. Transmettez-les au chauffeur vous-même.`
+                : `Driver login saved, but the email to ${loginEmail} could not be sent. Please share the login details with the driver yourself.`,
+            },
+      );
       setCredDriverId(null);
       setCredEmail('');
       setCredPassword('');

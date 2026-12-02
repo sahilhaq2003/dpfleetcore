@@ -184,6 +184,7 @@ masterDataRouter.post('/drivers', requireAuth, requireTenant, requirePermission(
             displayName: data.fullName.trim(),
             phoneE164: data.phoneE164 || null,
             passwordHash,
+            mustChangePassword: true,
             active: true,
           },
         });
@@ -247,16 +248,19 @@ masterDataRouter.post('/drivers', requireAuth, requireTenant, requirePermission(
         loginEmail: created.user?.email ?? null,
       },
     });
+    // Email the driver their username + temporary password. The driver is already saved, so a
+    // delivery failure must not fail the request — report it so the admin can share them manually.
+    let welcomeEmailSent: boolean | null = null;
     if (created.user?.email && rawPassword) {
       const company = await prisma.company.findUnique({ where: { id: companyId }, select: { tradingName: true, legalName: true } });
-      void sendDriverWelcomeEmail({
+      welcomeEmailSent = await sendDriverWelcomeEmail({
         to: created.user.email,
         driverName: created.fullName,
         companyName: company?.tradingName || company?.legalName || 'DP FleetCore',
         password: rawPassword,
-      });
+      }).catch(() => false);
     }
-    res.status(201).json(created);
+    res.status(201).json({ ...created, welcomeEmailSent });
   } catch (err) {
     next(err);
   }
@@ -285,7 +289,7 @@ masterDataRouter.post('/drivers/:id/credentials', requireAuth, requireTenant, re
         }
         await tx.user.update({
           where: { id: driver.userId },
-          data: { email: normalizedEmail, passwordHash, active: true },
+          data: { email: normalizedEmail, passwordHash, mustChangePassword: true, active: true },
         });
         await tx.companyMembership.upsert({
           where: { companyId_userId: { companyId, userId: driver.userId } },
@@ -312,6 +316,7 @@ masterDataRouter.post('/drivers/:id/credentials', requireAuth, requireTenant, re
             displayName: driver.fullName,
             phoneE164: driver.phoneE164,
             passwordHash,
+            mustChangePassword: true,
             active: true,
           },
         });
@@ -358,14 +363,14 @@ masterDataRouter.post('/drivers/:id/credentials', requireAuth, requireTenant, re
       newValue: { driverId: driver.id, loginEmail: normalizedEmail },
     });
     const company = await prisma.company.findUnique({ where: { id: companyId }, select: { tradingName: true, legalName: true } });
-    void sendDriverWelcomeEmail({
+    const welcomeEmailSent = await sendDriverWelcomeEmail({
       to: normalizedEmail,
       driverName: driver.fullName,
       companyName: company?.tradingName || company?.legalName || 'DP FleetCore',
       password: data.password,
       isReset: Boolean(driver.userId),
-    });
-    res.json(updated);
+    }).catch(() => false);
+    res.json({ ...updated, welcomeEmailSent });
   } catch (err) {
     next(err);
   }

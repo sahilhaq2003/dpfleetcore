@@ -233,35 +233,73 @@ export async function sendDriverWelcomeEmail(opts: {
   isReset?: boolean;
 }): Promise<boolean> {
   const loginUrl = `${env.APP_URL.replace(/\/$/, '')}/login`;
+  const steps = [
+    'Open the DP FleetCore app (or the link below) and sign in with the username and temporary password above.',
+    'Tap <strong>Profile</strong> in the bottom menu, then <strong>Change password</strong>.',
+    'Tap <strong>Send verification code</strong>. A 6-digit code will be emailed to this address.',
+    'Enter the code, choose a new password (at least 8 characters) and tap <strong>Update password</strong>.',
+  ];
+  const stepsText = steps.map((step) => step.replace(/<\/?strong>/g, ''));
   const html = wrapBrandedLayout({
     preheader: opts.isReset
-      ? `Your DP FleetCore driver password was updated`
-      : `Your DP FleetCore Driver Mobile App login for ${opts.companyName}`,
-    badge: opts.isReset ? 'Login Updated' : 'Driver Portal',
-    heading: opts.isReset ? 'Your Driver Portal login was updated' : `Welcome to ${opts.companyName}`,
+      ? `Your DP FleetCore driver login was updated by your administrator`
+      : `Your DP FleetCore driver account for ${opts.companyName} has been created`,
+    badge: opts.isReset ? 'Login Updated' : 'Account Created',
+    heading: opts.isReset ? 'Your driver login was updated' : 'Your driver account has been created',
     bodyHtml: `
       <p style="margin:0 0 12px">Hello <strong>${escapeHtml(opts.driverName)}</strong>,</p>
       <p style="margin:0 0 16px">${
         opts.isReset
-          ? `Your fleet administrator has updated your DP FleetCore Driver Mobile App login credentials.`
-          : `Your fleet administrator at <strong>${escapeHtml(opts.companyName)}</strong> has created your DP FleetCore Driver Mobile App account.`
+          ? `Your administrator at <strong>${escapeHtml(opts.companyName)}</strong> has issued new login credentials for your DP FleetCore driver account.`
+          : `Your administrator at <strong>${escapeHtml(opts.companyName)}</strong> has created your DP FleetCore driver account. Use the credentials below to sign in to the Driver App.`
       }</p>
-      <div style="background:#F8FAFC;border:1px solid #E2E8F0;border-radius:12px;padding:14px 16px;margin:16px 0;font-size:13px">
-        <div style="margin-bottom:6px"><strong>Login Email:</strong> <span style="font-family:monospace">${escapeHtml(opts.to)}</span></div>
-        <div><strong>Password:</strong> <span style="font-family:monospace">${escapeHtml(opts.password)}</span></div>
+      <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="background:#F8FAFC;border:1px solid #E2E8F0;border-radius:12px;margin:16px 0;font-size:14px">
+        <tr>
+          <td style="padding:14px 16px 6px;color:#64748B;width:150px">Username</td>
+          <td style="padding:14px 16px 6px;font-family:monospace;font-weight:700;color:#0F172A;word-break:break-all">${escapeHtml(opts.to)}</td>
+        </tr>
+        <tr>
+          <td style="padding:6px 16px 14px;color:#64748B">Temporary password</td>
+          <td style="padding:6px 16px 14px;font-family:monospace;font-weight:700;color:#0F172A;word-break:break-all">${escapeHtml(opts.password)}</td>
+        </tr>
+      </table>
+      <p style="margin:20px 0 8px;font-weight:700;color:#0F172A">Change your password after you sign in</p>
+      <p style="margin:0 0 8px">This password was set by your administrator. For your security, replace it with your own password right after your first sign-in:</p>
+      <ol style="margin:0 0 16px;padding-left:20px">
+        ${steps.map((step) => `<li style="margin:0 0 6px">${step}</li>`).join('')}
+      </ol>
+      <div style="background:#FEF2F2;border:1px solid #FECACA;border-radius:12px;padding:12px 16px;margin:16px 0 0;font-size:12px;line-height:1.6;color:#7F1D1D">
+        <strong>CONFIDENTIAL</strong> — This email contains login credentials intended only for ${escapeHtml(opts.driverName)}. Do not forward, share or print it. DP FleetCore and your administrator will never ask you for your password. If you received this email by mistake, please delete it immediately and notify <a href="mailto:info@dpfleetcore.com" style="color:#7F1D1D">info@dpfleetcore.com</a>.
       </div>
-      <p style="margin:0">Open the link below on your phone to sign in and install the Driver App to your home screen.</p>
     `,
-    ctaLabel: 'Open Driver Mobile App',
+    ctaLabel: 'Sign in to the Driver App',
     ctaUrl: loginUrl,
+    footerNote: 'Once you have changed your password, you can delete this email.',
   });
   return sendEmail({
     to: opts.to,
     subject: opts.isReset
-      ? `[DP FleetCore] Driver Portal Login Updated — ${opts.companyName}`
-      : `[DP FleetCore] Your Driver Mobile App Login — ${opts.companyName}`,
+      ? `[DP FleetCore] Your driver login was updated — ${opts.companyName}`
+      : `[DP FleetCore] Your driver account has been created — ${opts.companyName}`,
     html,
-    text: `Hello ${opts.driverName},\n\nYour DP FleetCore Driver App login for ${opts.companyName}:\nEmail: ${opts.to}\nPassword: ${opts.password}\nLogin: ${loginUrl}\n\n— DP FleetCore (info@dpfleetcore.com)`,
+    text: [
+      `Hello ${opts.driverName},`,
+      '',
+      opts.isReset
+        ? `Your administrator at ${opts.companyName} has issued new login credentials for your DP FleetCore driver account.`
+        : `Your administrator at ${opts.companyName} has created your DP FleetCore driver account.`,
+      '',
+      `Username: ${opts.to}`,
+      `Temporary password: ${opts.password}`,
+      `Sign in: ${loginUrl}`,
+      '',
+      'Change your password after you sign in:',
+      ...stepsText.map((step, i) => `${i + 1}. ${step}`),
+      '',
+      `CONFIDENTIAL: This email contains login credentials intended only for ${opts.driverName}. Do not forward, share or print it. DP FleetCore and your administrator will never ask you for your password. If you received this email by mistake, delete it and notify info@dpfleetcore.com.`,
+      '',
+      '— DP FleetCore (info@dpfleetcore.com)',
+    ].join('\n'),
   });
 }
 
@@ -270,30 +308,38 @@ export async function sendPasswordResetOtpEmail(opts: {
   displayName?: string | null;
   otp: string;
   expiresMinutes?: number;
+  /** 'change' = a signed-in user changing their password from the app. */
+  purpose?: 'reset' | 'change';
 }): Promise<boolean> {
   const mins = opts.expiresMinutes ?? 10;
+  const isChange = opts.purpose === 'change';
+  const label = isChange ? 'password change' : 'password reset';
   const greeting = opts.displayName ? `Hello <strong>${escapeHtml(opts.displayName)}</strong>,` : 'Hello,';
   const html = wrapBrandedLayout({
-    preheader: `Your DP FleetCore password reset code is ${opts.otp} (valid for ${mins} minutes)`,
-    badge: 'Password Reset',
-    heading: 'Your Password Reset Verification Code',
+    preheader: `Your DP FleetCore ${label} code is ${opts.otp} (valid for ${mins} minutes)`,
+    badge: isChange ? 'Password Change' : 'Password Reset',
+    heading: isChange ? 'Your Password Change Verification Code' : 'Your Password Reset Verification Code',
     bodyHtml: `
       <p style="margin:0 0 12px">${greeting}</p>
-      <p style="margin:0 0 16px">We received a request to reset your DP FleetCore password. Enter the 6-digit verification code below to create a new password:</p>
+      <p style="margin:0 0 16px">${
+        isChange
+          ? 'You asked to change your DP FleetCore password from the app. Enter the 6-digit verification code below to confirm the change:'
+          : 'We received a request to reset your DP FleetCore password. Enter the 6-digit verification code below to create a new password:'
+      }</p>
       <div style="background:#F8FAFC;border:1px solid #CBD5E1;border-radius:14px;padding:20px;margin:20px 0;text-align:center">
         <div style="font-size:11px;font-weight:700;text-transform:uppercase;letter-spacing:0.12em;color:#64748B;margin-bottom:8px">One-Time Verification Code</div>
         <div style="font-family:'SFMono-Regular',Consolas,'Liberation Mono',Menlo,monospace;font-size:34px;font-weight:800;letter-spacing:0.28em;color:#0F172A;padding-left:0.28em">${escapeHtml(opts.otp)}</div>
         <div style="font-size:12px;color:#64748B;margin-top:10px">This code expires in <strong>${mins} minutes</strong> and can only be used once.</div>
       </div>
-      <p style="margin:0;font-size:13px;color:#64748B">If you did not request a password reset, you can safely ignore this email — your account remains secure.</p>
+      <p style="margin:0;font-size:13px;color:#64748B">If you did not request this, you can safely ignore this email — your password will not change.</p>
     `,
     footerNote: 'For your security, never share this verification code with anyone.',
   });
   return sendEmail({
     to: opts.to,
-    subject: `[DP FleetCore] Password Reset Code: ${opts.otp}`,
+    subject: `[DP FleetCore] ${isChange ? 'Password Change' : 'Password Reset'} Code: ${opts.otp}`,
     html,
-    text: `Your DP FleetCore password reset code is: ${opts.otp}\n\nThis code expires in ${mins} minutes. If you did not request a password reset, please ignore this email.\n\n— DP FleetCore (info@dpfleetcore.com)`,
+    text: `Your DP FleetCore ${label} code is: ${opts.otp}\n\nThis code expires in ${mins} minutes. If you did not request this, please ignore this email.\n\n— DP FleetCore (info@dpfleetcore.com)`,
   });
 }
 

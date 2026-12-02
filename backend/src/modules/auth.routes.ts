@@ -134,6 +134,7 @@ authRouter.post('/auth/login', async (req, res, next) => {
         id: user.id,
         email: user.email,
         displayName: user.displayName,
+        mustChangePassword: user.mustChangePassword,
         isPlatformAdmin: user.isPlatformAdmin,
         roles,
         role,
@@ -232,6 +233,7 @@ authRouter.post('/auth/refresh', async (req, res, next) => {
         id: user.id,
         email: user.email,
         displayName: user.displayName,
+        mustChangePassword: user.mustChangePassword,
         isPlatformAdmin: user.isPlatformAdmin,
         roles,
         role,
@@ -510,6 +512,7 @@ authRouter.get('/users/me', requireAuth, async (req, res, next) => {
       id: user.id,
       email: user.email,
       displayName: user.displayName,
+      mustChangePassword: user.mustChangePassword,
       isPlatformAdmin: user.isPlatformAdmin,
       roles: req.principal!.roles,
       companyRole: req.principal!.companyRole,
@@ -762,7 +765,7 @@ authRouter.post('/auth/forgot-password/reset', async (req, res, next) => {
     await prisma.$transaction([
       prisma.user.update({
         where: { id: decoded.sub },
-        data: { passwordHash, failedLoginCount: 0, lockedUntil: null },
+        data: { passwordHash, mustChangePassword: false, failedLoginCount: 0, lockedUntil: null },
       }),
       prisma.otpChallenge.update({
         where: { id: challenge.id },
@@ -773,6 +776,152 @@ authRouter.post('/auth/forgot-password/reset', async (req, res, next) => {
         data: { revokedAt: new Date(), revokedReason: 'PASSWORD_RESET' },
       }),
     ]);
+
+    res.json({ ok: true });
+  } catch (err) {
+    next(err);
+  }
+});
+
+// ───────────── Change password while signed in (OTP to the account email) ─────────────
+
+const changeConfirmSchema = z
+  .object({
+    otp: z.string().trim().regex(/^\d{6}$/, 'OTP must be a 6-digit code'),
+    newPassword: z.string().min(8, 'Password must be at least 8 characters').max(128),
+    confirmPassword: z.string().min(8).max(128),
+    refreshToken: z.string().optional(),
+  })
+  .refine((d) => d.newPassword === d.confirmPassword, {
+    message: 'Passwords do not match',
+    path: ['confirmPassword'],
+  });
+
+function maskEmail(email: string): string {
+  const [local = '', domain = ''] = email.split('@');
+  const visible = local.slice(0, Math.min(2, local.length));
+  return `${visible}${'•'.repeat(Math.max(1, local.length - visible.length))}@${domain}`;
+}
+
+authRouter.post('/auth/change-password/request', requireAuth, async (req, res, next) => {
+  try {
+    const user = await prisma.user.findUnique({
+      where: { id: req.principal!.userId },
+      select: { id: true, email: true, displayName: true, active: true },
+    });
+    if (!user || !user.active) throw new AppError(401, 'UNAUTHORIZED', 'auth.unauthorized');
+    if (!user.email) throw new AppError(400, 'NO_EMAIL_ON_ACCOUNT', 'auth.noEmailOnAccount');
+
+    const recent = await prisma.otpChallenge.findFirst({
+      where: {
+        userId: user.id,
+        purpose: 'PASSWORD_CHANGE',
+        consumedAt: null,
+        createdAt: { gt: new Date(Date.now() - OTP_COOLDOWN_MS) },
+      },
+    });
+    if (recent) throw new AppError(429, 'OTP_COOLDOWN', 'auth.otpCooldown');
+
+    await prisma.otpChallenge.updateMany({
+      where: { userId: user.id, purpose: 'PASSWORD_CHANGE', consumedAt: null },
+      data: { consumedAt: new Date() },
+    });
+
+    const otp = String(randomInt(100000, 1000000));
+    const challenge = await prisma.otpChallenge.create({
+      data: {
+        id: ulid(),
+        userId: user.id,
+        purpose: 'PASSWORD_CHANGE',
+        codeHash: sha256Hex(`${user.id}:${otp}`),
+        attempts: 0,
+        expiresAt: new Date(Date.now() + OTP_EXPIRY_MINUTES * 60_000),
+      },
+    });
+
+    const sent = await sendPasswordResetOtpEmail({
+      to: user.email,
+      displayName: user.displayName,
+      otp,
+      expiresMinutes: OTP_EXPIRY_MINUTES,
+      purpose: 'change',
+    });
+    if (!sent) {
+      await prisma.otpChallenge.update({ where: { id: challenge.id }, data: { consumedAt: new Date() } }).catch(() => undefined);
+      throw new AppError(503, 'EMAIL_DELIVERY_FAILED', 'auth.emailDeliveryFailed');
+    }
+
+    res.json({ ok: true, sentTo: maskEmail(user.email), expiresInMinutes: OTP_EXPIRY_MINUTES });
+  } catch (err) {
+    next(err);
+  }
+});
+
+authRouter.post('/auth/change-password/confirm', requireAuth, async (req, res, next) => {
+  try {
+    const { otp, newPassword, refreshToken } = changeConfirmSchema.parse(req.body);
+    const userId = req.principal!.userId;
+    const user = await prisma.user.findUnique({
+      where: { id: userId },
+      select: { id: true, active: true, passwordHash: true },
+    });
+    if (!user || !user.active) throw new AppError(401, 'UNAUTHORIZED', 'auth.unauthorized');
+
+    const challenge = await prisma.otpChallenge.findFirst({
+      where: { userId, purpose: 'PASSWORD_CHANGE', consumedAt: null, expiresAt: { gt: new Date() } },
+      orderBy: { createdAt: 'desc' },
+    });
+    if (!challenge) throw new AppError(400, 'OTP_EXPIRED', 'auth.otpExpired');
+    if (challenge.attempts >= OTP_MAX_ATTEMPTS) {
+      await prisma.otpChallenge.update({ where: { id: challenge.id }, data: { consumedAt: new Date() } });
+      throw new AppError(429, 'OTP_TOO_MANY_ATTEMPTS', 'auth.otpTooManyAttempts');
+    }
+
+    const a = Buffer.from(challenge.codeHash);
+    const b = Buffer.from(sha256Hex(`${userId}:${otp}`));
+    if (a.length !== b.length || !timingSafeEqual(a, b)) {
+      const nextAttempts = challenge.attempts + 1;
+      await prisma.otpChallenge.update({
+        where: { id: challenge.id },
+        data: { attempts: nextAttempts, ...(nextAttempts >= OTP_MAX_ATTEMPTS ? { consumedAt: new Date() } : {}) },
+      });
+      throw new AppError(400, 'INVALID_OTP', 'auth.invalidOtp', {
+        remainingAttempts: Math.max(0, OTP_MAX_ATTEMPTS - nextAttempts),
+      });
+    }
+
+    if (user.passwordHash && (await argon2.verify(user.passwordHash, newPassword))) {
+      throw new AppError(400, 'SAME_PASSWORD', 'auth.samePassword');
+    }
+
+    // Sign out every other device; keep the session that made this request signed in.
+    const currentToken = (req.cookies?.[REFRESH_COOKIE] as string | undefined) || refreshToken;
+    const currentHash = currentToken ? sha256Hex(currentToken) : null;
+
+    const passwordHash = await argon2.hash(newPassword);
+    await prisma.$transaction([
+      prisma.user.update({
+        where: { id: userId },
+        data: { passwordHash, mustChangePassword: false, failedLoginCount: 0, lockedUntil: null },
+      }),
+      prisma.otpChallenge.update({ where: { id: challenge.id }, data: { consumedAt: new Date() } }),
+      prisma.authSession.updateMany({
+        where: {
+          userId,
+          revokedAt: null,
+          ...(currentHash ? { NOT: { refreshTokenHash: currentHash } } : {}),
+        },
+        data: { revokedAt: new Date(), revokedReason: 'PASSWORD_CHANGED' },
+      }),
+    ]);
+
+    await writeAudit({
+      req,
+      action: 'PASSWORD_CHANGED',
+      entityType: 'User',
+      entityId: userId,
+      newValue: { via: 'otp' },
+    }).catch(() => undefined);
 
     res.json({ ok: true });
   } catch (err) {
