@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.6.2 — 2026-12-02 (Free translation providers)
+### Changed
+- Translation of pasted messages no longer uses Google. `TRANSLATION_PROVIDER` selects a free provider: `libretranslate` (default, self-hosted, `LIBRETRANSLATE_URL` / optional `LIBRETRANSLATE_API_KEY`) or `mymemory` (public API, no key, optional `MYMEMORY_EMAIL` for a higher daily quota). `GOOGLE_TRANSLATE_API_KEY` is removed.
+- `docker-compose.yml` gains a `libretranslate` service (English + French models only, port 5001).
+- Tests for both provider clients (request shape, HTTP errors, MyMemory quota refusal) with a mocked fetch.
+
 ## 0.6.1 — 2026-12-02 (Silent translation of pasted messages)
 ### Added
 - The pasted message's language is detected locally (French/English stop-words, `dispatch-message/language.ts`). If it differs from the site language, `POST /api/v1/translate` (dispatch ability) translates only the free-text outputs (instructions, material, unparsed fragments) through Google Cloud Translation v2. Addresses, names, the job ref and truck codes are never translated. There is no UI.

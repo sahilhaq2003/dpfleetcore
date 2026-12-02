@@ -58,8 +58,8 @@ All 17 items (U-01..U-17) are implemented. See docs/UPDATES-CHECKLIST.md.
 - No lint script exists in either package.
 
 ## Silent translation of pasted messages — 2026-12-02
-- Off until `TRANSLATION_ENABLED=true` and `GOOGLE_TRANSLATE_API_KEY` are set on the server. Law 25 review is required first (D-24).
-- Tested with a mocked Google client only. No real Google call has been made.
+- Free providers, no Google (D-24). Off until `TRANSLATION_ENABLED=true`. Then use either `TRANSLATION_PROVIDER=libretranslate` + `LIBRETRANSLATE_URL` (self-hosted, data stays in-house), or `TRANSLATION_PROVIDER=mymemory` (public API, Law 25 review first).
+- Tested with a mocked provider client and mocked fetch only. No real LibreTranslate or MyMemory call has been made. The production server (CloudPanel + pm2) does not run LibreTranslate yet: install it (Docker or `pip install libretranslate`) before choosing that provider.
 - The paste panel's "not used" list stays in the original language: only form fields are replaced.
 - The earlier paste-message deploy (commit c2766a7) passed CI: backend and frontend built and deployed.
 

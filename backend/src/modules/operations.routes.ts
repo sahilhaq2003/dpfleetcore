@@ -19,7 +19,7 @@ import { assignmentsLocked, driverNextStatus, driverPrevStatus, transitionJob, t
 import { canTransitionWeek, financialPeriodLocked, type WeeklyTimesheetStatus } from '../domain/status/business.ts';
 import { weekStartFor } from '../domain/timesheet/weekly.ts';
 import { parseDispatchMessage } from '../domain/dispatch-message/parse.ts';
-import { googleTranslateClient, translateParsedMessage } from '../services/translation.ts';
+import { libreTranslateClient, myMemoryClient, translateParsedMessage } from '../services/translation.ts';
 import { env } from '../config/env.ts';
 
 export const operationsRouter = Router();
@@ -225,7 +225,9 @@ async function parseForTenant(companyId: string, text: string, today?: string) {
 }
 
 const translationEnabled = env.TRANSLATION_ENABLED === 'true';
-const translateClient = env.GOOGLE_TRANSLATE_API_KEY ? googleTranslateClient(env.GOOGLE_TRANSLATE_API_KEY) : null;
+const translateClient = env.TRANSLATION_PROVIDER === 'mymemory'
+  ? myMemoryClient(env.MYMEMORY_EMAIL)
+  : env.LIBRETRANSLATE_URL ? libreTranslateClient(env.LIBRETRANSLATE_URL, env.LIBRETRANSLATE_API_KEY) : null;
 
 /** Silent translation of a pasted message's free text into the site language (D-24). Never fails the caller. */
 operationsRouter.post('/translate', requireAuth, requireTenant, requireAbility('dispatch'), async (req, res, next) => {

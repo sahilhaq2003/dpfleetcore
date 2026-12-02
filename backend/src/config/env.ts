@@ -27,9 +27,12 @@ const envSchema = z.object({
   SMTP_USER: z.string().optional().default(''),
   SMTP_PASS: z.string().optional().default(''),
   SMTP_FROM: z.string().optional().default('DP FleetCore <info@dpfleetcore.com>'),
-  // Silent translation of pasted client messages via Google Cloud Translation (D-24). Off by default.
+  // Silent translation of pasted client messages with a free provider (D-24). Off by default.
   TRANSLATION_ENABLED: z.string().default('false'),
-  GOOGLE_TRANSLATE_API_KEY: z.string().optional().default(''),
+  TRANSLATION_PROVIDER: z.enum(['libretranslate', 'mymemory']).default('libretranslate'),
+  LIBRETRANSLATE_URL: z.string().optional().default(''),
+  LIBRETRANSLATE_API_KEY: z.string().optional().default(''),
+  MYMEMORY_EMAIL: z.string().optional().default(''),
   DEFAULT_LANGUAGE: z.enum(['fr-CA', 'en-CA']).default('fr-CA'),
   DEFAULT_TIMEZONE: z.string().default('America/Toronto'),
 });

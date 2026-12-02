@@ -68,8 +68,19 @@ services:
     volumes: ["./infrastructure/nginx/default.conf:/etc/nginx/conf.d/default.conf:ro"]
     ports: ["127.0.0.1:8080:80"]
     depends_on: [api, web]
+  # Free, self-hosted translation for pasted client messages (TRANSLATION_PROVIDER=libretranslate).
+  libretranslate:
+    image: libretranslate/libretranslate:latest
+    environment:
+      LT_LOAD_ONLY: "en,fr"
+    ports:
+      - "5001:5000"
+    volumes:
+      - libretranslate-data:/home/libretranslate/.local
+    restart: unless-stopped
 
 volumes:
+  libretranslate-data:
   mysql-data:
   redis-data:
   minio-data:
