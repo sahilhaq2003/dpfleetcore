@@ -1,6 +1,9 @@
-// GENERATED from the IANA time zone database (zone.tab, https://github.com/eggert/tz).
-// Regenerate rather than hand-edit. Each country lists [zone, latitude, longitude] of the zone's
-// principal city; the FIRST zone is the one picked automatically when the country is selected.
+/**
+ * Every country (ISO 3166-1 alpha-2) with its IANA time zones, generated from the IANA
+ * time zone database (zone.tab, https://github.com/eggert/tz). Each entry is
+ * [zone, latitude, longitude] of the zone's principal city. The FIRST zone is the
+ * country's main zone — applied automatically when a company picks that country.
+ */
 export const COUNTRY_ZONE_DATA: Record<string, Array<[string, number, number]>> = {
   AD: [['Europe/Andorra', 42.5, 1.517]],
   AE: [['Asia/Dubai', 25.3, 55.3]],
@@ -250,3 +253,12 @@ export const COUNTRY_ZONE_DATA: Record<string, Array<[string, number, number]>> 
   ZM: [['Africa/Lusaka', -15.417, 28.283]],
   ZW: [['Africa/Harare', -17.833, 31.05]],
 };
+
+export function isKnownCountry(code: string | null | undefined): boolean {
+  return Boolean(code && COUNTRY_ZONE_DATA[code.toUpperCase()]);
+}
+
+/** The country's main time zone, or undefined for an unknown code. */
+export function primaryZoneForCountry(code: string | null | undefined): string | undefined {
+  return code ? COUNTRY_ZONE_DATA[code.toUpperCase()]?.[0]?.[0] : undefined;
+}

@@ -1,8 +1,9 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Globe2, CheckCircle2 } from 'lucide-react';
 import { apiFetch } from '../../services/api/client.ts';
 import { setCompanyRegion } from './companyRegion.ts';
-import { COUNTRY_TIME_ZONES, countryForZone, findCountry, primaryZoneForCountry, zoneCityLabel, zoneOffsetLabel } from './countryTimeZones.ts';
+import { CountrySelect } from './CountrySelect.tsx';
+import { countryForZone, findCountry, primaryZoneForCountry, zoneCityLabel, zoneOffsetLabel } from './countryTimeZones.ts';
 
 interface CompanyProfile {
   country: string;
@@ -37,10 +38,6 @@ export function RegionSettingsCard({ token, isFr }: { token: string; isFr: boole
     return () => window.clearInterval(id);
   }, []);
 
-  const countries = useMemo(
-    () => [...COUNTRY_TIME_ZONES].sort((a, b) => (isFr ? a.fr : a.en).localeCompare(isFr ? b.fr : b.en, isFr ? 'fr' : 'en')),
-    [isFr],
-  );
   const selected = findCountry(country);
   // Keep a stored zone visible even if it's not in this country's list.
   const zones = selected ? (selected.zones.includes(timeZone) || !timeZone ? selected.zones : [timeZone, ...selected.zones]) : [];
@@ -95,17 +92,13 @@ export function RegionSettingsCard({ token, isFr }: { token: string; isFr: boole
       <div className="grid gap-3 sm:grid-cols-2">
         <label className="space-y-1 text-xs">
           <span className="font-medium">{isFr ? 'Pays' : 'Country'}</span>
-          <select
+          <CountrySelect
             value={country}
-            onChange={(e) => onCountryChange(e.target.value)}
+            onChange={onCountryChange}
             disabled={!saved}
-            className="w-full rounded-md border border-[var(--border)] bg-[var(--surface)] px-2.5 py-2 text-sm"
-          >
-            {!selected && <option value="">{isFr ? '— Choisir —' : '— Select —'}</option>}
-            {countries.map((c) => (
-              <option key={c.code} value={c.code}>{isFr ? c.fr : c.en}</option>
-            ))}
-          </select>
+            isFr={isFr}
+            buttonClassName="rounded-md border border-[var(--border)] bg-[var(--surface)] px-2.5 py-2 text-sm"
+          />
         </label>
         <label className="space-y-1 text-xs">
           <span className="font-medium">{isFr ? 'Fuseau horaire' : 'Time zone'}</span>

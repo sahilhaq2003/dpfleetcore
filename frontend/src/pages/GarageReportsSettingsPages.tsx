@@ -3,7 +3,6 @@ import { Wrench, Plus, CheckCircle2, Download, ShieldCheck } from 'lucide-react'
 import { apiFetch } from '../services/api/client.ts';
 import { useAuthStore } from '../stores/authStore.ts';
 import { StatusBadge } from '../components/ui/StatusBadge.tsx';
-import { RegionSettingsCard } from '../features/settings/RegionSettingsCard.tsx';
 
 // ── 1. Garage & Maintenance Dashboard (Image 5 inspired) ───────────────────
 export function GaragePage() {
@@ -209,8 +208,6 @@ export function SettingsPage() {
   return (
     <div className="space-y-6 max-w-6xl mx-auto">
       <h1 className="text-xl font-semibold">{isFr ? 'Paramètres & Journal d’audit' : 'Settings & Audit Trail'}</h1>
-
-      {accessToken && <RegionSettingsCard token={accessToken} isFr={isFr} />}
 
       <section className="rounded-xl border border-[var(--border)] bg-[var(--surface)] p-4 space-y-3">
         <h2 className="text-sm font-semibold">{isFr ? 'Paramètres système (valeurs provisoires D-01…D-20)' : 'System Settings (provisional defaults D-01…D-20)'}</h2>

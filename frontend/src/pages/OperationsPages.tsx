@@ -13,6 +13,7 @@ import { LocationSearchInput } from '../components/ui/LocationSearchInput.tsx';
 import { NotificationPreferencesCard } from '../components/ui/NotificationPreferencesCard.tsx';
 import { loadGoogleMaps } from '../utils/googleMaps.ts';
 import { mapViewForCountry, useCompanyRegion } from '../features/settings/companyRegion.ts';
+import { RegionSettingsCard } from '../features/settings/RegionSettingsCard.tsx';
 import {
   CollapsibleFormPanel,
   DataLoadingCard,
@@ -2532,7 +2533,6 @@ export function AppSettingsBrandingPage() {
     tagline: 'One Core. Total Control. Fleet Dispatching & Back-Office Unified.',
     currency: 'CAD',
     weekly_start_day: '1',
-    timezone: 'America/Toronto',
     support_email: 'info@dpfleetcore.com',
     company_yard: '100 Rue Principale, Montréal, QC',
   });
@@ -2548,7 +2548,8 @@ export function AppSettingsBrandingPage() {
     void apiFetch<{ items: Array<{ key: string; value: unknown }> }>('/api/v1/app-settings', { token: accessToken })
       .then((r) => {
         const next = { ...settings };
-        for (const item of r.items) next[item.key] = String(item.value ?? '');
+        // The time zone now lives on the company (Region & time zone card), not in app settings.
+        for (const item of r.items) if (item.key !== 'timezone') next[item.key] = String(item.value ?? '');
         setSettings(next);
         if (next.currency) setCurrency(next.currency);
       })
@@ -2641,6 +2642,8 @@ export function AppSettingsBrandingPage() {
         </form>
       </CollapsibleFormPanel>
 
+      {accessToken && <RegionSettingsCard token={accessToken} isFr={fr} />}
+
       <NotificationPreferencesCard variant="admin" />
 
       <div className="rounded-2xl border border-[var(--border)] bg-[var(--surface)] p-5 space-y-4 text-xs shadow-2xs">
@@ -2665,12 +2668,6 @@ export function AppSettingsBrandingPage() {
                     <option value="4">Thursday (4)</option>
                     <option value="5">Friday (5)</option>
                     <option value="6">Saturday (6)</option>
-                  </select>
-                ) : k === 'timezone' ? (
-                  <select className={fieldSelect} value={v} onChange={(e) => setSettings({ ...settings, [k]: e.target.value })}>
-                    <option value="America/Toronto">America/Toronto (Eastern)</option>
-                    <option value="America/Montreal">America/Montreal (Eastern)</option>
-                    <option value="America/New_York">America/New_York (Eastern US)</option>
                   </select>
                 ) : (
                   <input className={fieldInput} value={v} onChange={(e) => setSettings({ ...settings, [k]: e.target.value })} />

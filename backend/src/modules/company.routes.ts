@@ -1,4 +1,4 @@
-import { Router } from 'express';
+import { Router, type NextFunction, type Request, type Response } from 'express';
 import { Locale, RoleKey, type Prisma } from '@prisma/client';
 import { ulid } from 'ulid';
 import { z } from 'zod';
@@ -7,9 +7,20 @@ import { prisma } from '../config/prisma.ts';
 import { requireAuth, requirePermission, requireTenant } from '../middleware/auth.ts';
 import { AppError } from '../middleware/errorHandler.ts';
 import { writeAudit } from '../services/audit.ts';
+import { isKnownCountry } from '../domain/time/countryZones.ts';
 import { generateSecureToken, sha256Hex } from '../utils/jwt.ts';
 
 export const companyRouter = Router();
+
+/** Company admins reach Settings via the 'settings' ability; domain roles via 'settings.manage'. Either may edit the profile. */
+function requireSettingsAccess(req: Request, _res: Response, next: NextFunction): void {
+  const p = req.principal;
+  if (p && (p.permissions.has('settings.manage') || p.abilities.has('settings'))) {
+    next();
+    return;
+  }
+  next(new AppError(403, 'FORBIDDEN', 'auth.forbidden', { required: 'settings.manage' }));
+}
 
 companyRouter.use('/company', requireAuth, requireTenant);
 
@@ -25,7 +36,7 @@ companyRouter.get('/company/profile', async (req, res, next) => {
   }
 });
 
-companyRouter.patch('/company/profile', requirePermission('settings.manage'), async (req, res, next) => {
+companyRouter.patch('/company/profile', requireSettingsAccess, async (req, res, next) => {
   try {
     const body = z
       .object({
@@ -36,7 +47,7 @@ companyRouter.patch('/company/profile', requirePermission('settings.manage'), as
         postalCode: z.string().max(24).nullable().optional(),
         phone: z.string().max(32).nullable().optional(),
         email: z.string().email().nullable().optional(),
-        country: z.string().regex(/^[A-Za-z]{2}$/).transform((c) => c.toUpperCase()).optional(),
+        country: z.string().transform((c) => c.trim().toUpperCase()).refine(isKnownCountry, 'Unknown country code').optional(),
         timeZone: z
           .string()
           .max(64)

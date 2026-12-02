@@ -9,6 +9,7 @@ import { AppError } from '../middleware/errorHandler.ts';
 import { writePlatformAudit } from '../services/audit.ts';
 import { generateSecureToken, sha256Hex } from '../utils/jwt.ts';
 import { sendApplicationApprovedEmail } from '../services/email.ts';
+import { primaryZoneForCountry } from '../domain/time/countryZones.ts';
 
 export const platformRouter = Router();
 
@@ -244,6 +245,8 @@ platformRouter.post('/platform/applications/:id/approve', async (req, res, next)
         slug = `${baseSlug}-${suffix}`;
       }
 
+      // The company starts in its country's main time zone; admins can refine it in Settings → Region.
+      const companyZone = primaryZoneForCountry(app.country) ?? env.DEFAULT_TIMEZONE;
       const company = await tx.company.create({
         data: {
           id: ulid(),
@@ -254,6 +257,7 @@ platformRouter.post('/platform/applications/:id/approve', async (req, res, next)
           registrationNumber: app.registrationNumber,
           businessType: app.businessType,
           country: app.country,
+          timeZone: companyZone,
           provinceOrState: app.provinceOrState,
           city: app.city,
           address: app.address,
@@ -313,7 +317,7 @@ platformRouter.post('/platform/applications/:id/approve', async (req, res, next)
           },
         });
         await tx.userPreference.create({
-          data: { userId: ownerUser.id, locale: app.preferredLanguage, timeZone: 'America/Toronto', theme: 'system' },
+          data: { userId: ownerUser.id, locale: app.preferredLanguage, timeZone: companyZone, theme: 'system' },
         });
       }
 

@@ -1,4 +1,6 @@
-import { COUNTRY_ZONE_DATA } from './countryZoneData.ts';
+import { COUNTRY_ZONE_DATA, primaryZoneForCountry } from '../../shared/time/countryZones.ts';
+
+export { primaryZoneForCountry };
 
 /**
  * Every country (ISO 3166-1) with its IANA time zones, for Settings → Region.
@@ -32,11 +34,6 @@ export const COUNTRY_TIME_ZONES: CountryZones[] = Object.entries(COUNTRY_ZONE_DA
 export function findCountry(code: string | null | undefined): CountryZones | undefined {
   const cc = code?.toUpperCase();
   return COUNTRY_TIME_ZONES.find((c) => c.code === cc);
-}
-
-/** The main time zone of a country — what the system switches to when the country changes. */
-export function primaryZoneForCountry(code: string | null | undefined): string | undefined {
-  return findCountry(code)?.zones[0];
 }
 
 /** The country a zone belongs to (used when the stored country is missing). */

@@ -8,6 +8,7 @@ import { AppError } from '../middleware/errorHandler.ts';
 import { generateSecureToken, sha256Hex } from '../utils/jwt.ts';
 import { writePlatformAudit } from '../services/audit.ts';
 import { sendApplicationSubmittedEmail } from '../services/email.ts';
+import { isKnownCountry } from '../domain/time/countryZones.ts';
 import { notifyPlatformAdmins } from '../services/notifications.ts';
 
 export const publicRouter = Router();
@@ -17,7 +18,11 @@ const applicationSchema = z.object({
   tradingName: z.string().max(180).nullable().optional(),
   registrationNumber: z.string().max(64).nullable().optional(),
   businessType: z.string().max(64).nullable().optional(),
-  country: z.string().min(2).max(8).default('CA'),
+  country: z
+    .string()
+    .transform((c) => c.trim().toUpperCase())
+    .refine(isKnownCountry, 'Unknown country code')
+    .default('CA'),
   provinceOrState: z.string().max(64).nullable().optional(),
   city: z.string().max(120).nullable().optional(),
   address: z.string().max(255).nullable().optional(),

@@ -16,6 +16,7 @@ const HEADER = '// GENERATED — edit in backend/src/domain, then run npm run sy
 export const SHARED_DOMAIN_FILES = [
   'time/zone.ts',
   'time/engine.ts',
+  'time/countryZones.ts',
   'status/assignment.ts',
   'status/workflows.ts',
   'rbac/permissions.ts',

@@ -35,6 +35,7 @@ import { apiFetch, ApiClientError } from '../../services/api/client.ts';
 import { useAuthStore, type AuthUser } from '../../stores/authStore.ts';
 import { InteractiveProductSimulation } from './InteractiveProductSimulation.tsx';
 import { DriverAppSection } from './DriverAppSection.tsx';
+import { CountrySelect } from '../../features/settings/CountrySelect.tsx';
 
 // ── Shared public-site content (single source of truth for Landing / Why / Modules / How it works) ──
 // Plain business language that matches what the product does today. Keep FR and EN in sync.
@@ -1093,11 +1094,11 @@ export function RequestAccessPage() {
           tradingName: tradingName || null,
           registrationNumber: registrationNumber || null,
           country,
-          provinceOrState,
+          provinceOrState: provinceOrState.trim() || null,
           city: city || null,
           companyEmail,
           companyPhone,
-          fleetInformation: { trucks, drivers, officeStaff: 2, locations: 1, activities: ['Bulk Hauling'], regions: [provinceOrState] },
+          fleetInformation: { trucks, drivers, officeStaff: 2, locations: 1, activities: ['Bulk Hauling'], regions: provinceOrState.trim() ? [provinceOrState.trim()] : [] },
           proposedOwnerFirstName: firstName,
           proposedOwnerLastName: lastName,
           proposedOwnerEmail: ownerEmail,
@@ -1272,15 +1273,25 @@ export function RequestAccessPage() {
                   <div><label className="block mb-1.5 font-semibold text-zinc-700">{isFr ? 'Nom commercial' : 'Trading name'}</label><input placeholder="Optional DBA" value={tradingName} onChange={(e) => setTradingName(e.target.value)} className={inputCls} /></div>
                   <div><label className="block mb-1.5 font-semibold text-zinc-700">{isFr ? 'NEQ / No d’immatriculation' : 'Business registration #'}</label><input placeholder="NEQ / USDOT" value={registrationNumber} onChange={(e) => setRegistrationNumber(e.target.value)} className={inputCls} /></div>
                   <div>
-                    <label className="block mb-1.5 font-semibold text-zinc-700">{isFr ? 'Pays / Province' : 'Country / Province'}</label>
-                    <div className="flex gap-2">
-                      <select value={country} onChange={(e) => setCountry(e.target.value)} className="px-3 py-2.5 rounded-xl border border-zinc-200 bg-zinc-50 text-zinc-900 focus:outline-none focus:ring-2 focus:ring-zinc-700/20"><option value="CA">CA</option><option value="US">US</option></select>
-                      <input value={provinceOrState} onChange={(e) => setProvinceOrState(e.target.value)} className={inputCls} />
-                    </div>
+                    <label htmlFor="request-access-country" className="block mb-1.5 font-semibold text-zinc-700">{isFr ? 'Pays *' : 'Country *'}</label>
+                    <CountrySelect
+                      id="request-access-country"
+                      value={country}
+                      required
+                      isFr={isFr}
+                      onChange={(code) => {
+                        setCountry(code);
+                        // Quebec is only a sensible default for Canada.
+                        if (code !== country) setProvinceOrState(code === 'CA' ? 'QC' : '');
+                      }}
+                      buttonClassName={inputCls}
+                      tone="light"
+                    />
                   </div>
+                  <div><label className="block mb-1.5 font-semibold text-zinc-700">{isFr ? 'Province / État / Région' : 'Province / State / Region'}</label><input placeholder={country === 'CA' ? 'QC' : country === 'US' ? 'NY' : ''} value={provinceOrState} onChange={(e) => setProvinceOrState(e.target.value)} className={inputCls} /></div>
                   <div><label className="block mb-1.5 font-semibold text-zinc-700">{isFr ? 'Ville' : 'City'}</label><input placeholder="Montréal" value={city} onChange={(e) => setCity(e.target.value)} className={inputCls} /></div>
                   <div><label className="block mb-1.5 font-semibold text-zinc-700">{isFr ? 'Courriel entreprise *' : 'Company email *'}</label><input type="email" required placeholder="dispatch@company.ca" value={companyEmail} onChange={(e) => setCompanyEmail(e.target.value)} className={inputCls} /></div>
-                  <div className="sm:col-span-2"><label className="block mb-1.5 font-semibold text-zinc-700">{isFr ? 'Téléphone entreprise *' : 'Company phone *'}</label><input required placeholder="+1 514 555 0100" value={companyPhone} onChange={(e) => setCompanyPhone(e.target.value)} className={inputCls} /></div>
+                  <div><label className="block mb-1.5 font-semibold text-zinc-700">{isFr ? 'Téléphone entreprise *' : 'Company phone *'}</label><input required placeholder="+1 514 555 0100" value={companyPhone} onChange={(e) => setCompanyPhone(e.target.value)} className={inputCls} /></div>
                 </div>
               </div>
 
