@@ -44,8 +44,10 @@ import { JobMapPreview } from '../components/ui/JobMapPreview.tsx';
 import { NotificationCenter } from '../components/ui/NotificationCenter.tsx';
 import { NotificationPreferencesCard } from '../components/ui/NotificationPreferencesCard.tsx';
 import { ChangePasswordCard, ChangePasswordPrompt } from '../components/driver/ChangePassword.tsx';
+import { DevicePermissionsSheet } from '../components/driver/DevicePermissionsSheet.tsx';
 
 const PW_PROMPT_DISMISSED_KEY = 'dpfc_pw_prompt_dismissed';
+const PERM_PROMPT_SNOOZED_KEY = 'dpfc_perm_prompt_snoozed';
 import { buildGoogleMapsDirectionsUrl } from '../utils/googleMaps.ts';
 
 type DriverTab = 'jobs' | 'bills' | 'timesheet' | 'profile';
@@ -369,15 +371,40 @@ export function DriverPwaPage({ standalone = false }: { standalone?: boolean }) 
   const [notifPerm, setNotifPerm] = useState<NotificationPermission | 'unsupported'>(() =>
     typeof window !== 'undefined' && 'Notification' in window ? Notification.permission : 'unsupported',
   );
-  const PERM_CARD_SNOOZE_KEY = 'dpfc.driver.permCardSnoozedUntil';
+  // "Later" hides the permissions popup only until the app is opened again (or the next sign-in).
   const [permCardHidden, setPermCardHiddenState] = useState(() => {
-    try { return Number(localStorage.getItem(PERM_CARD_SNOOZE_KEY) ?? 0) > Date.now(); } catch { return false; }
+    try { return sessionStorage.getItem(PERM_PROMPT_SNOOZED_KEY) === '1'; } catch { return false; }
   });
   const setPermCardHidden = (hidden: boolean) => {
     setPermCardHiddenState(hidden);
-    try { localStorage.setItem(PERM_CARD_SNOOZE_KEY, String(hidden ? Date.now() + 7 * 86_400_000 : 0)); } catch { /* private mode */ }
+    try {
+      if (hidden) sessionStorage.setItem(PERM_PROMPT_SNOOZED_KEY, '1');
+      else sessionStorage.removeItem(PERM_PROMPT_SNOOZED_KEY);
+    } catch { /* private mode */ }
   };
   const [permBusy, setPermBusy] = useState(false);
+
+  // Re-read permissions without prompting (e.g. after the driver changed them in phone Settings).
+  const recheckPermissions = () => {
+    if (typeof window !== 'undefined' && 'Notification' in window) setNotifPerm(Notification.permission);
+    if (typeof navigator !== 'undefined' && navigator.permissions?.query && navigator.geolocation) {
+      navigator.permissions
+        .query({ name: 'geolocation' as PermissionName })
+        .then((s) => setLocationPerm(s.state))
+        .catch(() => undefined);
+    }
+  };
+  useEffect(() => {
+    const onVisible = () => {
+      if (document.visibilityState === 'visible') recheckPermissions();
+    };
+    document.addEventListener('visibilitychange', onVisible);
+    window.addEventListener('focus', onVisible);
+    return () => {
+      document.removeEventListener('visibilitychange', onVisible);
+      window.removeEventListener('focus', onVisible);
+    };
+  }, []);
 
   useEffect(() => {
     let status: PermissionStatus | null = null;
@@ -976,54 +1003,6 @@ export function DriverPwaPage({ standalone = false }: { standalone?: boolean }) 
 
         {/* Scrollable Middle Content */}
         <main className="flex-1 min-h-0 px-4 pt-4 pb-36 space-y-4 overflow-y-auto overscroll-y-contain no-scrollbar">
-          {showPermissionCard && (
-            <div className="rounded-3xl border border-blue-200 bg-white p-4 shadow-sm space-y-3">
-              <div className="flex items-start gap-3">
-                <div className="h-10 w-10 shrink-0 rounded-2xl bg-blue-100 text-blue-700 flex items-center justify-center">
-                  {needsLocation ? <MapPin className="h-5 w-5" /> : <Bell className="h-5 w-5" />}
-                </div>
-                <div className="min-w-0 flex-1">
-                  <div className="text-sm font-bold">
-                    {blocked
-                      ? (isFr ? 'Autorisations bloquées' : 'Permissions are blocked')
-                      : (isFr ? 'Activer la localisation et les notifications' : 'Turn on location & notifications')}
-                  </div>
-                  <p className="text-xs text-zinc-500 mt-0.5">
-                    {blocked
-                      ? (isFr
-                        ? 'Ouvrez les réglages du téléphone et choisissez « Toujours autoriser » / « Lorsque l’app est active » pour ce site, puis revenez.'
-                        : 'Open your phone settings and set this site to "Allow" / "While using the app" (not "Ask every time"), then come back.')
-                      : (isFr
-                        ? 'Une seule fois : votre répartiteur voit votre camion et vous recevez les nouveaux travaux. Choisissez « Autoriser », pas « Une fois ».'
-                        : 'One time only: dispatch sees your truck and you get new-job alerts. Choose "Allow", not "Allow once".')}
-                  </p>
-                  <div className="mt-2 flex flex-wrap gap-1.5 text-[10px] font-semibold">
-                    {locationPerm !== 'unsupported' && (
-                      <span className={`px-2 py-0.5 rounded-full ${locationPerm === 'granted' ? 'bg-emerald-100 text-emerald-700' : locationPerm === 'denied' ? 'bg-red-100 text-red-700' : 'bg-amber-100 text-amber-800'}`}>
-                        {isFr ? 'Localisation' : 'Location'}: {locationPerm === 'granted' ? (isFr ? 'activée' : 'on') : locationPerm === 'denied' ? (isFr ? 'bloquée' : 'blocked') : (isFr ? 'à activer' : 'off')}
-                      </span>
-                    )}
-                    {notifPerm !== 'unsupported' && (
-                      <span className={`px-2 py-0.5 rounded-full ${notifPerm === 'granted' ? 'bg-emerald-100 text-emerald-700' : notifPerm === 'denied' ? 'bg-red-100 text-red-700' : 'bg-amber-100 text-amber-800'}`}>
-                        {isFr ? 'Notifications' : 'Notifications'}: {notifPerm === 'granted' ? (isFr ? 'activées' : 'on') : notifPerm === 'denied' ? (isFr ? 'bloquées' : 'blocked') : (isFr ? 'à activer' : 'off')}
-                      </span>
-                    )}
-                  </div>
-                </div>
-              </div>
-              <div className="flex gap-2">
-                {!blocked && (
-                  <button type="button" disabled={permBusy} onClick={() => void enableDevicePermissions()} className="flex-1 h-11 rounded-2xl bg-[#2563EB] hover:bg-[#1D4ED8] text-white text-sm font-bold cursor-pointer disabled:opacity-60">
-                    {permBusy ? (isFr ? 'Activation…' : 'Turning on…') : (isFr ? 'Activer' : 'Turn on')}
-                  </button>
-                )}
-                <button type="button" onClick={() => setPermCardHidden(true)} className={`${blocked ? 'flex-1' : ''} h-11 px-4 rounded-2xl border border-zinc-200 text-sm font-semibold text-zinc-600 cursor-pointer`}>
-                  {isFr ? 'Plus tard' : 'Later'}
-                </button>
-              </div>
-            </div>
-          )}
-
           {/* TAB 1: JOBS */}
           {tab === 'jobs' && (
             <div className="space-y-3.5">
@@ -1813,8 +1792,21 @@ export function DriverPwaPage({ standalone = false }: { standalone?: boolean }) 
         </div>
         )}
 
-        {user?.mustChangePassword && !pwPromptDismissed && (
+        {user?.mustChangePassword && !pwPromptDismissed ? (
           <ChangePasswordPrompt isFr={isFr} onChangeNow={openChangePassword} onLater={dismissPwPrompt} />
+        ) : (
+          showPermissionCard && (
+            <DevicePermissionsSheet
+              isFr={isFr}
+              locationPerm={locationPerm}
+              notifPerm={notifPerm}
+              installed={isInstalled}
+              busy={permBusy}
+              onEnable={() => void enableDevicePermissions()}
+              onRecheck={recheckPermissions}
+              onLater={() => setPermCardHidden(true)}
+            />
+          )
         )}
 
         <NotificationCenter

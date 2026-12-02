@@ -225,8 +225,9 @@ export function LoginPage() {
       });
       setSession(res.accessToken, res.user, res.refreshToken ?? null);
       try {
-        // Show the "change your password" prompt again on every fresh sign-in.
+        // Show the "change your password" and device-permission prompts again on every fresh sign-in.
         sessionStorage.removeItem('dpfc_pw_prompt_dismissed');
+        sessionStorage.removeItem('dpfc_perm_prompt_snoozed');
       } catch {
         /* ignore */
       }
