@@ -230,6 +230,7 @@ export function LoginPage() {
         // Show the "change your password" and device-permission prompts again on every fresh sign-in.
         sessionStorage.removeItem('dpfc_pw_prompt_dismissed');
         sessionStorage.removeItem('dpfc_perm_prompt_snoozed');
+        sessionStorage.removeItem('dpfc_install_prompt_snoozed');
       } catch {
         /* ignore */
       }

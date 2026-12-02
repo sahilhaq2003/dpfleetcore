@@ -46,9 +46,12 @@ import { NotificationPreferencesCard } from '../components/ui/NotificationPrefer
 import { ChangePasswordCard, ChangePasswordPrompt } from '../components/driver/ChangePassword.tsx';
 import { DevicePermissionsSheet } from '../components/driver/DevicePermissionsSheet.tsx';
 import { promptInstall, useInstallPrompt } from '../utils/installPrompt.ts';
+import { InstallAppSheet } from '../components/driver/InstallAppSheet.tsx';
 
 const PW_PROMPT_DISMISSED_KEY = 'dpfc_pw_prompt_dismissed';
 const PERM_PROMPT_SNOOZED_KEY = 'dpfc_perm_prompt_snoozed';
+const INSTALL_PROMPT_SNOOZED_KEY = 'dpfc_install_prompt_snoozed';
+const INSTALL_PROMPT_NEVER_KEY = 'dpfc_install_prompt_never';
 import { buildGoogleMapsDirectionsUrl } from '../utils/googleMaps.ts';
 
 type DriverTab = 'jobs' | 'bills' | 'timesheet' | 'profile';
@@ -715,6 +718,41 @@ export function DriverPwaPage({ standalone = false }: { standalone?: boolean }) 
     typeof navigator !== 'undefined' &&
     (/iphone|ipad|ipod/i.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1));
   const [showIosGuide, setShowIosGuide] = useState(false);
+
+  // Post-login install popup (phones only). "Later" = until the app is reopened / next sign-in;
+  // "I already installed it" = never again on this browser.
+  const isAndroid = typeof navigator !== 'undefined' && /android/i.test(navigator.userAgent);
+  const [installSheetHidden, setInstallSheetHidden] = useState(() => {
+    try {
+      return sessionStorage.getItem(INSTALL_PROMPT_SNOOZED_KEY) === '1' || localStorage.getItem(INSTALL_PROMPT_NEVER_KEY) === '1';
+    } catch {
+      return false;
+    }
+  });
+  const [installBusy, setInstallBusy] = useState(false);
+  const hideInstallSheet = (forever: boolean) => {
+    setInstallSheetHidden(true);
+    try {
+      if (forever) localStorage.setItem(INSTALL_PROMPT_NEVER_KEY, '1');
+      else sessionStorage.setItem(INSTALL_PROMPT_SNOOZED_KEY, '1');
+    } catch {
+      /* private mode */
+    }
+  };
+  const showInstallSheet = !isInstalled && !installSheetHidden && (isIos || isAndroid);
+
+  async function installFromSheet() {
+    setInstallBusy(true);
+    try {
+      const outcome = await promptInstall();
+      if (outcome === 'accepted') {
+        hideInstallSheet(true);
+        showToast(isFr ? 'Application installée ! Ouvrez-la depuis l’écran d’accueil.' : 'App installed! Open it from your home screen.');
+      }
+    } finally {
+      setInstallBusy(false);
+    }
+  }
 
   async function triggerInstallApp() {
     const outcome = await promptInstall();
@@ -1768,6 +1806,16 @@ export function DriverPwaPage({ standalone = false }: { standalone?: boolean }) 
 
         {user?.mustChangePassword && !pwPromptDismissed ? (
           <ChangePasswordPrompt isFr={isFr} onChangeNow={openChangePassword} onLater={dismissPwPrompt} />
+        ) : showInstallSheet ? (
+          <InstallAppSheet
+            isFr={isFr}
+            platform={isIos ? 'ios' : 'android'}
+            canInstall={canInstall}
+            busy={installBusy}
+            onInstall={() => void installFromSheet()}
+            onLater={() => hideInstallSheet(false)}
+            onAlreadyInstalled={() => hideInstallSheet(true)}
+          />
         ) : (
           showPermissionCard && (
             <DevicePermissionsSheet
