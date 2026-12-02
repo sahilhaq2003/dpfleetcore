@@ -47,6 +47,15 @@ import { ChangePasswordCard, ChangePasswordPrompt } from '../components/driver/C
 import { DevicePermissionsSheet } from '../components/driver/DevicePermissionsSheet.tsx';
 import { promptInstall, useInstallPrompt } from '../utils/installPrompt.ts';
 import { InstallAppSheet } from '../components/driver/InstallAppSheet.tsx';
+import {
+  geoFailureMessage,
+  isGeolocationSupported,
+  queryGeoPermission,
+  requestCurrentPosition,
+  type GeoFailure,
+  type GeoPermission,
+  type GeoResult,
+} from '../utils/geolocation.ts';
 import { browserLabel, detectBrowser, installSteps } from '../utils/browserDetect.ts';
 
 const PW_PROMPT_DISMISSED_KEY = 'dpfc_pw_prompt_dismissed';
@@ -367,9 +376,21 @@ export function DriverPwaPage({ standalone = false }: { standalone?: boolean }) 
 
   // ── Device permissions: ask once, remember the driver's choice, never re-prompt on every launch ──
   const LOCATION_OPT_IN_KEY = 'dpfc.driver.locationOptIn';
-  const [locationPerm, setLocationPerm] = useState<'granted' | 'prompt' | 'denied' | 'unsupported'>(() =>
-    typeof navigator !== 'undefined' && navigator.geolocation ? 'prompt' : 'unsupported',
+  const [locationPerm, setLocationPerm] = useState<GeoPermission>(() =>
+    !isGeolocationSupported() ? 'unsupported' : typeof navigator !== 'undefined' && typeof navigator.permissions?.query === 'function' ? 'loading' : 'prompt',
   );
+  // Answer from the Geolocation API itself in this page ('granted' / 'denied'), which always wins
+  // over the Permissions API: iOS can keep reporting a stale 'denied' after Settings change.
+  const geoVerifiedRef = useRef<'granted' | 'denied' | null>(null);
+  const [locationIssue, setLocationIssue] = useState<GeoFailure | null>(null);
+  const [locationChecking, setLocationChecking] = useState(false);
+  const gpsErrorShownRef = useRef<string | null>(null);
+  const lastSilentGeoCheckRef = useRef(0);
+  const applyPermissionHint = (state: 'granted' | 'prompt' | 'denied') => {
+    if (geoVerifiedRef.current === 'granted' && state !== 'granted') return; // a real fix beats a stale hint
+    if (state === 'granted') geoVerifiedRef.current = null;
+    setLocationPerm(state);
+  };
   const [locationOptIn, setLocationOptIn] = useState(() => {
     try { return localStorage.getItem(LOCATION_OPT_IN_KEY) === '1'; } catch { return false; }
   });
@@ -389,16 +410,81 @@ export function DriverPwaPage({ standalone = false }: { standalone?: boolean }) 
   };
   const [permBusy, setPermBusy] = useState(false);
 
-  // Re-read permissions without prompting (e.g. after the driver changed them in phone Settings).
+  /**
+   * Asks the Geolocation API for a real position and records the outcome. TIMEOUT and
+   * POSITION_UNAVAILABLE mean permission IS granted (the browser only reports them after access is
+   * allowed), so tracking starts and recovers on its own once a signal is available.
+   */
+  async function verifyLocationAccess(): Promise<GeoResult> {
+    const result = await requestCurrentPosition({ enableHighAccuracy: false, timeout: 15_000, maximumAge: 0 });
+    if (result.ok) {
+      geoVerifiedRef.current = 'granted';
+      setLocationPerm('granted');
+      setLocationIssue(null);
+      const { latitude, longitude, accuracy } = result.position.coords;
+      lastCoordsRef.current = { lat: latitude, lng: longitude, accuracy: Number.isFinite(accuracy) ? accuracy : undefined };
+    } else if (result.reason === 'denied') {
+      geoVerifiedRef.current = 'denied';
+      setLocationPerm('denied');
+      setLocationIssue('denied');
+    } else if (result.reason === 'unavailable' || result.reason === 'timeout') {
+      geoVerifiedRef.current = 'granted';
+      setLocationPerm('granted');
+      setLocationIssue(result.reason);
+    } else {
+      setLocationIssue(result.reason); // no-response / unsupported: state unknown, keep it as is
+    }
+    return result;
+  }
+
+  // Re-read permissions (e.g. after the driver changed them in phone Settings). Notifications and the
+  // Permissions API hint are read without prompting. If location is blocked, also ask the Geolocation
+  // API itself (a blocked site is never shown a prompt), at most once every 10 s.
   const recheckPermissions = () => {
     if (typeof window !== 'undefined' && 'Notification' in window) setNotifPerm(Notification.permission);
-    if (typeof navigator !== 'undefined' && navigator.permissions?.query && navigator.geolocation) {
-      navigator.permissions
-        .query({ name: 'geolocation' as PermissionName })
-        .then((s) => setLocationPerm(s.state))
-        .catch(() => undefined);
+    void queryGeoPermission().then((state) => {
+      if (state) applyPermissionHint(state);
+    });
+    if (locationPermRef.current === 'denied' && Date.now() - lastSilentGeoCheckRef.current > 10_000) {
+      lastSilentGeoCheckRef.current = Date.now();
+      void verifyLocationAccess();
     }
   };
+  const locationPermRef = useRef(locationPerm);
+  locationPermRef.current = locationPerm;
+
+  // "I've turned it on — check again": always asks for a real position instead of trusting cached state.
+  async function checkLocationAgain() {
+    if (locationChecking) return;
+    setLocationChecking(true);
+    try {
+      if (typeof window !== 'undefined' && 'Notification' in window) setNotifPerm(Notification.permission);
+      if (locationPerm !== 'granted' && locationPerm !== 'unsupported') {
+        lastSilentGeoCheckRef.current = Date.now();
+        const result = await verifyLocationAccess();
+        if (result.ok) {
+          try { localStorage.setItem(LOCATION_OPT_IN_KEY, '1'); } catch { /* private mode */ }
+          setLocationOptIn(true);
+          showToast(isFr ? 'Localisation activée.' : 'Location is on.');
+        } else if (result.reason === 'timeout' || result.reason === 'unavailable') {
+          showGpsWarning(geoFailureMessage(result.reason, isFr, isIos));
+        }
+      }
+    } finally {
+      setLocationChecking(false);
+    }
+  }
+
+  function showGpsWarning(text: string) {
+    gpsErrorShownRef.current = text;
+    setError(text);
+  }
+  function clearGpsWarning() {
+    if (!gpsErrorShownRef.current) return;
+    setError((cur) => (cur === gpsErrorShownRef.current ? null : cur));
+    gpsErrorShownRef.current = null;
+  }
+
   useEffect(() => {
     const onVisible = () => {
       if (document.visibilityState === 'visible') recheckPermissions();
@@ -413,16 +499,28 @@ export function DriverPwaPage({ standalone = false }: { standalone?: boolean }) 
 
   useEffect(() => {
     let status: PermissionStatus | null = null;
-    if (typeof navigator === 'undefined' || !navigator.permissions?.query || !navigator.geolocation) return;
-    navigator.permissions
-      .query({ name: 'geolocation' as PermissionName })
-      .then((s) => {
-        status = s;
-        setLocationPerm(s.state);
-        s.onchange = () => setLocationPerm(s.state);
-      })
-      .catch(() => undefined);
-    return () => { if (status) status.onchange = null; };
+    let cancelled = false;
+    if (!isGeolocationSupported()) return;
+    // Browsers without a geolocation Permissions API (or that never answer) start in 'prompt'.
+    const fallback = window.setTimeout(() => setLocationPerm((p) => (p === 'loading' ? 'prompt' : p)), 3_000);
+    if (typeof navigator.permissions?.query !== 'function') {
+      setLocationPerm((p) => (p === 'loading' ? 'prompt' : p));
+    } else {
+      navigator.permissions
+        .query({ name: 'geolocation' as PermissionName })
+        .then((s) => {
+          if (cancelled) return;
+          status = s;
+          applyPermissionHint(s.state);
+          s.onchange = () => applyPermissionHint(s.state);
+        })
+        .catch(() => setLocationPerm((p) => (p === 'loading' ? 'prompt' : p)));
+    }
+    return () => {
+      cancelled = true;
+      window.clearTimeout(fallback);
+      if (status) status.onchange = null;
+    };
   }, []);
 
   // GPS only starts silently when already allowed, or after the driver opted in once (never auto-prompts on first launch).
@@ -434,13 +532,10 @@ export function DriverPwaPage({ standalone = false }: { standalone?: boolean }) 
       try { localStorage.setItem(LOCATION_OPT_IN_KEY, '1'); } catch { /* private mode */ }
       setLocationOptIn(true);
       if (locationPerm !== 'granted' && locationPerm !== 'unsupported') {
-        await new Promise<void>((resolve) => {
-          navigator.geolocation.getCurrentPosition(
-            () => { setLocationPerm('granted'); resolve(); },
-            (err) => { if (err.code === err.PERMISSION_DENIED) setLocationPerm('denied'); resolve(); },
-            { enableHighAccuracy: true, timeout: 20_000 },
-          );
-        });
+        const result = await verifyLocationAccess();
+        if (!result.ok && (result.reason === 'timeout' || result.reason === 'unavailable')) {
+          showGpsWarning(geoFailureMessage(result.reason, isFr, isIos));
+        }
       }
       if (notifPerm === 'default') {
         if (accessToken) await subscribeToWebPush(accessToken).catch(() => undefined);
@@ -463,7 +558,10 @@ export function DriverPwaPage({ standalone = false }: { standalone?: boolean }) 
 
     const watchId = navigator.geolocation.watchPosition(
       (pos) => {
+        geoVerifiedRef.current = 'granted';
         setLocationPerm('granted');
+        setLocationIssue(null);
+        clearGpsWarning();
         const lat = pos.coords.latitude;
         const lng = pos.coords.longitude;
         const acc = Number.isFinite(pos.coords.accuracy) ? pos.coords.accuracy : undefined;
@@ -475,8 +573,13 @@ export function DriverPwaPage({ standalone = false }: { standalone?: boolean }) 
         }
       },
       (err) => {
-        if (err.code === err.PERMISSION_DENIED) setLocationPerm('denied');
-        /* other geolocation errors (timeout / no signal) are ignored in the cab UI */
+        if (err.code === err.PERMISSION_DENIED) {
+          // Access revoked while the app is running (e.g. changed in Settings).
+          geoVerifiedRef.current = 'denied';
+          setLocationPerm('denied');
+          setLocationIssue('denied');
+        }
+        /* other geolocation errors (timeout / no signal) are transient while driving; the watch keeps retrying */
       },
       { enableHighAccuracy: true, maximumAge: 10_000, timeout: 15_000 },
     );
@@ -1819,8 +1922,11 @@ export function DriverPwaPage({ standalone = false }: { standalone?: boolean }) 
               notifPerm={notifPerm}
               installed={isInstalled}
               busy={permBusy}
+              checking={locationChecking}
+              locationMessage={locationIssue === 'denied' || locationIssue === 'no-response' || locationIssue === 'unsupported' ? geoFailureMessage(locationIssue, isFr, isIos) : null}
               onEnable={() => void enableDevicePermissions()}
-              onRecheck={recheckPermissions}
+              onRecheck={() => void checkLocationAgain()}
+              onReload={() => window.location.reload()}
               onLater={() => setPermCardHidden(true)}
             />
           )

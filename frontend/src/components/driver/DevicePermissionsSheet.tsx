@@ -1,6 +1,6 @@
 import { Bell, CheckCircle2, MapPin, RefreshCw } from 'lucide-react';
 
-type LocationPerm = 'granted' | 'prompt' | 'denied' | 'unsupported';
+type LocationPerm = 'loading' | 'granted' | 'prompt' | 'denied' | 'unsupported';
 type NotifPerm = NotificationPermission | 'unsupported';
 
 function detectPlatform(): 'ios' | 'android' | 'other' {
@@ -18,23 +18,28 @@ function detectPlatform(): 'ios' | 'android' | 'other' {
 function settingsSteps(kind: 'location' | 'notifications', platform: 'ios' | 'android' | 'other', installed: boolean, isFr: boolean): string[] {
   if (platform === 'ios') {
     if (kind === 'location') {
-      return isFr
+      // Location needs three switches on iPhone: Location Services, "Safari Websites", and Safari's
+      // own website Location setting (a "Deny" there blocks the site even with the first two on).
+      const steps = isFr
         ? [
-            'Ouvrez l’app Réglages de l’iPhone.',
-            'Touchez Confidentialité et sécurité → Service de localisation, et vérifiez qu’il est activé.',
-            installed
-              ? 'Descendez jusqu’à DP FleetCore (ou Sites web Safari) et choisissez « Lorsque l’app est active ».'
-              : 'Descendez jusqu’à Sites web Safari et choisissez « Lorsque l’app est active ».',
-            'Revenez dans DP FleetCore.',
+            'Réglages → Confidentialité et sécurité → Service de localisation : activez-le.',
+            'Dans la même liste, touchez Sites web Safari (ou DP FleetCore s’il apparaît) → « Lorsque l’app est active ».',
+            'Réglages → Apps → Safari → Localisation : choisissez « Autoriser » ou « Demander » (iOS 17 et avant : Réglages → Safari → Localisation).',
           ]
         : [
-            'Open the iPhone Settings app.',
-            'Tap Privacy & Security → Location Services and make sure it is On.',
-            installed
-              ? 'Scroll to DP FleetCore (or Safari Websites) and choose “While Using the App”.'
-              : 'Scroll to Safari Websites and choose “While Using the App”.',
-            'Come back to DP FleetCore.',
+            'Settings → Privacy & Security → Location Services: turn it On.',
+            'In the same list, tap Safari Websites (or DP FleetCore, if listed) → “While Using the App”.',
+            'Settings → Apps → Safari → Location: choose “Allow” or “Ask” (iOS 17 and earlier: Settings → Safari → Location).',
           ];
+      if (!installed) {
+        steps.push(
+          isFr
+            ? 'Dans Safari, touchez aA dans la barre d’adresse → Réglages du site web → Localisation → « Autoriser ».'
+            : 'In Safari, tap aA in the address bar → Website Settings → Location → “Allow”.',
+        );
+      }
+      steps.push(isFr ? 'Revenez ici et touchez « Vérifier à nouveau ».' : 'Come back here and tap “check again”.');
+      return steps;
     }
     return isFr
       ? ['Ouvrez l’app Réglages de l’iPhone.', 'Touchez Notifications → DP FleetCore.', 'Activez « Autoriser les notifications ».', 'Revenez dans DP FleetCore.']
@@ -83,8 +88,11 @@ export function DevicePermissionsSheet({
   notifPerm,
   installed,
   busy,
+  checking,
+  locationMessage,
   onEnable,
   onRecheck,
+  onReload,
   onLater,
 }: {
   isFr: boolean;
@@ -92,8 +100,14 @@ export function DevicePermissionsSheet({
   notifPerm: NotifPerm;
   installed: boolean;
   busy: boolean;
+  /** True while "check again" is asking the phone for a real position. */
+  checking: boolean;
+  /** Specific reason location is still not working (null = nothing to report). */
+  locationMessage: string | null;
   onEnable: () => void;
   onRecheck: () => void;
+  /** Reloads the app: iOS Safari can keep a page's earlier location answer until reload. */
+  onReload: () => void;
   onLater: () => void;
 }) {
   const platform = detectPlatform();
@@ -103,13 +117,22 @@ export function DevicePermissionsSheet({
   const canAsk = locationPerm === 'prompt' || notifPerm === 'default';
   const iosNeedsInstall = platform === 'ios' && !installed && notifPerm === 'unsupported';
 
-  const rows: Array<{ key: 'location' | 'notifications'; icon: typeof MapPin; title: string; why: string; state: 'on' | 'off' | 'blocked' | 'na' }> = [
+  const rows: Array<{ key: 'location' | 'notifications'; icon: typeof MapPin; title: string; why: string; state: 'on' | 'off' | 'blocked' | 'na' | 'checking' }> = [
     {
       key: 'location',
       icon: MapPin,
       title: isFr ? 'Localisation' : 'Location',
       why: isFr ? 'Votre répartiteur voit votre camion pendant les travaux.' : 'Dispatch can see your truck while you are on a job.',
-      state: locationPerm === 'granted' ? 'on' : locationPerm === 'denied' ? 'blocked' : locationPerm === 'unsupported' ? 'na' : 'off',
+      state:
+        locationPerm === 'granted'
+          ? 'on'
+          : locationPerm === 'denied'
+            ? 'blocked'
+            : locationPerm === 'unsupported'
+              ? 'na'
+              : locationPerm === 'loading'
+                ? 'checking'
+                : 'off',
     },
     {
       key: 'notifications',
@@ -120,8 +143,10 @@ export function DevicePermissionsSheet({
     },
   ];
 
-  const stateLabel = (s: 'on' | 'off' | 'blocked' | 'na') =>
-    s === 'on'
+  const stateLabel = (s: 'on' | 'off' | 'blocked' | 'na' | 'checking') =>
+    s === 'checking'
+      ? { text: isFr ? 'Vérification…' : 'Checking…', cls: 'bg-zinc-100 text-zinc-500' }
+      : s === 'on'
       ? { text: isFr ? 'Activée' : 'On', cls: 'bg-emerald-100 text-emerald-700' }
       : s === 'blocked'
         ? { text: isFr ? 'Bloquée' : 'Blocked', cls: 'bg-red-100 text-red-700' }
@@ -166,6 +191,11 @@ export function DevicePermissionsSheet({
                     <span className={`shrink-0 rounded-full px-2 py-0.5 text-[10px] font-bold ${lbl.cls}`}>{lbl.text}</span>
                   </div>
                   <p className="text-[11px] text-zinc-500 mt-0.5">{r.why}</p>
+                  {r.key === 'location' && locationMessage && (
+                    <p role="alert" className="mt-2 rounded-lg bg-red-50 border border-red-200 px-2.5 py-2 text-[11px] text-red-700">
+                      {locationMessage}
+                    </p>
+                  )}
                   {r.state === 'blocked' && (
                     <ol className="mt-2.5 space-y-1.5 text-xs text-zinc-700">
                       {settingsSteps(r.key, platform, installed, isFr).map((step, i) => (
@@ -204,11 +234,25 @@ export function DevicePermissionsSheet({
           {anyBlocked && (
             <button
               type="button"
+              disabled={checking}
               onClick={onRecheck}
-              className="w-full h-12 rounded-2xl border border-[#2563EB] text-[#2563EB] text-sm font-bold cursor-pointer flex items-center justify-center gap-2"
+              className="w-full h-12 rounded-2xl border border-[#2563EB] text-[#2563EB] text-sm font-bold cursor-pointer disabled:opacity-60 flex items-center justify-center gap-2"
             >
-              <RefreshCw className="h-4 w-4" />
-              {isFr ? 'J’ai activé — vérifier à nouveau' : 'I’ve turned it on — check again'}
+              <RefreshCw className={`h-4 w-4 ${checking ? 'animate-spin' : ''}`} />
+              {checking
+                ? isFr ? 'Vérification…' : 'Checking…'
+                : isFr ? 'J’ai activé — vérifier à nouveau' : 'I’ve turned it on — check again'}
+            </button>
+          )}
+          {locBlocked && platform === 'ios' && locationMessage && !checking && (
+            <button
+              type="button"
+              onClick={onReload}
+              className="w-full text-xs font-semibold text-[#2563EB] cursor-pointer py-1"
+            >
+              {isFr
+                ? 'Toujours bloquée ? Recharger l’app (Safari garde parfois l’ancienne réponse)'
+                : 'Still blocked? Reload the app (Safari can keep the old answer)'}
             </button>
           )}
           <button type="button" onClick={onLater} className="w-full h-11 rounded-2xl text-sm font-semibold text-zinc-500 cursor-pointer">
