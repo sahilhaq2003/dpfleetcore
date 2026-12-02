@@ -4,6 +4,7 @@ import { PasteMessagePanel, FillBadge } from '../features/dispatch-message/Paste
 import { dirtyFields, planFill, tr, withoutConflicts, type FillPlan, type FormField, type FormValues } from '../features/dispatch-message/fill.ts';
 import { TRUCK_CATEGORIES, type ParseResult } from '../shared/dispatch-message/parse.ts';
 import type { Span } from '../shared/sms/text.ts';
+import { detectMessageLanguage, needsTranslation } from '../shared/dispatch-message/language.ts';
 import { useLocation } from 'react-router';
 import { SearchableSelect } from '../components/ui/WorkspacePrimitives.tsx';
 import { LocationSearchInput } from '../components/ui/LocationSearchInput.tsx';
@@ -146,6 +147,8 @@ export function DispatchPage() {
   const [materialText, setMaterialText] = useState('');
   const [originalSms, setOriginalSms] = useState('');
   const [pasteText, setPasteText] = useState('');
+  const [sourceMessageTranslated, setSourceMessageTranslated] = useState('');
+  const [sourceLanguage, setSourceLanguage] = useState<'fr' | 'en' | 'unknown' | ''>('');
   const [fillMeta, setFillMeta] = useState<Pick<FillPlan, 'confidence' | 'sources'>>({ confidence: {}, sources: {} });
   const [highlight, setHighlight] = useState<Span | null>(null);
   /** Form values right after open / last fill: anything different since then was edited by the dispatcher. */
@@ -155,6 +158,9 @@ export function DispatchPage() {
     clientId, clientReference, jobDate, startTime, truckQuantity, truckType, location, foremanName,
     pickupLocation, materialText, dumpLocation, jobType, billingMethod, instructions,
   });
+  /** Latest form values, read by the async translation callback. */
+  const latestRef = useRef<FormValues | null>(null);
+  latestRef.current = formValues();
   const setters: Record<FormField, (v: string | number) => void> = {
     clientId: (v) => setClientId(String(v)), clientReference: (v) => setClientReference(String(v)), jobDate: (v) => setJobDate(String(v)),
     startTime: (v) => setStartTime(String(v)), truckQuantity: (v) => setTruckQuantity(Number(v)), truckType: (v) => setTruckType(String(v)),
@@ -186,7 +192,27 @@ export function DispatchPage() {
     baselineRef.current = { ...current, ...plan.values };
     setFillMeta({ confidence: plan.confidence, sources: plan.sources });
     setOriginalSms(text);
+    setSourceMessageTranslated('');
+    setSourceLanguage(detectMessageLanguage(text));
     setFormError(null);
+    if (needsTranslation(text, locale)) void translateFilled(text, { ...current, ...plan.values });
+  }
+
+  /** Silent translation of the free-text fields (D-24). Never blocks saving; failures keep the original. */
+  async function translateFilled(text: string, filled: FormValues) {
+    if (!accessToken) return;
+    try {
+      const t = await apiFetch<{ translated: boolean; instructions: string | null; material: string | null; messageTranslated: string | null }>(
+        '/api/v1/translate', { method: 'POST', token: accessToken, body: JSON.stringify({ text, locale }) });
+      if (!t.translated) return;
+      const now = latestRef.current;
+      // Replace only what the dispatcher has not touched since the fill.
+      if (t.instructions && now?.instructions === filled.instructions) setInstructions(t.instructions);
+      if (t.material && now?.materialText === filled.materialText) setMaterialText(t.material);
+      setSourceMessageTranslated(t.messageTranslated ?? '');
+    } catch (err) {
+      console.warn('translation skipped', err);
+    }
   }
 
   async function createClientFromMessage(name: string) {
@@ -269,6 +295,8 @@ export function DispatchPage() {
     setMaterialText('');
     setOriginalSms('');
     setPasteText('');
+    setSourceMessageTranslated('');
+    setSourceLanguage('');
     setFillMeta({ confidence: {}, sources: {} });
     setHighlight(null);
     baselineRef.current = {
@@ -382,7 +410,11 @@ export function DispatchPage() {
       pickupLocation: pickupLocation.trim() || null,
       dumpLocation: dumpLocation.trim() || null,
       materialText: materialText.trim() || null,
-      ...(editJob ? {} : { originalSms: originalSms.trim() || null }),
+      ...(editJob ? {} : {
+        originalSms: originalSms.trim() || null,
+        sourceMessageTranslated: sourceMessageTranslated.trim() || null,
+        sourceLanguage: sourceLanguage || null,
+      }),
     };
     try {
       if (editJob) {

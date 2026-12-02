@@ -26,6 +26,7 @@ export const SHARED_DOMAIN_FILES = [
   'sms/dictionaries.ts',
   'sms/extract.ts',
   'dispatch-message/parse.ts',
+  'dispatch-message/language.ts',
 ] as const;
 
 export const LOCALE_FILES = ['fr-CA.json', 'en-CA.json'] as const;

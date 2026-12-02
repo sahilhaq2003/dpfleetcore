@@ -19,6 +19,8 @@ import { assignmentsLocked, driverNextStatus, driverPrevStatus, transitionJob, t
 import { canTransitionWeek, financialPeriodLocked, type WeeklyTimesheetStatus } from '../domain/status/business.ts';
 import { weekStartFor } from '../domain/timesheet/weekly.ts';
 import { parseDispatchMessage } from '../domain/dispatch-message/parse.ts';
+import { googleTranslateClient, translateParsedMessage } from '../services/translation.ts';
+import { env } from '../config/env.ts';
 
 export const operationsRouter = Router();
 
@@ -111,6 +113,7 @@ const jobInput = z.object({
   clientReference: z.string().trim().max(64).nullable().optional(), foremanName: z.string().trim().max(160).nullable().optional(),
   pickupLocation: z.string().trim().max(500).nullable().optional(), dumpLocation: z.string().trim().max(500).nullable().optional(),
   materialText: z.string().trim().max(160).nullable().optional(), originalSms: z.string().max(20000).nullable().optional(),
+  sourceMessageTranslated: z.string().max(40000).nullable().optional(), sourceLanguage: z.enum(['fr', 'en', 'unknown']).nullable().optional(),
 });
 
 const SEMI_TRUCK_TYPES = new Set(['Semi 3 Axle', 'Semi 4 Axle', 'Flow Boy']);
@@ -208,12 +211,30 @@ operationsRouter.post('/jobs/parse-message', requireAuth, requireTenant, require
   try {
     const body = z.object({ text: z.string().max(20000), today: dateOnly.optional() }).parse(req.body);
     const companyId = req.tenant!.companyId;
-    const clients = await prisma.client.findMany({ where: { companyId }, select: { id: true, name: true, aliases: true } });
-    const timezone = 'America/Toronto';
-    const today = body.today ?? new Intl.DateTimeFormat('en-CA', { timeZone: timezone }).format(new Date());
-    res.json(parseDispatchMessage(body.text, {
-      today, timezone,
-      clients: clients.map((c) => ({ id: c.id, name: c.name, aliases: Array.isArray(c.aliases) ? c.aliases.filter((a): a is string => typeof a === 'string') : [] })),
+    res.json(await parseForTenant(companyId, body.text, body.today));
+  } catch (error) { next(error); }
+});
+
+async function parseForTenant(companyId: string, text: string, today?: string) {
+  const clients = await prisma.client.findMany({ where: { companyId }, select: { id: true, name: true, aliases: true } });
+  const timezone = 'America/Toronto';
+  return parseDispatchMessage(text, {
+    today: today ?? new Intl.DateTimeFormat('en-CA', { timeZone: timezone }).format(new Date()), timezone,
+    clients: clients.map((c) => ({ id: c.id, name: c.name, aliases: Array.isArray(c.aliases) ? c.aliases.filter((a): a is string => typeof a === 'string') : [] })),
+  });
+}
+
+const translationEnabled = env.TRANSLATION_ENABLED === 'true';
+const translateClient = env.GOOGLE_TRANSLATE_API_KEY ? googleTranslateClient(env.GOOGLE_TRANSLATE_API_KEY) : null;
+
+/** Silent translation of a pasted message's free text into the site language (D-24). Never fails the caller. */
+operationsRouter.post('/translate', requireAuth, requireTenant, requireAbility('dispatch'), async (req, res, next) => {
+  try {
+    const body = z.object({ text: z.string().max(20000), locale: z.enum(['fr-CA', 'en-CA']) }).parse(req.body);
+    const parsed = await parseForTenant(req.tenant!.companyId, body.text);
+    res.json(await translateParsedMessage(body.text, parsed, body.locale, {
+      enabled: translationEnabled, client: translateClient,
+      log: (msg, meta) => console.warn(msg, { companyId: req.tenant!.companyId, ...meta }),
     }));
   } catch (error) { next(error); }
 });
@@ -240,6 +261,7 @@ operationsRouter.post('/jobs', requireAuth, requireTenant, requireAbility('dispa
         assignedVehicleId: body.assignedVehicleId, instructions: body.instructions, status: initialStatus,
         clientReference: body.clientReference || null, foremanName: body.foremanName || null, pickupLocation: body.pickupLocation || null,
         dumpLocation: body.dumpLocation || null, materialText: body.materialText || null, originalSms: body.originalSms || null,
+        sourceMessageTranslated: body.originalSms ? body.sourceMessageTranslated || null : null, sourceLanguage: body.originalSms ? body.sourceLanguage || null : null,
         createdById: req.principal!.userId,
       } });
       await tx.jobStatusLog.create({ data: { id: ulid(), jobId: job.id, userId: req.principal!.userId, oldStatus: 'requested', newStatus: toPublicJobStatus(initialStatus), notes: 'Job created' } });

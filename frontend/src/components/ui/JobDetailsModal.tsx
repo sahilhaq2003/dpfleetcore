@@ -47,6 +47,8 @@ interface JobDetailsPayload {
     dumpLocation?: string | null;
     materialText?: string | null;
     originalSms?: string | null;
+    sourceMessageTranslated?: string | null;
+    sourceLanguage?: string | null;
     travelHours: string | null;
     workHours: string | null;
     enRouteAt?: string | null;
@@ -344,7 +346,7 @@ export function JobDetailsModal({
                   {data.job.originalSms && (
                     <details className="text-[11px]">
                       <summary className="cursor-pointer text-[var(--text-muted)]">{tr(isFr ? 'fr-CA' : 'en-CA', 'dispatchMessage.field.sourceMessage')}</summary>
-                      <pre className="mt-1 whitespace-pre-wrap font-mono rounded border border-[var(--border)] p-2">{data.job.originalSms}</pre>
+                      <pre title={data.job.sourceMessageTranslated ? data.job.originalSms : undefined} className="mt-1 whitespace-pre-wrap font-mono rounded border border-[var(--border)] p-2">{data.job.sourceMessageTranslated || data.job.originalSms}</pre>
                     </details>
                   )}
                   {(data.job.travelHours || data.job.workHours) && (

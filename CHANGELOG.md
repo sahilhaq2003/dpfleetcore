@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.6.1 — 2026-12-02 (Silent translation of pasted messages)
+### Added
+- The pasted message's language is detected locally (French/English stop-words, `dispatch-message/language.ts`). If it differs from the site language, `POST /api/v1/translate` (dispatch ability) translates only the free-text outputs (instructions, material, unparsed fragments) through Google Cloud Translation v2. Addresses, names, the job ref and truck codes are never translated. There is no UI.
+- Parse first, translate after. Fail-safe: disabled, missing key, error or > 3 s keeps the original text. SHA-256 in-memory cache.
+- `TRANSLATION_ENABLED` (default `false`) and `GOOGLE_TRANSLATE_API_KEY` env settings. Jobs store `sourceMessageTranslated` and `sourceLanguage`; job details show the translation, with the original on hover. Migration `20261202120000_dispatch_message_translation`.
+- 8 tests with a mocked Google client (same language → no call, only notes translated, API failure, timeout, disabled, cache).
+
 ## 0.6.0 — 2026-12-02 (Paste client message → New Job form)
 ### Added
 - New Job: "Coller le message du client / Paste client message" panel. It parses SMS / WhatsApp / email text with rules only (no LLM, no network) and pre-fills the form. Badges show "à vérifier" / "incertain", focusing a field highlights its source text, and unused fragments and warnings are listed. Fields the dispatcher already edited are only replaced after confirmation. A client not in master data offers "Créer le client « X »". Nothing is saved automatically.

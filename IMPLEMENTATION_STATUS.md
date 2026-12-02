@@ -57,6 +57,12 @@ All 17 items (U-01..U-17) are implemented. See docs/UPDATES-CHECKLIST.md.
 - Client Requests "convert to job" screen: still hidden (U-updates). It can call `POST /api/v1/jobs/parse-message` when it is re-enabled. No UI was added there.
 - No lint script exists in either package.
 
+## Silent translation of pasted messages — 2026-12-02
+- Off until `TRANSLATION_ENABLED=true` and `GOOGLE_TRANSLATE_API_KEY` are set on the server. Law 25 review is required first (D-24).
+- Tested with a mocked Google client only. No real Google call has been made.
+- The paste panel's "not used" list stays in the original language: only form fields are replaced.
+- The earlier paste-message deploy (commit c2766a7) passed CI: backend and frontend built and deployed.
+
 ## Next steps
 1. Add Vitest + Supertest API integration test suite against `veloce_fleet_test` and Playwright E2E tests (AT-01…AT-11).
 2. Wire BullMQ + Redis worker for asynchronous OCR calls to `backend/ocr-service` and optional Ollama enrichment once Docker/Ollama are running.

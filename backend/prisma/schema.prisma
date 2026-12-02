@@ -741,6 +741,8 @@ model Job {
   safetyInstructions     String?          @db.Text // verbatim, original language
   notes                  String?          @db.Text
   originalSms            String?          @db.Text // verbatim (R-I18N-03); also the pasted dispatch message (source_message)
+  sourceMessageTranslated String?         @db.Text // originalSms in the site language (reference only)
+  sourceLanguage         String?          @db.VarChar(8) // fr | en | unknown
   pickupLocation         String?          @db.VarChar(500) // loading / "vide au" location from the client message
   dumpLocation           String?          @db.VarChar(500)
   aiExtractionId         String?          @db.Char(26)
