@@ -47,6 +47,7 @@ import { ChangePasswordCard, ChangePasswordPrompt } from '../components/driver/C
 import { DevicePermissionsSheet } from '../components/driver/DevicePermissionsSheet.tsx';
 import { promptInstall, useInstallPrompt } from '../utils/installPrompt.ts';
 import { InstallAppSheet } from '../components/driver/InstallAppSheet.tsx';
+import { GpsSharingCard, LIVE_WINDOW_MS, type GpsShareState } from '../components/driver/GpsSharingCard.tsx';
 import {
   geoFailureMessage,
   isGeolocationSupported,
@@ -340,6 +341,11 @@ export function DriverPwaPage({ standalone = false }: { standalone?: boolean }) 
   }, [accessToken]);
   const lastPingAtRef = useRef(0);
   const lastCoordsRef = useRef<{ lat: number; lng: number; accuracy?: number } | null>(null);
+  // GPS sharing status for the Profile card: when the phone last found a position, and when a
+  // position last reached the server (dispatch shows LIVE for 2 min after that).
+  const gpsFixAtRef = useRef<number | null>(null);
+  const gpsSentAtRef = useRef<number | null>(null);
+  const gpsSendFailedRef = useRef(false);
   const jobsRef = useRef<DriverJob[]>([]);
   jobsRef.current = jobs;
 
@@ -353,7 +359,7 @@ export function DriverPwaPage({ standalone = false }: { standalone?: boolean }) 
       (jobIdOverride ? jobsRef.current.find((j) => j.id === jobIdOverride) : null) ??
       jobsRef.current.find((j) => ['working', 'on_break', 'en_route', 'arrived', 'accepted', 'assigned'].includes(j.status));
     try {
-      await fetch(`${apiBase}/api/v1/live-map/ping`, {
+      const res = await fetch(`${apiBase}/api/v1/live-map/ping`, {
         method: 'POST',
         credentials: 'include',
         headers: {
@@ -369,8 +375,15 @@ export function DriverPwaPage({ standalone = false }: { standalone?: boolean }) 
           source,
         }),
       });
+      if (res.ok) {
+        gpsSentAtRef.current = Date.now();
+        gpsSendFailedRef.current = false;
+      } else {
+        gpsSendFailedRef.current = true;
+      }
     } catch {
-      /* ignore transient offline GPS ping errors */
+      /* transient offline GPS ping errors: shown as "Offline" on the Profile card */
+      gpsSendFailedRef.current = true;
     }
   }
 
@@ -422,6 +435,7 @@ export function DriverPwaPage({ standalone = false }: { standalone?: boolean }) 
       setLocationPerm('granted');
       setLocationIssue(null);
       const { latitude, longitude, accuracy } = result.position.coords;
+      gpsFixAtRef.current = Date.now();
       lastCoordsRef.current = { lat: latitude, lng: longitude, accuracy: Number.isFinite(accuracy) ? accuracy : undefined };
     } else if (result.reason === 'denied') {
       geoVerifiedRef.current = 'denied';
@@ -526,6 +540,28 @@ export function DriverPwaPage({ standalone = false }: { standalone?: boolean }) 
   // GPS only starts silently when already allowed, or after the driver opted in once (never auto-prompts on first launch).
   const trackingAllowed = locationPerm === 'granted' || (locationOptIn && locationPerm === 'prompt');
 
+  // Re-render the Profile GPS card every 5 s while it is visible, so "Live" / "x s ago" stay current.
+  const [gpsNow, setGpsNow] = useState(() => Date.now());
+  useEffect(() => {
+    if (tab !== 'profile') return;
+    setGpsNow(Date.now());
+    const id = window.setInterval(() => setGpsNow(Date.now()), 5_000);
+    return () => window.clearInterval(id);
+  }, [tab]);
+  const gpsShareState: GpsShareState = (() => {
+    if (locationPerm === 'unsupported') return 'unsupported';
+    if (locationPerm === 'loading') return 'checking';
+    if (locationPerm === 'denied') return 'blocked';
+    if (!trackingAllowed) return 'off';
+    const sentAt = gpsSentAtRef.current;
+    const fixAt = gpsFixAtRef.current;
+    if (sentAt && gpsNow - sentAt < LIVE_WINDOW_MS) return 'live';
+    const offline = gpsSendFailedRef.current || (typeof navigator !== 'undefined' && navigator.onLine === false);
+    if (offline && fixAt && gpsNow - fixAt < LIVE_WINDOW_MS) return 'offline';
+    if (!sentAt) return 'searching';
+    return 'stale';
+  })();
+
   async function enableDevicePermissions() {
     setPermBusy(true);
     try {
@@ -562,6 +598,7 @@ export function DriverPwaPage({ standalone = false }: { standalone?: boolean }) 
         setLocationPerm('granted');
         setLocationIssue(null);
         clearGpsWarning();
+        gpsFixAtRef.current = Date.now();
         const lat = pos.coords.latitude;
         const lng = pos.coords.longitude;
         const acc = Number.isFinite(pos.coords.accuracy) ? pos.coords.accuracy : undefined;
@@ -1807,6 +1844,21 @@ export function DriverPwaPage({ standalone = false }: { standalone?: boolean }) 
                   </button>
                 </div>
               </div>
+
+              <GpsSharingCard
+                isFr={isFr}
+                state={gpsShareState}
+                lastSentAt={gpsSentAtRef.current}
+                accuracyM={lastCoordsRef.current?.accuracy ?? null}
+                jobNumber={
+                  jobs.find((j) => ['working', 'on_break', 'en_route', 'arrived', 'accepted', 'assigned'].includes(j.status))?.jobNumber ?? null
+                }
+                now={gpsNow}
+                onTurnOn={() => {
+                  if (gpsShareState === 'blocked') setPermCardHidden(false);
+                  else void enableDevicePermissions();
+                }}
+              />
 
               <ChangePasswordCard isFr={isFr} open={passwordCardOpen} onOpenChange={setPasswordCardOpen} />
 
