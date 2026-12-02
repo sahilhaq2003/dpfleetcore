@@ -187,10 +187,22 @@ export function registerNotificationSocket(io: SocketIOServer): void {
       if (decoded?.sub) {
         void socket.join(`user:${decoded.sub}`);
       }
+      if (decoded?.companyId) {
+        void socket.join(`company:${decoded.companyId}`);
+      }
     } catch {
       /* ignore invalid socket auth tokens */
     }
   });
+}
+
+/** Notify authenticated office clients as soon as a driver GPS fix is stored. */
+export function broadcastLiveLocation(companyId: string, payload: {
+  driverId: string;
+  pingId: string;
+  updatedAt: string;
+}): void {
+  ioServer?.to(`company:${companyId}`).emit('live-map:location', payload);
 }
 
 export async function dispatchNotification(input: DispatchNotificationInput) {

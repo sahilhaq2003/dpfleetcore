@@ -14,7 +14,7 @@ import { canTransitionBill, canTransitionRequest, type BillStatus, type ClientRe
 import { coordinatesFromGoogleMapsUrl, mapsNavigationUrl } from '../domain/map/coordinates.ts';
 import { createNotification, writeAudit } from '../services/audit.ts';
 import { sendTestEmail } from '../services/email.ts';
-import { notifyCompanyStaff, notifyDriverById } from '../services/notifications.ts';
+import { broadcastLiveLocation, notifyCompanyStaff, notifyDriverById } from '../services/notifications.ts';
 import { assignmentsLocked, driverNextStatus, driverPrevStatus, transitionJob, type JobActor, type JobStatus } from '../domain/status/job.ts';
 import { canTransitionWeek, financialPeriodLocked, type WeeklyTimesheetStatus } from '../domain/status/business.ts';
 import { weekStartFor } from '../domain/timesheet/weekly.ts';
@@ -1122,6 +1122,12 @@ operationsRouter.post('/live-map/ping', requireAuth, requireTenant, async (req, 
         idempotencyKey: ulid(),
       },
       select: { id: true, serverAt: true },
+    });
+
+    broadcastLiveLocation(companyId, {
+      driverId,
+      pingId: ping.id,
+      updatedAt: ping.serverAt.toISOString(),
     });
 
     res.status(201).json({ ok: true, id: ping.id, serverAt: ping.serverAt.toISOString() });

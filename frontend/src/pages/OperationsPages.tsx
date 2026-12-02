@@ -2,6 +2,7 @@ import { appPrompt } from '../components/ui/AppDialog';
 import { Fragment, useEffect, useRef, useState, type FormEvent } from 'react';
 import maplibregl from 'maplibre-gl';
 import 'maplibre-gl/dist/maplibre-gl.css';
+import { io } from 'socket.io-client';
 import { Download, Printer, ExternalLink, Upload, CheckCircle2, FileText, ShieldCheck, Users, LogOut, Globe, Truck, Eye, X, Loader2, Route as RouteIcon, MapPin as MapPinIcon } from 'lucide-react';
 import { apiFetch, ApiClientError } from '../services/api/client.ts';
 import { useLiveRefresh } from '../hooks/useLiveRefresh.ts';
@@ -25,7 +26,10 @@ import {
   secondaryBtn,
 } from '../components/ui/WorkspacePrimitives.tsx';
 
-const apiBase = (import.meta.env.VITE_API_BASE_URL as string | undefined) ?? 'http://localhost:5000';
+const apiBase =
+  (import.meta.env.VITE_API_BASE_URL as string | undefined) ||
+  (import.meta.env.VITE_API_URL as string | undefined) ||
+  '';
 const SERVICE_TYPES = ['Excavation', 'Asphalte/Planage', 'Béton liquide', 'Gros calibre', 'Double', 'Neige', 'Transport général'];
 const MAINTENANCE_TYPES = [
   'Preventive Inspection (SAAQ)',
@@ -1611,6 +1615,8 @@ export function LiveMapPage() {
   const [items, setItems] = useState<MapItem[]>([]);
   const [liveDrivers, setLiveDrivers] = useState<LiveDriverPin[]>([]);
   const [yardVehicles, setYardVehicles] = useState<Array<{ id: string; unitNumber: string; plate: string; status: string }>>([]);
+  const [liveConnected, setLiveConnected] = useState(false);
+  const loadSequence = useRef(0);
   // Selected vehicle → road route from its live GPS position to its current job (?vehicle=<truckId> deep link)
   const [selectedVehicleId, setSelectedVehicleId] = useState<string>(() => {
     try { return new URLSearchParams(window.location.search).get('vehicle') ?? ''; } catch { return ''; }
@@ -1625,7 +1631,9 @@ export function LiveMapPage() {
 
   async function loadMap() {
     if (!accessToken) return;
+    const sequence = ++loadSequence.current;
     const r = await apiFetch<{ items: MapItem[]; liveDrivers?: LiveDriverPin[]; yardVehicles?: typeof yardVehicles }>('/api/v1/live-map', { token: accessToken });
+    if (sequence !== loadSequence.current) return;
     setItems(r.items);
     setLiveDrivers(r.liveDrivers ?? []);
     setYardVehicles(r.yardVehicles ?? []);
@@ -1635,7 +1643,26 @@ export function LiveMapPage() {
     void loadMap();
   }, [accessToken]);
 
-  useLiveRefresh(loadMap, 8_000, Boolean(accessToken));
+  // Polling remains as a fallback for proxies or networks that block WebSockets.
+  useLiveRefresh(loadMap, 15_000, Boolean(accessToken));
+
+  useEffect(() => {
+    if (!accessToken) return;
+    const socket = io(apiBase, {
+      auth: { token: accessToken },
+      transports: ['websocket', 'polling'],
+      withCredentials: true,
+    });
+    const refreshLocation = () => { void loadMap(); };
+    socket.on('connect', () => setLiveConnected(true));
+    socket.on('disconnect', () => setLiveConnected(false));
+    socket.on('live-map:location', refreshLocation);
+    return () => {
+      socket.off('live-map:location', refreshLocation);
+      socket.disconnect();
+      setLiveConnected(false);
+    };
+  }, [accessToken]);
 
   useEffect(() => {
     let cancelled = false;
@@ -2053,7 +2080,9 @@ export function LiveMapPage() {
             {fr ? 'Flotte & Chauffeurs en direct (GPS mobile)' : 'Live Fleet & Drivers (Mobile GPS)'} ({liveDrivers.length})
           </h2>
           <span className="text-[11px] text-[var(--text-muted)]">
-            {fr ? 'Actualisation auto 8s' : 'Auto-updating every 8s'}
+            {liveConnected
+              ? (fr ? 'Mise à jour GPS en temps réel' : 'Real-time GPS updates')
+              : (fr ? 'Reconnexion · relève 15s' : 'Reconnecting · 15s fallback')}
           </span>
         </div>
         {liveDrivers.length === 0 ? (

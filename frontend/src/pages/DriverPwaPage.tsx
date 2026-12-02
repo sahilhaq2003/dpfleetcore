@@ -410,7 +410,7 @@ export function DriverPwaPage({ standalone = false }: { standalone?: boolean }) 
         const acc = Number.isFinite(pos.coords.accuracy) ? pos.coords.accuracy : undefined;
         lastCoordsRef.current = { lat, lng, accuracy: acc };
         const now = Date.now();
-        if (now - lastPingAtRef.current >= 15_000) {
+        if (now - lastPingAtRef.current >= 3_000) {
           lastPingAtRef.current = now;
           void sendGpsPing(lat, lng, acc, 'BROWSER');
         }
@@ -425,11 +425,11 @@ export function DriverPwaPage({ standalone = false }: { standalone?: boolean }) 
     const heartbeat = window.setInterval(() => {
       if (document.visibilityState !== 'visible') return;
       const cur = lastCoordsRef.current;
-      if (cur && Date.now() - lastPingAtRef.current >= 18_000) {
+      if (cur && Date.now() - lastPingAtRef.current >= 10_000) {
         lastPingAtRef.current = Date.now();
         void sendGpsPing(cur.lat, cur.lng, cur.accuracy, 'BROWSER');
       }
-    }, 20_000);
+    }, 10_000);
 
     return () => {
       navigator.geolocation.clearWatch(watchId);
