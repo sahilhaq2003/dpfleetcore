@@ -12,6 +12,7 @@ import { StatusBadge } from '../components/ui/StatusBadge.tsx';
 import { LocationSearchInput } from '../components/ui/LocationSearchInput.tsx';
 import { NotificationPreferencesCard } from '../components/ui/NotificationPreferencesCard.tsx';
 import { loadGoogleMaps } from '../utils/googleMaps.ts';
+import { mapViewForCountry, useCompanyRegion } from '../features/settings/companyRegion.ts';
 import {
   CollapsibleFormPanel,
   DataLoadingCard,
@@ -1610,6 +1611,9 @@ export function LiveMapPage() {
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const gMarkers = useRef<Array<{ id: string; marker: any; info: any }>>([]);
   const hasAutoFitRef = useRef(false);
+  const companyRegion = useCompanyRegion(accessToken);
+  const companyCountryRef = useRef(companyRegion?.country);
+  companyCountryRef.current = companyRegion?.country;
   const [mapEngine, setMapEngine] = useState<'google' | 'maplibre'>('google');
   const [mapReady, setMapReady] = useState(false);
   const [items, setItems] = useState<MapItem[]>([]);
@@ -1670,9 +1674,10 @@ export function LiveMapPage() {
       if (cancelled || !container.current) return;
       if (g?.maps) {
         setMapEngine('google');
+        const view = mapViewForCountry(companyCountryRef.current);
         gMap.current = new g.maps.Map(container.current, {
-          center: { lat: 45.5017, lng: -73.5673 },
-          zoom: 10,
+          center: view.center,
+          zoom: view.zoom,
           mapTypeControl: true,
           streetViewControl: false,
           fullscreenControl: true,
@@ -1681,10 +1686,11 @@ export function LiveMapPage() {
       } else {
         setMapEngine('maplibre');
         setMapReady(true);
+        const view = mapViewForCountry(companyCountryRef.current);
         mlMap.current = new maplibregl.Map({
           container: container.current,
-          center: [-73.5673, 45.5017],
-          zoom: 9,
+          center: [view.center.lng, view.center.lat],
+          zoom: view.zoom - 1,
           style: {
             version: 8,
             sources: { osm: { type: 'raster', tiles: ['https://tile.openstreetmap.org/{z}/{x}/{y}.png'], tileSize: 256, attribution: '© OpenStreetMap contributors' } },
@@ -1700,6 +1706,18 @@ export function LiveMapPage() {
       gMap.current = null;
     };
   }, []);
+
+  // Start the map over the company's country (Settings → Region) until pins take over the view.
+  useEffect(() => {
+    if (!mapReady || !companyRegion || hasAutoFitRef.current) return;
+    const view = mapViewForCountry(companyRegion.country);
+    if (gMap.current) {
+      gMap.current.setCenter(view.center);
+      gMap.current.setZoom(view.zoom);
+    } else if (mlMap.current) {
+      mlMap.current.jumpTo({ center: [view.center.lng, view.center.lat], zoom: view.zoom - 1 });
+    }
+  }, [mapReady, companyRegion?.country]);
 
   useEffect(() => {
     const pinned = items.filter((x) => x.coordinates);

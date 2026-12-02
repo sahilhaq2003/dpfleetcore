@@ -1,6 +1,8 @@
 import { useEffect, useRef, useState } from 'react';
 import { ExternalLink, Loader2, MapPin, Search, X } from 'lucide-react';
 import { loadGoogleMaps, parseCoordsFromMapsUrl } from '../../utils/googleMaps.ts';
+import { useAuthStore } from '../../stores/authStore.ts';
+import { mapViewForCountry, useCompanyRegion } from '../../features/settings/companyRegion.ts';
 
 export interface SelectedPlace {
   address: string;
@@ -58,6 +60,8 @@ export function LocationSearchInput({
   const [suggestions, setSuggestions] = useState<PlaceSuggestionItem[]>([]);
   const [coords, setCoords] = useState<{ lat: number; lng: number } | null>(() => parseCoordsFromMapsUrl(googleMapsUrl));
   const skipNextFetch = useRef(false);
+  const accessToken = useAuthStore((s) => s.accessToken);
+  const companyCountry = useCompanyRegion(accessToken)?.country;
 
   // Sync mini map if editing an existing job with a Google Maps URL
   useEffect(() => {
@@ -115,6 +119,11 @@ export function LocationSearchInput({
       setLoading(true);
       try {
         const req: Record<string, unknown> = { input: q };
+        if (companyCountry) {
+          // Prefer places in the company's country (Settings → Region) without hiding cross-border sites.
+          req.region = companyCountry.toLowerCase();
+          req.locationBias = { center: mapViewForCountry(companyCountry).center, radius: 50000 };
+        }
         if (sessionTokenRef.current) req.sessionToken = sessionTokenRef.current;
         const res = await placesLibRef.current.AutocompleteSuggestion.fetchAutocompleteSuggestions(req);
         if (cancelled) return;
@@ -150,7 +159,7 @@ export function LocationSearchInput({
       cancelled = true;
       window.clearTimeout(timer);
     };
-  }, [value, placesReady]);
+  }, [value, placesReady, companyCountry]);
 
   // Render / update interactive mini Google Map preview with draggable pin
   useEffect(() => {

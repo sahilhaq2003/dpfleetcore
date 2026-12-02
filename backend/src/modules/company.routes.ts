@@ -36,7 +36,14 @@ companyRouter.patch('/company/profile', requirePermission('settings.manage'), as
         postalCode: z.string().max(24).nullable().optional(),
         phone: z.string().max(32).nullable().optional(),
         email: z.string().email().nullable().optional(),
-        timeZone: z.string().max(64).optional(),
+        country: z.string().regex(/^[A-Za-z]{2}$/).transform((c) => c.toUpperCase()).optional(),
+        timeZone: z
+          .string()
+          .max(64)
+          .refine((tz) => {
+            try { new Intl.DateTimeFormat('en-CA', { timeZone: tz }); return true; } catch { return false; }
+          }, 'Invalid IANA time zone')
+          .optional(),
         reportingCurrency: z.enum(['CAD', 'USD']).optional(),
         defaultLanguage: z.enum(['fr-CA', 'en-CA']).optional(),
       })
@@ -52,6 +59,7 @@ companyRouter.patch('/company/profile', requirePermission('settings.manage'), as
         ...(body.postalCode !== undefined ? { postalCode: body.postalCode } : {}),
         ...(body.phone !== undefined ? { phone: body.phone } : {}),
         ...(body.email !== undefined ? { email: body.email } : {}),
+        ...(body.country !== undefined ? { country: body.country } : {}),
         ...(body.timeZone !== undefined ? { timeZone: body.timeZone } : {}),
         ...(body.reportingCurrency !== undefined ? { reportingCurrency: body.reportingCurrency } : {}),
         ...(body.defaultLanguage !== undefined

@@ -215,9 +215,21 @@ operationsRouter.post('/jobs/parse-message', requireAuth, requireTenant, require
   } catch (error) { next(error); }
 });
 
+/** The company's configured country + time zone (Settings → Region), falling back to platform defaults. */
+async function companyRegion(companyId: string): Promise<{ country: string; timeZone: string }> {
+  const company = await prisma.company.findUnique({ where: { id: companyId }, select: { country: true, timeZone: true } });
+  return { country: company?.country || 'CA', timeZone: company?.timeZone || env.DEFAULT_TIMEZONE };
+}
+
+async function companyTimeZone(companyId: string): Promise<string> {
+  return (await companyRegion(companyId)).timeZone;
+}
+
 async function parseForTenant(companyId: string, text: string, today?: string) {
-  const clients = await prisma.client.findMany({ where: { companyId }, select: { id: true, name: true, aliases: true } });
-  const timezone = 'America/Toronto';
+  const [clients, timezone] = await Promise.all([
+    prisma.client.findMany({ where: { companyId }, select: { id: true, name: true, aliases: true } }),
+    companyTimeZone(companyId),
+  ]);
   return parseDispatchMessage(text, {
     today: today ?? new Intl.DateTimeFormat('en-CA', { timeZone: timezone }).format(new Date()), timezone,
     clients: clients.map((c) => ({ id: c.id, name: c.name, aliases: Array.isArray(c.aliases) ? c.aliases.filter((a): a is string => typeof a === 'string') : [] })),
@@ -647,12 +659,13 @@ operationsRouter.post('/weekly-timesheets/build', requireAuth, requireTenant, as
     const configured = typeof setting?.value === 'number' ? setting.value : 1;
     const reference = input.date ?? new Date().toISOString().slice(0, 10);
     const startKey = weekStartFor(reference, configured);
+    const timeZone = await companyTimeZone(companyId);
     const start = new Date(`${startKey}T00:00:00.000Z`);
     const end = addUtcDays(start, 6);
     const sheet = await prisma.$transaction(async (tx) => {
       const weekly = await tx.timesheet.upsert({
         where: { driverId_weekStart: { driverId, weekStart: start } },
-        create: { id: ulid(), companyId, driverId, weekStart: start, weekEnd: end, timeZone: 'America/Toronto', status: 'draft' },
+        create: { id: ulid(), companyId, driverId, weekStart: start, weekEnd: end, timeZone, status: 'draft' },
         update: { weekEnd: end },
       });
       const jobs = await tx.job.findMany({ where: { companyId, assignedDriverId: driverId, serviceDate: { gte: start, lte: end }, status: { in: [AssignmentStatus.COMPLETED, AssignmentStatus.APPROVED, AssignmentStatus.CLOSED] } } });
@@ -1477,14 +1490,16 @@ operationsRouter.get('/reports/export/bills.csv', requireAuth, requireTenant, re
 operationsRouter.get('/company/preferences', requireAuth, requireTenant, async (req, res, next) => {
   try {
     const companyId = req.tenant!.companyId;
-    const rows = await prisma.appSetting.findMany({
-      where: { companyId, key: { in: ['currency', 'app_name', 'timezone', 'support_email'] } },
-    });
+    const [rows, region] = await Promise.all([
+      prisma.appSetting.findMany({ where: { companyId, key: { in: ['currency', 'app_name', 'support_email'] } } }),
+      companyRegion(companyId),
+    ]);
     const map = Object.fromEntries(rows.map((r) => [r.key, String(r.value ?? '')]));
     res.json({
       currency: map.currency || 'CAD',
       appName: map.app_name || 'DP FleetCore',
-      timezone: map.timezone || 'America/Toronto',
+      timezone: region.timeZone,
+      country: region.country,
       supportEmail: map.support_email || 'info@dpfleetcore.com',
     });
   } catch (error) { next(error); }
