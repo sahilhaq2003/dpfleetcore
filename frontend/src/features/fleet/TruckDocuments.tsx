@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
-import { ExternalLink, FileText, Loader2, Paperclip, Plus, X } from 'lucide-react';
-import { API_BASE, apiFetch } from '../../services/api/client.ts';
+import { ExternalLink, FileText, Loader2, Paperclip, Pencil, Plus, Trash2, X } from 'lucide-react';
+import { API_BASE, ApiClientError, apiFetch } from '../../services/api/client.ts';
+import { appConfirm } from '../../components/ui/AppDialog';
 import { fieldInput, fieldSelect } from '../../components/ui/WorkspacePrimitives.tsx';
 
 /** Papers kept per truck (FMJ keeps "#02 - L891487 - IMMATRICULATION 2026.pdf", "… INSURANCE 2026.pdf"). */
@@ -82,6 +83,8 @@ export function TruckDocuments({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [inputKey, setInputKey] = useState(0);
+  /** The saved document being edited inline (type + name). */
+  const [editing, setEditing] = useState<{ id: string; documentType: string; name: string } | null>(null);
 
   async function loadDocs() {
     if (!truckId) { setDocs([]); return; }
@@ -95,7 +98,58 @@ export function TruckDocuments({
       setLoading(false);
     }
   }
-  useEffect(() => { void loadDocs(); }, [truckId, token]);
+  useEffect(() => { void loadDocs(); setEditing(null); }, [truckId, token]);
+
+  /** Update: change a document's type or name (the file itself is unchanged). */
+  async function saveEdit() {
+    if (!editing || !editing.name.trim()) return;
+    setBusy(true);
+    setError('');
+    try {
+      await apiFetch(`/api/v1/documents/${editing.id}`, {
+        method: 'PATCH',
+        token,
+        body: JSON.stringify({ documentType: editing.documentType, name: editing.name.trim() }),
+      });
+      setEditing(null);
+      await loadDocs();
+      onUploaded?.();
+    } catch (e) {
+      setError(e instanceof ApiClientError && e.status === 403
+        ? (isFr ? 'Vous n’avez pas la permission de modifier les documents du camion.' : 'You don’t have permission to edit truck documents.')
+        : isFr ? 'Échec de la modification.' : 'Could not save the change.');
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  /** Delete: removes the record and the stored file, after confirmation. */
+  async function deleteDoc(d: TruckDocumentItem) {
+    const ok = await appConfirm({
+      title: isFr ? 'Supprimer ce document ?' : 'Delete this document?',
+      message: isFr
+        ? `« ${d.originalName} » (${truckDocumentLabel(d.documentType, true)}) sera supprimé définitivement.`
+        : `"${d.originalName}" (${truckDocumentLabel(d.documentType, false)}) will be permanently deleted.`,
+      confirmLabel: isFr ? 'Supprimer' : 'Delete',
+      cancelLabel: isFr ? 'Annuler' : 'Cancel',
+      tone: 'danger',
+    });
+    if (!ok) return;
+    setBusy(true);
+    setError('');
+    try {
+      await apiFetch(`/api/v1/documents/${d.id}`, { method: 'DELETE', token });
+      if (editing?.id === d.id) setEditing(null);
+      await loadDocs();
+      onUploaded?.();
+    } catch (e) {
+      setError(e instanceof ApiClientError && e.status === 403
+        ? (isFr ? 'Vous n’avez pas la permission de supprimer les documents du camion.' : 'You don’t have permission to delete truck documents.')
+        : isFr ? 'Échec de la suppression.' : 'Could not delete the document.');
+    } finally {
+      setBusy(false);
+    }
+  }
 
   async function onFiles(files: FileList | null) {
     if (!files?.length) return;
@@ -179,17 +233,70 @@ export function TruckDocuments({
         ) : (
           <ul className="space-y-1 text-xs">
             {docs.map((d) => (
-              <li key={d.id} className="flex items-center justify-between gap-2 rounded-lg bg-[var(--bg)] px-2.5 py-1.5">
-                <span className="flex min-w-0 items-center gap-1.5">
-                  <FileText className="h-3.5 w-3.5 shrink-0" />
-                  <span className="font-semibold shrink-0">{truckDocumentLabel(d.documentType, isFr)}</span>
-                  <span className="truncate text-[var(--text-muted)]">{d.originalName}</span>
-                  <span className="shrink-0 text-[var(--text-muted)]">· {d.uploadedAt.slice(0, 10)}</span>
-                </span>
-                <button type="button" onClick={() => void openDoc(d.id)} className="inline-flex items-center gap-1 p-1 text-[var(--primary)] hover:underline cursor-pointer">
-                  <ExternalLink className="h-3.5 w-3.5" /> {isFr ? 'Ouvrir' : 'Open'}
-                </button>
-              </li>
+              editing?.id === d.id ? (
+                <li key={d.id} className="flex flex-wrap items-center gap-2 rounded-lg border border-[var(--primary,#2563eb)]/40 bg-[var(--bg)] px-2.5 py-2">
+                  <select
+                    value={editing.documentType}
+                    onChange={(e) => setEditing({ ...editing, documentType: e.target.value })}
+                    className={`${fieldSelect} !w-auto`}
+                    aria-label={isFr ? 'Type de document' : 'Document type'}
+                  >
+                    {TRUCK_DOCUMENT_TYPES.map((t) => <option key={t.value} value={t.value}>{isFr ? t.fr : t.en}</option>)}
+                  </select>
+                  <input
+                    value={editing.name}
+                    onChange={(e) => setEditing({ ...editing, name: e.target.value })}
+                    maxLength={200}
+                    className={`${fieldInput} min-w-[12rem] flex-1`}
+                    aria-label={isFr ? 'Nom du document' : 'Document name'}
+                  />
+                  <div className="flex gap-1.5">
+                    <button type="button" onClick={() => setEditing(null)} className="rounded-lg border border-[var(--border)] px-2.5 py-1.5 font-semibold hover:bg-[var(--surface)] cursor-pointer">
+                      {isFr ? 'Annuler' : 'Cancel'}
+                    </button>
+                    <button type="button" onClick={() => void saveEdit()} disabled={busy || !editing.name.trim()} className="rounded-lg bg-[var(--primary,#2563eb)] px-2.5 py-1.5 font-semibold text-white disabled:opacity-50 cursor-pointer">
+                      {isFr ? 'Enregistrer' : 'Save'}
+                    </button>
+                  </div>
+                </li>
+              ) : (
+                <li key={d.id} className="flex items-center justify-between gap-2 rounded-lg bg-[var(--bg)] px-2.5 py-1.5">
+                  <span className="flex min-w-0 items-center gap-1.5">
+                    <FileText className="h-3.5 w-3.5 shrink-0" />
+                    <span className="font-semibold shrink-0">{truckDocumentLabel(d.documentType, isFr)}</span>
+                    <span className="truncate text-[var(--text-muted)]" title={d.originalName}>{d.originalName}</span>
+                    <span className="shrink-0 text-[var(--text-muted)]">· {d.uploadedAt.slice(0, 10)}</span>
+                  </span>
+                  <span className="flex shrink-0 items-center gap-0.5">
+                    <button type="button" onClick={() => void openDoc(d.id)} title={isFr ? 'Ouvrir' : 'Open'} className="inline-flex items-center gap-1 rounded p-1 text-[var(--primary)] hover:underline cursor-pointer">
+                      <ExternalLink className="h-3.5 w-3.5" /> <span className="hidden sm:inline">{isFr ? 'Ouvrir' : 'Open'}</span>
+                    </button>
+                    {d.documentType.startsWith('TRUCK_') && (
+                      <>
+                        <button
+                          type="button"
+                          onClick={() => setEditing({ id: d.id, documentType: d.documentType, name: d.originalName.replace(/\.[^.]{1,10}$/, '') })}
+                          title={isFr ? 'Modifier' : 'Edit'}
+                          aria-label={isFr ? `Modifier ${d.originalName}` : `Edit ${d.originalName}`}
+                          className="rounded p-1 text-[var(--text-muted)] hover:bg-[var(--surface)] hover:text-[var(--text)] cursor-pointer"
+                        >
+                          <Pencil className="h-3.5 w-3.5" />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => void deleteDoc(d)}
+                          disabled={busy}
+                          title={isFr ? 'Supprimer' : 'Delete'}
+                          aria-label={isFr ? `Supprimer ${d.originalName}` : `Delete ${d.originalName}`}
+                          className="rounded p-1 text-red-600 hover:bg-red-50 dark:hover:bg-red-950/30 cursor-pointer disabled:opacity-50"
+                        >
+                          <Trash2 className="h-3.5 w-3.5" />
+                        </button>
+                      </>
+                    )}
+                  </span>
+                </li>
+              )
             ))}
           </ul>
         )

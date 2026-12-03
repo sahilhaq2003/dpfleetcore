@@ -1,6 +1,6 @@
 import { Router } from 'express';
 import { createHash } from 'node:crypto';
-import { mkdirSync, writeFileSync, existsSync } from 'node:fs';
+import { mkdirSync, writeFileSync, existsSync, unlinkSync } from 'node:fs';
 import { extname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import ExcelJS from 'exceljs';
@@ -146,6 +146,75 @@ officeRouter.get('/documents/:id/file', requireAuth, requireTenant, async (req, 
     res.setHeader('Content-Type', doc.mimeType);
     res.setHeader('Content-Disposition', `inline; filename="${doc.originalName.replace(/"/g, '')}"`);
     res.sendFile(fullPath);
+  } catch (err) {
+    next(err);
+  }
+});
+
+// ── Truck papers: edit & delete (registration, insurance, inspection…) ─────────
+// Only documents attached to a truck with a TRUCK_* type, by users who manage the fleet.
+// Job tickets, receipts and timesheet proofs keep their OCR / verification workflow.
+const TRUCK_DOCUMENT_TYPES = ['TRUCK_REGISTRATION', 'TRUCK_INSURANCE', 'TRUCK_INSPECTION', 'TRUCK_PERMIT', 'TRUCK_OTHER'] as const;
+
+async function findTruckDocument(companyId: string, id: string) {
+  const doc = await prisma.document.findFirst({ where: { id, companyId } });
+  if (!doc) throw new AppError(404, 'NOT_FOUND', 'document.notFound');
+  if (!doc.truckId || !doc.documentType.startsWith('TRUCK_')) {
+    throw new AppError(409, 'NOT_A_TRUCK_DOCUMENT', 'document.notTruckDocument');
+  }
+  return doc;
+}
+
+officeRouter.patch('/documents/:id', requireAuth, requireTenant, requirePermission('trucks.manage'), async (req, res, next) => {
+  try {
+    const companyId = req.tenant!.companyId;
+    const doc = await findTruckDocument(companyId, String(req.params.id));
+    const body = z.object({
+      documentType: z.enum(TRUCK_DOCUMENT_TYPES).optional(),
+      /** Display name; the original file extension is kept. */
+      name: z.string().trim().min(1).max(200).optional(),
+    }).parse(req.body);
+    const ext = extname(doc.originalName).slice(0, 10);
+    const name = body.name ? (extname(body.name) ? body.name : `${body.name}${ext}`).replace(/[\r\n"]/g, '').slice(0, 255) : undefined;
+    const updated = await prisma.document.update({
+      where: { id: doc.id },
+      data: { ...(body.documentType ? { documentType: body.documentType } : {}), ...(name ? { originalName: name } : {}) },
+    });
+    await writeAudit({
+      req, action: 'TRUCK_DOCUMENT_UPDATED', entityType: 'Document', entityId: doc.id,
+      previousValue: { documentType: doc.documentType, originalName: doc.originalName },
+      newValue: { documentType: updated.documentType, originalName: updated.originalName },
+    });
+    res.json(updated);
+  } catch (err) {
+    next(err);
+  }
+});
+
+officeRouter.delete('/documents/:id', requireAuth, requireTenant, requirePermission('trucks.manage'), async (req, res, next) => {
+  try {
+    const companyId = req.tenant!.companyId;
+    const doc = await findTruckDocument(companyId, String(req.params.id));
+    await prisma.$transaction(async (tx) => {
+      // Remove anything that points at the document so nothing is left dangling.
+      await tx.documentExtraction.deleteMany({ where: { documentId: doc.id } });
+      await tx.ocrProcessingJob.deleteMany({ where: { documentId: doc.id } });
+      await tx.jobAttachment.deleteMany({ where: { documentId: doc.id } });
+      await tx.duplicateFlag.deleteMany({ where: { OR: [{ entityId: doc.id }, { otherId: doc.id }] } });
+      await tx.fuelReceipt.updateMany({ where: { documentId: doc.id }, data: { documentId: null } });
+      await tx.expense.updateMany({ where: { documentId: doc.id }, data: { documentId: null } });
+      await tx.document.delete({ where: { id: doc.id } });
+      await writeAudit({
+        req, action: 'TRUCK_DOCUMENT_DELETED', entityType: 'Document', entityId: doc.id,
+        previousValue: { truckId: doc.truckId, documentType: doc.documentType, originalName: doc.originalName, sha256: doc.sha256, storageKey: doc.storageKey },
+      }, tx);
+    });
+    // The file goes last: if the database step failed, the file is still there.
+    const fullPath = resolve(STORAGE_DIR, doc.storageKey);
+    if (fullPath.startsWith(STORAGE_DIR) && existsSync(fullPath)) {
+      try { unlinkSync(fullPath); } catch { /* already gone or locked; the record is removed either way */ }
+    }
+    res.status(204).end();
   } catch (err) {
     next(err);
   }
