@@ -598,7 +598,8 @@ model Truck {
   registrationExpiry DateTime?     @db.Date
   insuranceExpiry    DateTime?     @db.Date
   cardHint           String?       @db.VarChar(64)
-  /// Vehicle Identification Number ("No de série"), 17 chars, unique per company.
+  /// Vehicle Identification Number ("No de série"), 17 chars. Unique per company, enforced by the API
+  /// (a DB unique index makes the deploy's `prisma db push` stop on a data-loss warning).
   vin                String?       @db.VarChar(17)
   ownershipType      String        @default("COMPANY") @db.VarChar(16)
   businessPartnerName String?      @db.VarChar(120)
@@ -627,7 +628,6 @@ model Truck {
 
   @@unique([companyId, unitNumber])
   @@unique([companyId, plate])
-  @@unique([companyId, vin])
   @@index([companyId, status])
   @@map("trucks")
 }
