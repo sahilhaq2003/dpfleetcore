@@ -99,7 +99,7 @@ export function DispatchPage() {
   const [jobs, setJobs] = useState<JobItem[]>([]);
   const [clients, setClients] = useState<Array<{ id: string; name: string; aliases?: unknown }>>([]);
   const [drivers, setDrivers] = useState<Array<{ id: string; fullName: string; status?: string }>>([]);
-  const [trucks, setTrucks] = useState<Array<{ id: string; unitNumber: string; plate: string; status: string; vehicleType?: string | null; equipmentType?: { labelEn: string; labelFr: string } }>>([]);
+  const [trucks, setTrucks] = useState<Array<{ id: string; unitNumber: string; plate: string; status: string; assignedDriverId?: string | null; cardHint?: string | null; businessPartnerName?: string | null; vehicleType?: string | null; equipmentType?: { labelEn: string; labelFr: string } }>>([]);
   const [savedJobTypes, setSavedJobTypes] = useState<string[]>(JOB_TYPES);
   const [statusFilter, setStatusFilter] = useState('');
   const [jobTypeFilter, setJobTypeFilter] = useState('');
@@ -262,7 +262,7 @@ export function DispatchPage() {
       apiFetch<{ items: JobItem[] }>('/api/v1/jobs', { token: accessToken }),
       apiFetch<{ items: Array<{ id: string; name: string; aliases?: unknown }> }>('/api/v1/clients', { token: accessToken }),
       apiFetch<{ items: Array<{ id: string; fullName: string; status?: string }> }>('/api/v1/drivers', { token: accessToken }),
-      apiFetch<{ items: Array<{ id: string; unitNumber: string; plate: string; status: string; vehicleType?: string | null; equipmentType?: { labelEn: string; labelFr: string } }> }>('/api/v1/trucks', { token: accessToken }),
+      apiFetch<{ items: Array<{ id: string; unitNumber: string; plate: string; status: string; assignedDriverId?: string | null; cardHint?: string | null; businessPartnerName?: string | null; vehicleType?: string | null; equipmentType?: { labelEn: string; labelFr: string } }> }>('/api/v1/trucks', { token: accessToken }),
       apiFetch<{ items: string[] }>('/api/v1/job-types', { token: accessToken }).catch(() => ({ items: [...JOB_TYPES] })),
     ]);
     setJobs(jRes.items);
@@ -1231,6 +1231,10 @@ export function DispatchPage() {
                     const selected = trucks.find((truck) => truck.id === v);
                     const vehicleType = selected?.vehicleType || selected?.equipmentType?.labelEn || '';
                     setTruckType(/semi/i.test(vehicleType) ? SEMI_TRUCK_TYPES[0]! : vehicleType);
+                    // Prefill the truck's usual driver; the Driver field stays editable for a one-off change.
+                    if (selected?.assignedDriverId && drivers.some((d) => d.id === selected.assignedDriverId)) {
+                      setAssignedDriverId(selected.assignedDriverId);
+                    }
                     setFormError(null);
                   }}
                   placeholder={isFr ? '— Aucun —' : '— None —'}
@@ -1241,7 +1245,7 @@ export function DispatchPage() {
                     return {
                       value: t.id,
                       label: t.unitNumber,
-                      sublabel: t.plate,
+                      sublabel: `${t.plate}${t.businessPartnerName ? ` · ${t.businessPartnerName}` : ''}`,
                       badge: c ? `${isFr ? 'Conflit' : 'Conflict'} ${c.startTime}–${c.endTime}` : t.status.replace(/_/g, ' '),
                       badgeTone: c
                         ? 'red'
@@ -1252,10 +1256,22 @@ export function DispatchPage() {
                             : t.status === 'IN_GARAGE'
                               ? 'amber'
                               : 'red',
-                      searchText: `${t.unitNumber} ${t.plate} ${t.status}`,
+                      searchText: `${t.unitNumber} ${t.plate} ${t.status} ${t.businessPartnerName ?? ''}`,
                     };
                   })}
                 />
+                {(() => {
+                  const usualId = trucks.find((t) => t.id === assignedVehicleId)?.assignedDriverId;
+                  const usual = usualId ? drivers.find((d) => d.id === usualId) : undefined;
+                  if (!usual) return null;
+                  return (
+                    <p className="mt-1 text-[11px] text-[var(--text-muted)]">
+                      {usual.id === assignedDriverId
+                        ? (isFr ? `Chauffeur habituel présélectionné : ${usual.fullName} — modifiable.` : `Usual driver prefilled: ${usual.fullName} — you can change it.`)
+                        : (isFr ? `Chauffeur habituel : ${usual.fullName}` : `Usual driver: ${usual.fullName}`)}
+                    </p>
+                  );
+                })()}
               </div>
 
               {/* Live Driver & Vehicle Schedule Conflict / Booked Dates & Times Preview */}

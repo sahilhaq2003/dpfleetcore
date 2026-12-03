@@ -4,6 +4,7 @@ import { Link } from 'react-router';
 import { apiFetch } from '../services/api/client.ts';
 import { useAuthStore } from '../stores/authStore.ts';
 import { StatusBadge } from '../components/ui/StatusBadge.tsx';
+import { OWNERSHIP_BADGE_CLASS, OWNERSHIP_ROW_CLASS, ownershipTone } from '../features/fleet/fleetHelpers.ts';
 import {
   CollapsibleFormPanel,
   ConfirmDeleteModal,
@@ -37,11 +38,16 @@ export function TrucksPage() {
       make: string | null;
       model: string | null;
       year: number | null;
+      assignedDriverId: string | null;
+      cardHint: string | null;
+      ownershipType: 'COMPANY' | 'PARTNER';
+      businessPartnerName: string | null;
       status: string;
       equipmentType: { labelFr: string; labelEn: string };
     }>
   >([]);
   const [eqTypes, setEqTypes] = useState<Array<{ id: string; labelFr: string; labelEn: string }>>([]);
+  const [drivers, setDrivers] = useState<Array<{ id: string; fullName: string }>>([]);
   const [q, setQ] = useState('');
   const [statusFilter, setStatusFilter] = useState('');
   const [initialLoading, setInitialLoading] = useState(true);
@@ -55,15 +61,21 @@ export function TrucksPage() {
   const [make, setMake] = useState('Kenworth');
   const [model, setModel] = useState('');
   const [year, setYear] = useState(String(new Date().getFullYear()));
+  const [assignedDriverId, setAssignedDriverId] = useState('');
+  const [cardHint, setCardHint] = useState('');
+  const [ownershipType, setOwnershipType] = useState<'COMPANY' | 'PARTNER'>('COMPANY');
+  const [businessPartnerName, setBusinessPartnerName] = useState('');
 
   async function load() {
     if (!accessToken) return;
-    const [tr, cat] = await Promise.all([
+    const [tr, cat, driverRes] = await Promise.all([
       apiFetch<{ items: typeof items }>(`/api/v1/trucks?q=${encodeURIComponent(q)}${statusFilter ? `&status=${statusFilter}` : ''}`, { token: accessToken }),
       apiFetch<{ equipmentTypes: typeof eqTypes }>('/api/v1/master-data/catalogues', { token: accessToken }),
+      apiFetch<{ items: typeof drivers }>('/api/v1/drivers', { token: accessToken }),
     ]);
     setItems(tr.items);
     setEqTypes(cat.equipmentTypes);
+    setDrivers(driverRes.items);
     if (!equipmentTypeId && cat.equipmentTypes[0]) setEquipmentTypeId(cat.equipmentTypes[0].id);
     setInitialLoading(false);
   }
@@ -77,6 +89,10 @@ export function TrucksPage() {
     setMake('Kenworth');
     setModel('');
     setYear(String(new Date().getFullYear()));
+    setAssignedDriverId('');
+    setCardHint('');
+    setOwnershipType('COMPANY');
+    setBusinessPartnerName('');
     setFormOpen((v) => !v);
   }
 
@@ -89,6 +105,10 @@ export function TrucksPage() {
     setMake(t.make ?? 'Kenworth');
     setModel(t.model ?? '');
     setYear(t.year ? String(t.year) : '');
+    setAssignedDriverId(t.assignedDriverId ?? '');
+    setCardHint(t.cardHint ?? '');
+    setOwnershipType(t.ownershipType ?? 'COMPANY');
+    setBusinessPartnerName(t.businessPartnerName ?? '');
     setFormOpen(true);
   }
 
@@ -102,6 +122,10 @@ export function TrucksPage() {
       make: make || null,
       model: model || null,
       year: year ? Number(year) : null,
+      assignedDriverId: assignedDriverId || null,
+      cardHint: cardHint.trim() || null,
+      ownershipType,
+      businessPartnerName: ownershipType === 'PARTNER' ? businessPartnerName.trim() || null : null,
     };
     if (editTruckId) {
       await apiFetch(`/api/v1/trucks/${editTruckId}`, {
@@ -196,6 +220,30 @@ export function TrucksPage() {
             <label className={fieldLabel}>{isFr ? 'Année' : 'Year'}</label>
             <input type="number" min={1985} max={2035} value={year} onChange={(e) => setYear(e.target.value)} className={fieldInput} />
           </div>
+          <div>
+            <label className={fieldLabel}>{isFr ? 'Propriétaire' : 'Ownership'}</label>
+            <select value={ownershipType} onChange={(e) => { const value = e.target.value as 'COMPANY' | 'PARTNER'; setOwnershipType(value); if (value === 'COMPANY') setBusinessPartnerName(''); }} className={fieldSelect}>
+              <option value="COMPANY">{isFr ? 'Propriétaire (entreprise)' : 'Owner (company)'}</option>
+              <option value="PARTNER">{isFr ? 'Partenaire commercial' : 'Business partner'}</option>
+            </select>
+          </div>
+          {ownershipType === 'PARTNER' && (
+            <div>
+              <label className={fieldLabel}>{isFr ? 'Nom du partenaire *' : 'Partner name *'}</label>
+              <input required value={businessPartnerName} onChange={(e) => setBusinessPartnerName(e.target.value)} placeholder="Abdul / Elie" className={fieldInput} />
+            </div>
+          )}
+          <div>
+            <label className={fieldLabel}>{isFr ? 'Chauffeur habituel' : 'Default driver'}</label>
+            <select value={assignedDriverId} onChange={(e) => setAssignedDriverId(e.target.value)} className={fieldSelect}>
+              <option value="">— {isFr ? 'Aucun' : 'None'} —</option>
+              {drivers.map((driver) => <option key={driver.id} value={driver.id}>{driver.fullName}</option>)}
+            </select>
+          </div>
+          <div>
+            <label className={fieldLabel}>{isFr ? 'Carte carburant / SuperPass' : 'Fuel card / SuperPass'}</label>
+            <input value={cardHint} onChange={(e) => setCardHint(e.target.value)} placeholder="PETRO #00164" className={fieldInput} />
+          </div>
           <div className="sm:col-span-3 lg:col-span-6 flex justify-end gap-2 pt-2 border-t border-[var(--border)]">
             <button type="button" onClick={() => setFormOpen(false)} className={secondaryBtn}>{isFr ? 'Annuler' : 'Cancel'}</button>
             <button type="submit" className={primaryBtn}>{isFr ? 'Enregistrer véhicule' : 'Save Vehicle'}</button>
@@ -223,24 +271,37 @@ export function TrucksPage() {
           </div>
         ) : (
         <div className="overflow-x-auto">
+          <div className="flex flex-wrap items-center gap-3 px-3 pt-3 text-[11px] text-[var(--text-muted)]">
+            <span className="font-semibold">{isFr ? 'Propriété :' : 'Ownership:'}</span>
+            <span className={`inline-flex rounded-full border px-2 py-0.5 font-semibold ${OWNERSHIP_BADGE_CLASS.company}`}>{isFr ? 'Propriétaire' : 'Owner'}</span>
+            <span className={`inline-flex rounded-full border px-2 py-0.5 font-semibold ${OWNERSHIP_BADGE_CLASS.abdul}`}>Abdul</span>
+            <span className={`inline-flex rounded-full border px-2 py-0.5 font-semibold ${OWNERSHIP_BADGE_CLASS.elie}`}>Elie</span>
+            <span className={`inline-flex rounded-full border px-2 py-0.5 font-semibold ${OWNERSHIP_BADGE_CLASS.partner}`}>{isFr ? 'Autre partenaire' : 'Other partner'}</span>
+          </div>
           <table className="w-full text-xs">
             <thead>
               <tr className="border-b border-[var(--border)] bg-[var(--bg)]/50 text-left text-[var(--text-muted)]">
                 <th className="p-3 font-semibold">{isFr ? 'Unité' : 'Unit'}</th>
                 <th className="p-3 font-semibold">{isFr ? 'Plaque' : 'Plate'}</th>
                 <th className="p-3 font-semibold">{isFr ? 'Catégorie' : 'Category'}</th>
-                <th className="p-3 font-semibold">{isFr ? 'Véhicule' : 'Make / Model'}</th>
+                <th className="p-3 font-semibold">{isFr ? 'Année / Marque / Modèle' : 'Year / Make / Model'}</th>
+                <th className="p-3 font-semibold">{isFr ? 'Propriétaire' : 'Owner'}</th>
+                <th className="p-3 font-semibold">{isFr ? 'Chauffeur habituel' : 'Default Driver'}</th>
+                <th className="p-3 font-semibold">{isFr ? 'Carte' : 'Fuel Card'}</th>
                 <th className="p-3 font-semibold">{isFr ? 'Statut' : 'Status'}</th>
                 <th className="p-3 text-right font-semibold">Actions</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-[var(--border)]">
               {items.map((t) => (
-                <tr key={t.id} className="hover:bg-[var(--bg)]/40">
+                <tr key={t.id} className={`hover:brightness-[0.97] ${OWNERSHIP_ROW_CLASS[ownershipTone(t)]}`}>
                   <td className="p-3 font-bold">{t.unitNumber}</td>
                   <td className="p-3 font-mono">{t.plate}</td>
                   <td className="p-3">{isFr ? t.equipmentType.labelFr : t.equipmentType.labelEn}</td>
-                  <td className="p-3 text-[var(--text-muted)]">{[t.make, t.model, t.year].filter(Boolean).join(' ') || '—'}</td>
+                  <td className="p-3 text-[var(--text-muted)] whitespace-nowrap">{[t.year, t.make, t.model].filter(Boolean).join(' ') || '—'}</td>
+                  <td className="p-3"><span className={`inline-flex rounded-full border px-2 py-0.5 font-semibold whitespace-nowrap ${OWNERSHIP_BADGE_CLASS[ownershipTone(t)]}`}>{t.ownershipType === 'PARTNER' ? t.businessPartnerName || (isFr ? 'Partenaire' : 'Partner') : (isFr ? 'Propriétaire' : 'Owner')}</span></td>
+                  <td className="p-3 whitespace-nowrap">{t.assignedDriverId ? drivers.find((driver) => driver.id === t.assignedDriverId)?.fullName ?? (isFr ? 'Chauffeur inactif' : 'Inactive driver') : '—'}</td>
+                  <td className="p-3 font-mono whitespace-nowrap">{t.cardHint ?? '—'}</td>
                   <td className="p-3"><StatusBadge status={t.status} locale={locale} /></td>
                   <td className="p-3 text-right space-x-1.5 whitespace-nowrap">
                     <Link

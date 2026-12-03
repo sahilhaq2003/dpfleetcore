@@ -14,6 +14,8 @@ import { NotificationPreferencesCard } from '../components/ui/NotificationPrefer
 import { loadGoogleMaps } from '../utils/googleMaps.ts';
 import { mapViewForCountry, useCompanyRegion } from '../features/settings/companyRegion.ts';
 import { RegionSettingsCard } from '../features/settings/RegionSettingsCard.tsx';
+import { JobBillsSheetTable } from '../features/bills/JobBillsSheetTable.tsx';
+import { parseFuelCardHint } from '../features/fleet/fleetHelpers.ts';
 import {
   CollapsibleFormPanel,
   DataLoadingCard,
@@ -352,6 +354,8 @@ export function ClientRequestsPage({ portal = false }: { portal?: boolean }) {
 
 // ── 2. Bills Management — Job / Gas / Other (§8) ───────────────────────────
 interface BillItem {
+  jobBillMode?: string | null;
+  customBillType?: string | null;
   id: string;
   billDate: string;
   vendor: string | null;
@@ -361,6 +365,19 @@ interface BillItem {
   litres: string | null;
   quantityValue: string | null;
   quantityUnit: string | null;
+  entryDate: string | null;
+  supplierInvoiceDate: string | null;
+  supplierInvoiceNumber: string | null;
+  supplierName: string | null;
+  customerName: string | null;
+  workTime: string | null;
+  workPlace: string | null;
+  jobNumberRef: string | null;
+  productComment: string | null;
+  rate: string | null;
+  customerInvoiceNumber: string | null;
+  customerInvoiceDate: string | null;
+  notes: string | null;
   status: string;
   rejectionReason: string | null;
   filePath: string | null;
@@ -379,9 +396,9 @@ export function BillsPage({ category }: { category: 'job' | 'gas' | 'other' }) {
   const fr = locale === 'fr-CA';
   const [items, setItems] = useState<BillItem[]>([]);
   const [initialLoading, setInitialLoading] = useState(true);
-  const [jobs, setJobs] = useState<Array<{ id: string; jobNumber: string; title: string | null }>>([]);
+  const [jobs, setJobs] = useState<Array<{ id: string; jobNumber: string; title: string | null; clientNameSnapshot?: string | null; startTime?: string | null; endTime?: string | null; location?: string | null; jobType?: string | null }>>([]);
   const [drivers, setDrivers] = useState<Array<{ id: string; fullName: string }>>([]);
-  const [trucks, setTrucks] = useState<Array<{ id: string; unitNumber: string; plate: string }>>([]);
+  const [trucks, setTrucks] = useState<Array<{ id: string; unitNumber: string; plate: string; cardHint?: string | null }>>([]);
   const [formOpen, setFormOpen] = useState(false);
   const [searchQ, setSearchQ] = useState('');
   const [billCatFilter, setBillCatFilter] = useState('');
@@ -390,6 +407,44 @@ export function BillsPage({ category }: { category: 'job' | 'gas' | 'other' }) {
   const [billStatusFilter, setBillStatusFilter] = useState('');
   const [billFrom, setBillFrom] = useState('');
   const [billTo, setBillTo] = useState('');
+  const companySlug = useAuthStore((s) => s.user?.activeCompany?.slug ?? 'company');
+  const [jobView, setJobView] = useState<'sheet' | 'list'>('sheet');
+  const [downloading, setDownloading] = useState(false);
+
+  /** Download the .xlsx with exactly the filters shown on screen (server-side, not capped at the 500 rows listed). */
+  async function downloadSpreadsheet() {
+    if (!accessToken) return;
+    setError('');
+    setDownloading(true);
+    try {
+      const params = new URLSearchParams();
+      if (billFrom) params.set('from', billFrom);
+      if (billTo) params.set('to', billTo);
+      if (billDriverFilter) params.set('driverId', billDriverFilter);
+      if (billJobFilter) params.set('jobId', billJobFilter);
+      if (billStatusFilter) params.set('status', billStatusFilter);
+      if (billCatFilter) params.set('billType', billCatFilter);
+      if (searchQ.trim()) params.set('q', searchQ.trim());
+      const response = await fetch(`${apiBase}/api/v1/bills/export.xlsx?${params}`, {
+        credentials: 'include',
+        headers: { Authorization: `Bearer ${accessToken}` },
+      });
+      if (!response.ok) throw new Error(fr ? 'Échec du téléchargement Excel.' : 'Excel download failed.');
+      const url = URL.createObjectURL(await response.blob());
+      const range = [billFrom, billTo].filter(Boolean).join('_to_');
+      const link = document.createElement('a');
+      link.href = url;
+      link.download = `${companySlug}-job-bills${range ? `-${range}` : ''}.xlsx`;
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+      window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+    } catch (downloadError) {
+      setError(downloadError instanceof Error ? downloadError.message : 'Excel download failed');
+    } finally {
+      setDownloading(false);
+    }
+  }
   const [file, setFile] = useState<File | null>(null);
   const [error, setError] = useState('');
   const [docPreview, setDocPreview] = useState<{
@@ -416,6 +471,18 @@ export function BillsPage({ category }: { category: 'job' | 'gas' | 'other' }) {
     cardNumber: '',
     paidBridge: false,
     notes: '',
+    entryDate: new Date().toISOString().slice(0, 10),
+    supplierInvoiceDate: '',
+    supplierInvoiceNumber: '',
+    supplierName: '',
+    customerName: '',
+    workTime: '',
+    workPlace: '',
+    jobNumberRef: '',
+    productComment: '',
+    rate: '',
+    customerInvoiceNumber: '',
+    customerInvoiceDate: '',
   });
 
   const load = () => {
@@ -472,6 +539,18 @@ export function BillsPage({ category }: { category: 'job' | 'gas' | 'other' }) {
           cardNumber: category === 'gas' ? nullable(form.cardNumber) : null,
           paidBridge: category === 'other' ? form.paidBridge : false,
           notes: nullable(form.notes),
+          entryDate: category === 'job' ? nullable(form.entryDate) : null,
+          supplierInvoiceDate: category === 'job' ? nullable(form.supplierInvoiceDate) : null,
+          supplierInvoiceNumber: category === 'job' ? nullable(form.supplierInvoiceNumber) : null,
+          supplierName: category === 'job' ? nullable(form.supplierName) : null,
+          customerName: category === 'job' ? nullable(form.customerName) : null,
+          workTime: category === 'job' ? nullable(form.workTime) : null,
+          workPlace: category === 'job' ? nullable(form.workPlace) : null,
+          jobNumberRef: category === 'job' ? nullable(form.jobNumberRef) : null,
+          productComment: category === 'job' ? nullable(form.productComment) : null,
+          rate: category === 'job' ? nullable(form.rate) : null,
+          customerInvoiceNumber: category === 'job' ? nullable(form.customerInvoiceNumber) : null,
+          customerInvoiceDate: category === 'job' ? nullable(form.customerInvoiceDate) : null,
         }),
       });
       if (file) {
@@ -545,7 +624,7 @@ export function BillsPage({ category }: { category: 'job' | 'gas' | 'other' }) {
     if (billTo && b.billDate.slice(0, 10) > billTo) return false;
     const q = searchQ.trim().toLowerCase();
     if (!q) return true;
-    return `${b.billDate} ${b.billType} ${b.vendor ?? ''} ${b.billNumber ?? ''} ${b.amount ?? ''} ${b.driver?.fullName ?? ''} ${b.job?.jobNumber ?? ''} ${b.job?.title ?? ''}`.toLowerCase().includes(q);
+    return `${b.billDate} ${b.billType} ${b.vendor ?? ''} ${b.billNumber ?? ''} ${b.amount ?? ''} ${b.driver?.fullName ?? ''} ${b.job?.jobNumber ?? ''} ${b.job?.title ?? ''} ${b.supplierName ?? ''} ${b.customerName ?? ''} ${b.workPlace ?? ''} ${b.jobNumberRef ?? ''} ${b.productComment ?? ''} ${b.supplierInvoiceNumber ?? ''} ${b.customerInvoiceNumber ?? ''} ${b.notes ?? ''}`.toLowerCase().includes(q);
   });
   const groupedBills = Array.from(filtered.reduce((groups, bill) => {
     const key = bill.driver?.fullName ?? (fr ? 'Sans chauffeur' : 'Unassigned driver');
@@ -604,7 +683,11 @@ export function BillsPage({ category }: { category: 'job' | 'gas' | 'other' }) {
         <form onSubmit={submit} className="grid gap-3.5 sm:grid-cols-4">
           <div>
             <label className={fieldLabel}>{fr ? 'Travail' : 'Job'}</label>
-            <select className={fieldSelect} value={form.jobId} onChange={(e) => setForm({ ...form, jobId: e.target.value })}>
+            <select className={fieldSelect} value={form.jobId} onChange={(e) => {
+              const jobId = e.target.value;
+              const job = jobs.find((item) => item.id === jobId);
+              setForm({ ...form, jobId, customerName: job?.clientNameSnapshot ?? form.customerName, workTime: job?.startTime && job?.endTime ? `${job.startTime} - ${job.endTime}` : form.workTime, workPlace: job?.location ?? form.workPlace, jobNumberRef: job?.jobNumber ?? form.jobNumberRef, productComment: job?.jobType ?? form.productComment });
+            }}>
               <option value="">—</option>
               {jobs.map((j) => <option key={j.id} value={j.id}>{j.jobNumber} · {j.title}</option>)}
             </select>
@@ -618,7 +701,13 @@ export function BillsPage({ category }: { category: 'job' | 'gas' | 'other' }) {
           </div>
           <div>
             <label className={fieldLabel}>{fr ? 'Véhicule' : 'Vehicle'}</label>
-            <select className={fieldSelect} value={form.vehicleId} onChange={(e) => setForm({ ...form, vehicleId: e.target.value })}>
+            <select className={fieldSelect} value={form.vehicleId} onChange={(e) => {
+              const vehicleId = e.target.value;
+              const vehicle = trucks.find((truck) => truck.id === vehicleId);
+              // Gas bills: prefill the truck's saved fuel card; the fields stay editable below.
+              const card = category === 'gas' ? parseFuelCardHint(vehicle?.cardHint) : null;
+              setForm({ ...form, vehicleId, ...(card ?? {}) });
+            }}>
               <option value="">—</option>
               {trucks.map((t) => <option key={t.id} value={t.id}>{t.unitNumber} ({t.plate})</option>)}
             </select>
@@ -641,6 +730,15 @@ export function BillsPage({ category }: { category: 'job' | 'gas' | 'other' }) {
           </div>
           {category === 'job' && (
             <>
+              <div><label className={fieldLabel}>{fr ? 'Date d’entrée' : 'Date of Entry'}</label><input type="date" className={fieldInput} value={form.entryDate} onChange={(e) => setForm({ ...form, entryDate: e.target.value })} /></div>
+              <div><label className={fieldLabel}>{fr ? 'Date facture fournisseur' : 'Supplier Invoice Date'}</label><input type="date" className={fieldInput} value={form.supplierInvoiceDate} onChange={(e) => setForm({ ...form, supplierInvoiceDate: e.target.value })} /></div>
+              <div><label className={fieldLabel}>{fr ? 'No facture fournisseur' : 'Supplier Invoice No.'}</label><input className={fieldInput} value={form.supplierInvoiceNumber} onChange={(e) => setForm({ ...form, supplierInvoiceNumber: e.target.value })} /></div>
+              <div><label className={fieldLabel}>{fr ? 'Fournisseur' : 'Supplier'}</label><input className={fieldInput} value={form.supplierName} onChange={(e) => setForm({ ...form, supplierName: e.target.value })} /></div>
+              <div><label className={fieldLabel}>{fr ? 'Client' : 'Client'}</label><input className={fieldInput} value={form.customerName} onChange={(e) => setForm({ ...form, customerName: e.target.value })} /></div>
+              <div><label className={fieldLabel}>{fr ? 'Heures (de - à)' : 'Time'}</label><input className={fieldInput} placeholder="7:00 - 15:00" value={form.workTime} onChange={(e) => setForm({ ...form, workTime: e.target.value })} /></div>
+              <div><label className={fieldLabel}>{fr ? 'Lieu' : 'Place'}</label><input className={fieldInput} value={form.workPlace} onChange={(e) => setForm({ ...form, workPlace: e.target.value })} /></div>
+              <div><label className={fieldLabel}>{fr ? 'No de travail' : 'Job Num.'}</label><input className={fieldInput} value={form.jobNumberRef} onChange={(e) => setForm({ ...form, jobNumberRef: e.target.value })} /></div>
+              <div><label className={fieldLabel}>{fr ? 'Produit / commentaire' : 'Product / Comment'}</label><input className={fieldInput} value={form.productComment} onChange={(e) => setForm({ ...form, productComment: e.target.value })} /></div>
               <div>
                 <label className={fieldLabel}>Mode</label>
                 <select className={fieldSelect} value={form.jobBillMode} onChange={(e) => setForm({ ...form, jobBillMode: e.target.value, billType: e.target.value, quantityUnit: e.target.value === 'by_hour' ? 'hours' : e.target.value === 'by_ton' ? 'tons' : 'voyages' })}>
@@ -653,6 +751,9 @@ export function BillsPage({ category }: { category: 'job' | 'gas' | 'other' }) {
                 <label className={fieldLabel}>{fr ? 'Quantité' : 'Quantity'}</label>
                 <input className={fieldInput} value={form.quantityValue} onChange={(e) => setForm({ ...form, quantityValue: e.target.value })} />
               </div>
+              <div><label className={fieldLabel}>{fr ? 'Taux' : 'Rate / Taux'}</label><input className={fieldInput} inputMode="decimal" value={form.rate} onChange={(e) => setForm({ ...form, rate: e.target.value })} /></div>
+              <div><label className={fieldLabel}>{fr ? 'No facture client' : 'Customer Invoice Number'}</label><input className={fieldInput} value={form.customerInvoiceNumber} onChange={(e) => setForm({ ...form, customerInvoiceNumber: e.target.value })} /></div>
+              <div><label className={fieldLabel}>{fr ? 'Date facture client' : 'Customer Invoice Date'}</label><input type="date" className={fieldInput} value={form.customerInvoiceDate} onChange={(e) => setForm({ ...form, customerInvoiceDate: e.target.value })} /></div>
             </>
           )}
           {category === 'gas' && (
@@ -740,8 +841,39 @@ export function BillsPage({ category }: { category: 'job' | 'gas' | 'other' }) {
         <input type="date" className={fieldInput} value={billTo} onChange={(e) => setBillTo(e.target.value)} aria-label="To date" />
       </div>
 
+      {category === 'job' && (
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <h2 className="text-sm font-bold">{fr ? 'Feuille de facturation' : 'Billing spreadsheet'}</h2>
+            <p className="text-[11px] text-[var(--text-muted)]">
+              {fr ? 'Colonnes du classeur de facturation (Dulan.xlsx). Les filtres ci-dessus s’appliquent à l’affichage et au téléchargement.' : 'Billing workbook columns (Dulan.xlsx). The filters above apply to both the view and the download.'}
+            </p>
+          </div>
+          <div className="flex items-center gap-2">
+            <div className="inline-flex rounded-lg border border-[var(--border)] p-0.5 text-xs" role="group" aria-label={fr ? 'Affichage' : 'View'}>
+              {(['sheet', 'list'] as const).map((view) => (
+                <button
+                  key={view}
+                  type="button"
+                  aria-pressed={jobView === view}
+                  onClick={() => setJobView(view)}
+                  className={`rounded-md px-2.5 py-1 font-medium cursor-pointer ${jobView === view ? 'bg-[var(--primary)] text-white' : 'text-[var(--text-muted)]'}`}
+                >
+                  {view === 'sheet' ? (fr ? 'Tableur' : 'Spreadsheet') : (fr ? 'Par chauffeur' : 'By driver')}
+                </button>
+              ))}
+            </div>
+            <button type="button" onClick={() => void downloadSpreadsheet()} disabled={downloading} className={primaryBtn}>
+              {downloading ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Download className="h-3.5 w-3.5" />} {fr ? 'Télécharger Excel' : 'Download Excel'}
+            </button>
+          </div>
+        </div>
+      )}
+
       {initialLoading ? (
         <DataLoadingCard label={fr ? 'Chargement des factures…' : 'Loading bill records…'} />
+      ) : category === 'job' && jobView === 'sheet' ? (
+        <JobBillsSheetTable bills={filtered} fr={fr} currency={currency} />
       ) : (
       <div className="rounded-2xl border border-[var(--border)] bg-[var(--surface)] overflow-hidden shadow-2xs">
         <div className="overflow-x-auto">

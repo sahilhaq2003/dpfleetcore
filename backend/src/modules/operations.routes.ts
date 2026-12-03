@@ -3,6 +3,7 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import { createHash } from 'node:crypto';
 import { AssignmentStatus, Prisma } from '@prisma/client';
+import ExcelJS from 'exceljs';
 import multer from 'multer';
 import { ulid } from 'ulid';
 import { z } from 'zod';
@@ -18,6 +19,7 @@ import { broadcastLiveLocation, notifyCompanyStaff, notifyDriverById } from '../
 import { assignmentsLocked, driverNextStatus, driverPrevStatus, transitionJob, type JobActor, type JobStatus } from '../domain/status/job.ts';
 import { canTransitionWeek, financialPeriodLocked, type WeeklyTimesheetStatus } from '../domain/status/business.ts';
 import { weekStartFor } from '../domain/timesheet/weekly.ts';
+import { JOB_BILL_COLUMNS, jobBillRow } from '../domain/export/jobBillsSheet.ts';
 import { parseDispatchMessage } from '../domain/dispatch-message/parse.ts';
 import { libreTranslateClient, myMemoryClient, translateParsedMessage } from '../services/translation.ts';
 import { env } from '../config/env.ts';
@@ -896,6 +898,10 @@ const billInput = z.object({
   receiptCategory: z.enum(['job', 'gas', 'other']), billType: z.string().min(1).max(32),
   jobBillMode: z.enum(['by_hour', 'by_ton', 'voyage']).nullable().optional(), customBillType: z.string().max(120).nullable().optional(),
   billNumber: z.string().max(64).nullable().optional(), billDate: dateOnly, vendor: z.string().max(160).nullable().optional(),
+  entryDate: dateOnly.nullable().optional(), supplierInvoiceDate: dateOnly.nullable().optional(), supplierInvoiceNumber: z.string().max(64).nullable().optional(),
+  supplierName: z.string().max(160).nullable().optional(), customerName: z.string().max(160).nullable().optional(), workTime: z.string().max(64).nullable().optional(),
+  workPlace: z.string().max(500).nullable().optional(), jobNumberRef: z.string().max(64).nullable().optional(), productComment: z.string().max(255).nullable().optional(),
+  rate: z.string().regex(/^\d{1,10}(?:\.\d{1,2})?$/).nullable().optional(), customerInvoiceNumber: z.string().max(64).nullable().optional(), customerInvoiceDate: dateOnly.nullable().optional(),
   amount: z.string().regex(/^\d{1,10}(?:\.\d{1,2})?$/).nullable().optional(),
   quantityValue: z.string().regex(/^\d{1,9}(?:\.\d{1,3})?$/).nullable().optional(), quantityUnit: z.string().max(24).nullable().optional(),
   litres: z.string().regex(/^\d{1,9}(?:\.\d{1,3})?$/).nullable().optional(), cardType: z.string().max(32).nullable().optional(),
@@ -945,6 +951,62 @@ operationsRouter.get('/bills', requireAuth, requireTenant, async (req, res, next
   } catch (error) { next(error); }
 });
 
+operationsRouter.get('/bills/export.xlsx', requireAuth, requireTenant, async (req, res, next) => {
+  try {
+    if (req.principal!.veloceRole === 'driver' || !req.principal!.abilities.has('dispatch')) {
+      throw new AppError(403, 'FORBIDDEN', 'auth.forbidden');
+    }
+    const category = typeof req.query.category === 'string' ? req.query.category : 'job';
+    const from = typeof req.query.from === 'string' ? new Date(`${dateOnly.parse(req.query.from)}T00:00:00.000Z`) : undefined;
+    const to = typeof req.query.to === 'string' ? new Date(`${dateOnly.parse(req.query.to)}T23:59:59.999Z`) : undefined;
+    const bills = await prisma.billReceipt.findMany({
+      where: { companyId: req.tenant!.companyId, receiptCategory: category, ...(from || to ? { billDate: { ...(from ? { gte: from } : {}), ...(to ? { lte: to } : {}) } } : {}) },
+      orderBy: [{ billDate: 'asc' }, { createdAt: 'asc' }],
+      take: 10_000,
+    });
+    const vehicleIds = [...new Set(bills.map((bill) => bill.vehicleId).filter((value): value is string => Boolean(value)))];
+    const vehicles = await prisma.truck.findMany({ where: { companyId: req.tenant!.companyId, id: { in: vehicleIds } }, select: { id: true, plate: true, unitNumber: true } });
+    const vehicleMap = new Map(vehicles.map((vehicle) => [vehicle.id, vehicle]));
+    const workbook = new ExcelJS.Workbook();
+    workbook.creator = 'DP FleetCore';
+    const sheet = workbook.addWorksheet('Job Bills', { views: [{ state: 'frozen', ySplit: 1 }] });
+    sheet.columns = [
+      ['DATE OF ENTRY', 15], ['INVOICE DATE', 15], ['INVOICE NO.', 16], ['SUPPLIER', 26], ['CLIENT', 26],
+      ['JOB DESCRIPTION', 20], ['TIME', 18], ['PLACE', 34], ['JOB NUM.', 16], ['CAMION', 16], ['DATE', 15],
+      ['BILL NO.', 16], ['PRODUIT/COMMENT', 24], ['Heures/voyages', 18], ['Taux/H', 13], ['Total', 14],
+      ['INVOICE NUMBER', 18], ['INVOICE DATE', 15], ['TOTAL', 14], ['COMMENT', 30],
+    ].map(([header, width]) => ({ header: String(header), key: String(header), width: Number(width) }));
+    for (const bill of bills) {
+      const vehicle = bill.vehicleId ? vehicleMap.get(bill.vehicleId) : undefined;
+      const quantity = Number(bill.quantityValue ?? 0);
+      const rate = Number(bill.rate ?? 0);
+      sheet.addRow([
+        bill.entryDate ?? bill.createdAt, bill.supplierInvoiceDate, bill.supplierInvoiceNumber ?? '', bill.supplierName ?? bill.vendor ?? '', bill.customerName ?? '',
+        bill.billType, bill.workTime ?? '', bill.workPlace ?? '', bill.jobNumberRef ?? '', vehicle?.plate ?? vehicle?.unitNumber ?? '', bill.billDate,
+        bill.billNumber ?? '', bill.productComment ?? '', quantity || '', rate || '', Number(bill.amount ?? (quantity && rate ? quantity * rate : 0)) || '',
+        bill.customerInvoiceNumber ?? '', bill.customerInvoiceDate, Number(bill.amount ?? 0) || '', bill.notes ?? '',
+      ]);
+    }
+    const header = sheet.getRow(1);
+    header.font = { bold: true, color: { argb: 'FFFFFFFF' } };
+    header.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FF1F4E78' } };
+    header.alignment = { vertical: 'middle', horizontal: 'center' };
+    header.height = 26;
+    sheet.autoFilter = { from: 'A1', to: 'T1' };
+    sheet.getColumn(1).numFmt = 'yyyy-mm-dd';
+    sheet.getColumn(2).numFmt = 'yyyy-mm-dd';
+    sheet.getColumn(11).numFmt = 'yyyy-mm-dd';
+    sheet.getColumn(18).numFmt = 'yyyy-mm-dd';
+    sheet.getColumn(15).numFmt = '$#,##0.00';
+    sheet.getColumn(16).numFmt = '$#,##0.00';
+    sheet.getColumn(19).numFmt = '$#,##0.00';
+    const buffer = await workbook.xlsx.writeBuffer();
+    res.setHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
+    res.setHeader('Content-Disposition', `attachment; filename="fmj-${category}-bills.xlsx"`);
+    res.send(Buffer.from(buffer));
+  } catch (error) { next(error); }
+});
+
 operationsRouter.post('/bills', requireAuth, requireTenant, async (req, res, next) => {
   try {
     const body = billInput.parse(req.body);
@@ -966,6 +1028,9 @@ operationsRouter.post('/bills', requireAuth, requireTenant, async (req, res, nex
           id: ulid(),
           companyId: req.tenant!.companyId,
           ...body,
+          entryDate: body.entryDate ? new Date(`${body.entryDate}T00:00:00.000Z`) : null,
+          supplierInvoiceDate: body.supplierInvoiceDate ? new Date(`${body.supplierInvoiceDate}T00:00:00.000Z`) : null,
+          customerInvoiceDate: body.customerInvoiceDate ? new Date(`${body.customerInvoiceDate}T00:00:00.000Z`) : null,
           driverId,
           status: 'submitted',
           billDate: new Date(`${body.billDate}T00:00:00.000Z`),
@@ -993,6 +1058,9 @@ operationsRouter.patch('/bills/:id', requireAuth, requireTenant, async (req, res
     const data = {
       ...body,
       ...(body.billDate ? { billDate: new Date(`${body.billDate}T00:00:00.000Z`) } : {}),
+      ...(body.entryDate !== undefined ? { entryDate: body.entryDate ? new Date(`${body.entryDate}T00:00:00.000Z`) : null } : {}),
+      ...(body.supplierInvoiceDate !== undefined ? { supplierInvoiceDate: body.supplierInvoiceDate ? new Date(`${body.supplierInvoiceDate}T00:00:00.000Z`) : null } : {}),
+      ...(body.customerInvoiceDate !== undefined ? { customerInvoiceDate: body.customerInvoiceDate ? new Date(`${body.customerInvoiceDate}T00:00:00.000Z`) : null } : {}),
       ...(isDriverOwner ? { status: 'submitted', rejectionReason: null } : {}),
     };
     const updated = await prisma.$transaction(async (tx) => {
@@ -1616,5 +1684,110 @@ operationsRouter.get('/profile/avatar', requireAuth, async (req, res, next) => {
       }
     }
     res.status(404).end();
+  } catch (error) { next(error); }
+});
+const jobBillExportQuery = z.object({
+  from: dateOnly.optional(),
+  to: dateOnly.optional(),
+  driverId: z.string().min(1).max(64).optional(),
+  jobId: z.string().min(1).max(64).optional(),
+  status: z.enum(['submitted', 'approved', 'rejected']).optional(),
+  /** Same values as the page's category filter: a bill type, or with_doc / no_doc. */
+  billType: z.string().min(1).max(32).optional(),
+  q: z.string().trim().max(120).optional(),
+});
+
+const ACCOUNTING_FMT = '_("$"* #,##0.00_);_("$"* (#,##0.00);_("$"* "-"??_);_(@_)';
+
+/** Job Bills as a real .xlsx in the manual workbook layout (docs/Dulan.xlsx). Tenant-scoped, staff only. */
+operationsRouter.get('/bills/export.xlsx', requireAuth, requireTenant, requireAbility('dispatch'), async (req, res, next) => {
+  try {
+    if (req.principal!.veloceRole === 'driver') throw new AppError(403, 'FORBIDDEN', 'auth.forbidden');
+    const companyId = req.tenant!.companyId;
+    const query = jobBillExportQuery.parse(req.query);
+    const where: Prisma.BillReceiptWhereInput = {
+      companyId,
+      receiptCategory: 'job',
+      ...(query.driverId ? { driverId: query.driverId } : {}),
+      ...(query.jobId ? { jobId: query.jobId } : {}),
+      ...(query.status ? { status: query.status } : {}),
+      ...(query.billType === 'with_doc' ? { filePath: { not: null } } : query.billType === 'no_doc' ? { filePath: null } : query.billType ? { billType: query.billType } : {}),
+      ...(query.from || query.to
+        ? { billDate: { ...(query.from ? { gte: new Date(`${query.from}T00:00:00.000Z`) } : {}), ...(query.to ? { lte: new Date(`${query.to}T00:00:00.000Z`) } : {}) } }
+        : {}),
+      ...(query.q
+        ? { OR: ['vendor', 'billNumber', 'supplierName', 'customerName', 'workPlace', 'jobNumberRef', 'productComment', 'supplierInvoiceNumber', 'customerInvoiceNumber', 'notes']
+            .map((field) => ({ [field]: { contains: query.q } })) }
+        : {}),
+    };
+    const bills = await prisma.billReceipt.findMany({ where, orderBy: [{ billDate: 'asc' }, { createdAt: 'asc' }], take: 50_000 });
+    const vehicleIds = [...new Set(bills.map((bill) => bill.vehicleId).filter((value): value is string => Boolean(value)))];
+    const jobIds = [...new Set(bills.map((bill) => bill.jobId).filter((value): value is string => Boolean(value)))];
+    const [vehicles, jobs] = await Promise.all([
+      prisma.truck.findMany({ where: { companyId, id: { in: vehicleIds } }, select: { id: true, plate: true, unitNumber: true } }),
+      prisma.job.findMany({ where: { companyId, id: { in: jobIds } }, select: { id: true, jobNumber: true } }),
+    ]);
+    const vehicleMap = new Map(vehicles.map((vehicle) => [vehicle.id, vehicle]));
+    const jobMap = new Map(jobs.map((job) => [job.id, job]));
+
+    const workbook = new ExcelJS.Workbook();
+    workbook.creator = 'DP FleetCore';
+    workbook.created = new Date();
+    const sheet = workbook.addWorksheet('Job Bills', { views: [{ state: 'frozen', ySplit: 1 }] });
+    sheet.columns = JOB_BILL_COLUMNS.map((column) => ({ header: column.header, key: column.key, width: column.width }));
+    const colIndex = (key: string) => JOB_BILL_COLUMNS.findIndex((column) => column.key === key) + 1;
+    const letter = (key: string) => sheet.getColumn(colIndex(key)).letter;
+
+    for (const bill of bills) {
+      const vehicle = bill.vehicleId ? vehicleMap.get(bill.vehicleId) : undefined;
+      const row = jobBillRow({
+        ...bill,
+        jobNumber: bill.jobId ? jobMap.get(bill.jobId)?.jobNumber ?? null : null,
+        truckPlate: vehicle?.plate ?? null,
+        truckUnit: vehicle?.unitNumber ?? null,
+      });
+      const excelRow = sheet.addRow({});
+      const r = excelRow.number;
+      for (const column of JOB_BILL_COLUMNS) {
+        const value = row[column.key];
+        const cell = excelRow.getCell(column.key);
+        if (column.kind === 'date') {
+          cell.value = typeof value === 'string' ? new Date(`${value}T00:00:00.000Z`) : null;
+          cell.numFmt = 'yyyy-mm-dd;@';
+        } else if (column.kind === 'money') {
+          cell.value = typeof value === 'number' ? value : null;
+          cell.numFmt = ACCOUNTING_FMT;
+        } else if (column.kind === 'number') {
+          cell.value = typeof value === 'number' ? value : null;
+        } else if (column.key === 'billNumber' && typeof value === 'string' && /^[1-9]\d{0,14}$/.test(value)) {
+          cell.value = Number(value); // the workbook stores bill numbers as numbers
+          cell.numFmt = '0';
+        } else {
+          cell.value = value ?? null;
+        }
+      }
+      // Keep the workbook's live formulas: Total = Heures/voyages × Taux/H; TOTAL falls back to Total.
+      if (row.lineTotal !== null) {
+        excelRow.getCell('lineTotal').value = { formula: `${letter('quantity')}${r}*${letter('rate')}${r}`, result: row.lineTotal as number };
+      }
+      if (bill.amount === null && row.lineTotal !== null) {
+        excelRow.getCell('invoiceTotal').value = { formula: `${letter('lineTotal')}${r}`, result: row.lineTotal as number };
+      }
+    }
+
+    const header = sheet.getRow(1);
+    header.font = { bold: true };
+    header.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFD9EAD3' } };
+    header.alignment = { vertical: 'middle', horizontal: 'center', wrapText: true };
+    header.height = 30;
+    sheet.autoFilter = { from: { row: 1, column: 1 }, to: { row: Math.max(1, sheet.rowCount), column: JOB_BILL_COLUMNS.length } };
+
+    const buffer = await workbook.xlsx.writeBuffer();
+    const range = [query.from, query.to].filter(Boolean).join('_to_');
+    const filename = `${req.tenant!.companySlug}-job-bills${range ? `-${range}` : ''}.xlsx`.replace(/[^\w.-]+/g, '-');
+    res.setHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
+    res.setHeader('Content-Disposition', `attachment; filename="${filename}"`);
+    res.setHeader('Cache-Control', 'no-store');
+    res.send(Buffer.from(buffer));
   } catch (error) { next(error); }
 });

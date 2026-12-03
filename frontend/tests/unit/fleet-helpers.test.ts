@@ -1,0 +1,36 @@
+/**
+ * Fleet helpers: a truck's saved fuel card must prefill the gas-bill form faithfully,
+ * and partner ownership must map to the right row colour (Abdul red, Elie purple).
+ */
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { ownershipTone, parseFuelCardHint } from '../../src/features/fleet/fleetHelpers.ts';
+
+test('fuel card hints split into the form card type + number', () => {
+  assert.deepEqual(parseFuelCardHint('PETRO #00056'), { cardType: 'PETRO', cardNumber: '00056' });
+  assert.deepEqual(parseFuelCardHint('AMEX (92055)'), { cardType: 'AMEX', cardNumber: '92055' });
+  assert.deepEqual(parseFuelCardHint('VISA (1319)'), { cardType: 'VISA', cardNumber: '1319' });
+  assert.deepEqual(parseFuelCardHint('PETRO'), { cardType: 'PETRO', cardNumber: '' });
+  assert.deepEqual(parseFuelCardHint('SuperPass 1234'), { cardType: 'SuperPass', cardNumber: '1234' });
+  assert.deepEqual(parseFuelCardHint('TD VISA 4455'), { cardType: 'TD VISA', cardNumber: '4455' });
+});
+
+test('a truck with several cards keeps the other cards in the number field', () => {
+  assert.deepEqual(parseFuelCardHint('VISA (3143) / AMEX 069'), { cardType: 'VISA', cardNumber: '3143 / AMEX 069' });
+});
+
+test('unknown or empty hints', () => {
+  assert.equal(parseFuelCardHint(''), null);
+  assert.equal(parseFuelCardHint(null), null);
+  assert.deepEqual(parseFuelCardHint('Shell 7788'), { cardType: 'Other', cardNumber: 'Shell 7788' });
+});
+
+test('ownership colour follows the partner name, tolerant of case and accents', () => {
+  assert.equal(ownershipTone({ ownershipType: 'PARTNER', businessPartnerName: 'Abdul' }), 'abdul');
+  assert.equal(ownershipTone({ ownershipType: 'PARTNER', businessPartnerName: ' abdul ' }), 'abdul');
+  assert.equal(ownershipTone({ ownershipType: 'PARTNER', businessPartnerName: 'Élie' }), 'elie');
+  assert.equal(ownershipTone({ ownershipType: 'PARTNER', businessPartnerName: 'Transport Elie Inc.' }), 'elie');
+  assert.equal(ownershipTone({ ownershipType: 'PARTNER', businessPartnerName: 'Someone else' }), 'partner');
+  assert.equal(ownershipTone({ ownershipType: 'COMPANY', businessPartnerName: 'Abdul' }), 'company');
+  assert.equal(ownershipTone({ ownershipType: 'PARTNER', businessPartnerName: 'Abdulla' }), 'partner');
+});

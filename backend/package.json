@@ -20,6 +20,7 @@
     "db:migrate": "prisma migrate dev",
     "db:deploy": "prisma migrate deploy",
     "db:seed": "tsx prisma/seed.ts",
+    "import:fmj-fleet": "tsx scripts/import-fmj-fleet.ts",
     "check": "npm run typecheck && npm run test && npm run test:ocr && npm run check:sync"
   },
   "dependencies": {

@@ -23,6 +23,7 @@ export const SHARED_DOMAIN_FILES = [
   'money/decimal.ts',
   'money/billing.ts',
   'export/tabular.ts',
+  'export/jobBillsSheet.ts',
   'sms/text.ts',
   'sms/dictionaries.ts',
   'sms/extract.ts',

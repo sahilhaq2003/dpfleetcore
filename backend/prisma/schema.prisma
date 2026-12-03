@@ -598,6 +598,8 @@ model Truck {
   registrationExpiry DateTime?     @db.Date
   insuranceExpiry    DateTime?     @db.Date
   cardHint           String?       @db.VarChar(64)
+  ownershipType      String        @default("COMPANY") @db.VarChar(16)
+  businessPartnerName String?      @db.VarChar(120)
   equipmentTypeId    String        @db.Char(26)
   equipmentType      EquipmentType @relation(fields: [equipmentTypeId], references: [id])
   make               String?       @db.VarChar(64)
@@ -1674,6 +1676,18 @@ model BillReceipt {
   billNumber        String?  @db.VarChar(64)
   billDate          DateTime @db.Date
   vendor            String?  @db.VarChar(160)
+  entryDate         DateTime? @db.Date
+  supplierInvoiceDate DateTime? @db.Date
+  supplierInvoiceNumber String? @db.VarChar(64)
+  supplierName      String?  @db.VarChar(160)
+  customerName      String?  @db.VarChar(160)
+  workTime          String?  @db.VarChar(64)
+  workPlace         String?  @db.VarChar(500)
+  jobNumberRef      String?  @db.VarChar(64)
+  productComment    String?  @db.VarChar(255)
+  rate              Decimal? @db.Decimal(12, 2)
+  customerInvoiceNumber String? @db.VarChar(64)
+  customerInvoiceDate DateTime? @db.Date
   amount            Decimal? @db.Decimal(12, 2)
   quantityValue     Decimal? @db.Decimal(12, 3)
   quantityUnit      String?  @db.VarChar(24)

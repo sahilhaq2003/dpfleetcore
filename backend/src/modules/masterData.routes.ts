@@ -444,6 +444,13 @@ masterDataRouter.delete('/drivers/:id', requireAuth, requireTenant, requirePermi
 });
 
 // ── Trucks & Fleet Status ──────────────────────────────────────────────────
+/** A truck's default driver must be an active driver of the same company (never another tenant's). */
+async function assertTenantDriver(companyId: string, driverId: string | null | undefined): Promise<void> {
+  if (!driverId) return;
+  const driver = await prisma.driver.findFirst({ where: { id: driverId, companyId, active: true }, select: { id: true } });
+  if (!driver) throw new AppError(404, 'DRIVER_NOT_FOUND', 'driver.notFound');
+}
+
 const truckCreateSchema = z.object({
   unitNumber: z.string().min(1).max(32),
   plate: z.string().min(1).max(16),
@@ -451,6 +458,10 @@ const truckCreateSchema = z.object({
   make: z.string().max(64).nullable().optional(),
   model: z.string().max(64).nullable().optional(),
   year: z.coerce.number().int().min(1980).max(2040).nullable().optional(),
+  assignedDriverId: z.string().min(1).max(64).nullable().optional(),
+  cardHint: z.string().trim().max(64).nullable().optional(),
+  ownershipType: z.enum(['COMPANY', 'PARTNER']).default('COMPANY'),
+  businessPartnerName: z.string().trim().max(120).nullable().optional(),
   odometerKm: z.coerce.number().int().min(0).nullable().optional(),
   notes: z.string().max(2000).nullable().optional(),
 });
@@ -471,6 +482,8 @@ masterDataRouter.get('/trucks', requireAuth, requireTenant, async (req, res, nex
                 { plate: { contains: q } },
                 { make: { contains: q } },
                 { model: { contains: q } },
+                { businessPartnerName: { contains: q } },
+                { cardHint: { contains: q } },
               ],
             }
           : {}),
@@ -526,6 +539,10 @@ masterDataRouter.post('/trucks', requireAuth, requireTenant, requirePermission('
   try {
     const companyId = req.tenant!.companyId;
     const data = truckCreateSchema.parse(req.body);
+    if (data.ownershipType === 'PARTNER' && !data.businessPartnerName) {
+      throw new AppError(400, 'PARTNER_NAME_REQUIRED', 'truck.partnerNameRequired');
+    }
+    await assertTenantDriver(companyId, data.assignedDriverId);
     const created = await prisma.$transaction(async (tx) => {
       const t = await tx.truck.create({
         data: {
@@ -537,6 +554,10 @@ masterDataRouter.post('/trucks', requireAuth, requireTenant, requirePermission('
           make: data.make || null,
           model: data.model || null,
           year: data.year ?? null,
+          assignedDriverId: data.assignedDriverId ?? null,
+          cardHint: data.cardHint || null,
+          ownershipType: data.ownershipType,
+          businessPartnerName: data.ownershipType === 'PARTNER' ? data.businessPartnerName || null : null,
           odometerKm: data.odometerKm ?? null,
           notes: data.notes || null,
           status: TruckStatus.AVAILABLE,
@@ -568,6 +589,15 @@ masterDataRouter.patch('/trucks/:id', requireAuth, requireTenant, requirePermiss
     const prev = await prisma.truck.findFirst({ where: { id, companyId: req.tenant!.companyId } });
     if (!prev) throw new AppError(404, 'NOT_FOUND', 'truck.notFound');
     const data = truckCreateSchema.partial().extend({ active: z.boolean().optional() }).parse(req.body);
+    await assertTenantDriver(req.tenant!.companyId, data.assignedDriverId);
+    // Ownership after this update: a company truck never keeps a partner name; a partner truck needs one.
+    const nextOwnership = data.ownershipType ?? (prev.ownershipType === 'PARTNER' ? 'PARTNER' : 'COMPANY');
+    const nextPartnerName = nextOwnership === 'COMPANY'
+      ? null
+      : (data.businessPartnerName !== undefined ? data.businessPartnerName || null : prev.businessPartnerName);
+    if (nextOwnership === 'PARTNER' && !nextPartnerName) {
+      throw new AppError(400, 'PARTNER_NAME_REQUIRED', 'truck.partnerNameRequired');
+    }
     const updated = await prisma.truck.update({
       where: { id },
       data: {
@@ -577,6 +607,10 @@ masterDataRouter.patch('/trucks/:id', requireAuth, requireTenant, requirePermiss
         ...(data.make !== undefined ? { make: data.make } : {}),
         ...(data.model !== undefined ? { model: data.model } : {}),
         ...(data.year !== undefined ? { year: data.year } : {}),
+        ...(data.assignedDriverId !== undefined ? { assignedDriverId: data.assignedDriverId } : {}),
+        ...(data.cardHint !== undefined ? { cardHint: data.cardHint || null } : {}),
+        ownershipType: nextOwnership,
+        businessPartnerName: nextPartnerName,
         ...(data.odometerKm !== undefined ? { odometerKm: data.odometerKm } : {}),
         ...(data.notes !== undefined ? { notes: data.notes } : {}),
         ...(data.active !== undefined ? { active: data.active } : {}),
