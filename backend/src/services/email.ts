@@ -451,8 +451,8 @@ export async function sendJobAssignedEmail(opts: {
     instructions: string | null;
     googleMapsUrl: string | null;
   };
+  /** Sent exactly as the client wrote it — never the translation. */
   clientMessage: string | null;
-  clientMessageTranslated: string | null;
 }): Promise<boolean> {
   const fr = opts.locale === 'fr';
   const j = opts.job;
@@ -476,7 +476,6 @@ export async function sendJobAssignedEmail(opts: {
       <div style="font-size:12px;font-weight:700;color:#64748B;text-transform:uppercase;letter-spacing:0.06em;margin:20px 0 6px">${escapeHtml(label)}</div>
       <div style="white-space:pre-wrap;word-break:break-word;font-family:'SFMono-Regular',Consolas,Menlo,monospace;font-size:13px;line-height:1.5;color:#0F172A;background:#FFFBEB;border:1px solid #FDE68A;border-radius:8px;padding:12px 14px">${escapeHtml(text)}</div>`;
   const message = opts.clientMessage?.trim();
-  const translated = opts.clientMessageTranslated?.trim();
   const html = wrapBrandedLayout({
     preheader: `${j.jobNumber} · ${j.serviceDate}${time ? ` ${time}` : ''}${j.location ? ` · ${j.location}` : ''}`,
     badge: opts.reassigned ? (fr ? 'Travail réassigné' : 'Job Reassigned') : (fr ? 'Nouveau travail' : 'New Job'),
@@ -488,7 +487,6 @@ export async function sendJobAssignedEmail(opts: {
         : `<strong>${escapeHtml(opts.companyName)}</strong> has assigned you the following job.`}</p>
       <table role="presentation" cellspacing="0" cellpadding="0" style="width:100%;border-top:1px solid #E2E8F0;margin:8px 0 0">${rowsHtml}</table>
       ${message ? messageBlock(fr ? 'Message du client (original)' : 'Client message (original)', message) : ''}
-      ${message && translated && translated !== message ? messageBlock(fr ? 'Traduction' : 'Translation', translated) : ''}
       ${j.googleMapsUrl ? `<p style="margin:16px 0 0"><a href="${escapeHtml(j.googleMapsUrl)}" style="color:#2563EB;font-weight:600">${fr ? 'Ouvrir dans Google Maps' : 'Open in Google Maps'}</a></p>` : ''}
     `,
     ctaLabel: fr ? 'Ouvrir l’app chauffeur' : 'Open the Driver App',
@@ -500,7 +498,6 @@ export async function sendJobAssignedEmail(opts: {
     '',
     ...shown.map(([label, value]) => `${label}: ${value}`),
     ...(message ? ['', fr ? 'Message du client (original) :' : 'Client message (original):', message] : []),
-    ...(message && translated && translated !== message ? ['', fr ? 'Traduction :' : 'Translation:', translated] : []),
     '',
     `${env.APP_URL.replace(/\/$/, '')}/login`,
   ].join('\n');

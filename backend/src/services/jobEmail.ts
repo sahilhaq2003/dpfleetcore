@@ -51,7 +51,6 @@ export async function emailJobToDriver(companyId: string, jobId: string, opts: {
       googleMapsUrl: job.googleMapsUrl,
     },
     clientMessage: job.originalSms,
-    clientMessageTranslated: job.sourceMessageTranslated,
   });
   return sent ? { sent: true, to } : { sent: false, reason: 'SEND_FAILED', to };
 }

@@ -86,7 +86,6 @@ interface DriverJob {
   instructions: string | null;
   /** The client's dispatch message as pasted by dispatch (verbatim) and its translation, if any. */
   originalSms?: string | null;
-  sourceMessageTranslated?: string | null;
   travelHours: string | null;
   workHours: string | null;
   assignedVehicle?: { id: string; unitNumber: string; plate: string } | null;
@@ -1362,12 +1361,6 @@ export function DriverPwaPage({ standalone = false }: { standalone?: boolean }) 
                         </summary>
                         <div className="space-y-2 px-3 pb-3">
                           <pre className="max-h-48 overflow-y-auto whitespace-pre-wrap break-words rounded-lg border border-blue-100 bg-white p-2.5 font-sans text-[12px] leading-relaxed text-zinc-800">{job.originalSms}</pre>
-                          {job.sourceMessageTranslated?.trim() && job.sourceMessageTranslated.trim() !== job.originalSms.trim() && (
-                            <div>
-                              <div className="mb-1 text-[10px] font-bold uppercase tracking-wide text-blue-800">{isFr ? 'Traduction' : 'Translation'}</div>
-                              <pre className="max-h-48 overflow-y-auto whitespace-pre-wrap break-words rounded-lg border border-blue-100 bg-white p-2.5 font-sans text-[12px] leading-relaxed text-zinc-700">{job.sourceMessageTranslated}</pre>
-                            </div>
-                          )}
                         </div>
                       </details>
                     )}
