@@ -43,6 +43,20 @@ export function errorHandler(err: unknown, req: Request, res: Response, _next: N
     return;
   }
 
+  // Unique constraint (e.g. two trucks with the same plate): a conflict, not a server crash.
+  if (typeof err === 'object' && err !== null && (err as { code?: unknown }).code === 'P2002') {
+    const target = (err as { meta?: { target?: unknown } }).meta?.target;
+    res.status(409).json({
+      error: {
+        code: 'DUPLICATE',
+        messageKey: 'error.duplicate',
+        details: { fields: Array.isArray(target) ? target : typeof target === 'string' ? [target] : [] },
+        correlationId,
+      },
+    });
+    return;
+  }
+
   req.log?.error({ err }, 'unhandled request error');
   res.status(500).json({
     error: {

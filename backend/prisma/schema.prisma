@@ -598,6 +598,8 @@ model Truck {
   registrationExpiry DateTime?     @db.Date
   insuranceExpiry    DateTime?     @db.Date
   cardHint           String?       @db.VarChar(64)
+  /// Vehicle Identification Number ("No de série"), 17 chars, unique per company.
+  vin                String?       @db.VarChar(17)
   ownershipType      String        @default("COMPANY") @db.VarChar(16)
   businessPartnerName String?      @db.VarChar(120)
   equipmentTypeId    String        @db.Char(26)
@@ -625,6 +627,7 @@ model Truck {
 
   @@unique([companyId, unitNumber])
   @@unique([companyId, plate])
+  @@unique([companyId, vin])
   @@index([companyId, status])
   @@map("trucks")
 }

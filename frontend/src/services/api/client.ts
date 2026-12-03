@@ -1,6 +1,6 @@
 import { useAuthStore, type AuthUser } from '../../stores/authStore.ts';
 
-const API_BASE =
+export const API_BASE =
   (import.meta.env.VITE_API_BASE_URL as string | undefined) ||
   (import.meta.env.VITE_API_URL as string | undefined) ||
   '';
@@ -18,12 +18,14 @@ export class ApiClientError extends Error {
   readonly status: number;
   readonly code: string;
   readonly messageKey: string;
+  readonly details: unknown;
 
-  constructor(status: number, code: string, messageKey: string) {
+  constructor(status: number, code: string, messageKey: string, details: unknown = null) {
     super(messageKey);
     this.status = status;
     this.code = code;
     this.messageKey = messageKey;
+    this.details = details;
   }
 }
 
@@ -108,7 +110,7 @@ export async function apiFetch<T>(
     const data = (await res.json().catch(() => null)) as T | ApiErrorPayload | null;
     if (!res.ok) {
       const err = (data as ApiErrorPayload | null)?.error;
-      throw new ApiClientError(res.status, err?.code ?? 'HTTP_ERROR', err?.messageKey ?? `HTTP ${res.status}`);
+      throw new ApiClientError(res.status, err?.code ?? 'HTTP_ERROR', err?.messageKey ?? `HTTP ${res.status}`, err?.details ?? null);
     }
     return data as T;
   } finally {

@@ -34,8 +34,9 @@ officeRouter.get('/documents', requireAuth, requireTenant, async (req, res, next
   try {
     const companyId = req.tenant!.companyId;
     const isOffice = req.principal!.permissions.has('documents.read.all');
+    const truckFilter = typeof req.query.truckId === 'string' && req.query.truckId ? { truckId: req.query.truckId } : {};
     const items = await prisma.document.findMany({
-      where: isOffice ? { companyId } : { companyId, uploadedById: req.principal!.userId },
+      where: isOffice ? { companyId, ...truckFilter } : { companyId, uploadedById: req.principal!.userId, ...truckFilter },
       include: { extractions: { orderBy: { createdAt: 'desc' }, take: 1 } },
       orderBy: { uploadedAt: 'desc' },
       take: 100,
@@ -98,7 +99,8 @@ officeRouter.post('/documents', requireAuth, requireTenant, upload.single('file'
           sizeBytes: file.size,
           sha256,
           documentType,
-          status: 'REVIEW_REQUIRED',
+          // Truck papers (registration, insurance…) are records to keep, not tickets for OCR review.
+          status: documentType.startsWith('TRUCK_') ? 'UPLOADED' : 'REVIEW_REQUIRED',
           malwareScan: 'NOT_CONFIGURED',
           uploadedById: req.principal!.userId,
           assignmentId,

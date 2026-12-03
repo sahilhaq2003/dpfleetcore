@@ -22,6 +22,7 @@
  */
 import { Prisma, PrismaClient, RoleKey, TruckStatus } from '@prisma/client';
 import { ulid } from 'ulid';
+import { isVinFormatValid, vinCheckDigitOk, vinModelYear } from '../src/domain/fleet/vin.ts';
 
 try { process.loadEnvFile(); } catch { /* environment may already be configured */ }
 
@@ -33,6 +34,46 @@ type FleetRow = {
   year: number; make: string; model: string; plate: string; unit: string;
   driver?: string; card?: string; partner?: 'Abdul' | 'Elie';
 };
+
+/**
+ * VIN ("NO. DE SERIE") per unit, from FMJ's registration sheet. That sheet's NUMBER column is not
+ * always the unit number, so each VIN was matched by the "(ABDUL nn)" label, by the sheet number
+ * where year + model also agree, or by a unique year + make/model in this fleet. Every VIN passes
+ * the format + check-digit test and its model year (10th character) equals the truck's year.
+ */
+const VINS: Record<string, string> = {
+  '#02': '1NKZLP0XXMJ970618', // sheet 2  · 2021 KW T880
+  '#03': '1NKZL40X6MJ972493', // sheet 3  · 2021 KW T880
+  '#04': '1NKZL40X1MJ972496', // sheet 4  · 2021 KW T880
+  '#07': '1FVHG3DV3LHLP3209', // sheet 7  · 2020 Freightliner
+  '#24': '1NKZL40X3NJ988460', // sheet 12 · "KW T880 (ABDUL 24)"
+  '#25': '1NKZL40X7NJ988459', // sheet 13 · "(ABDUL 25)" — sheet reads "INKZL…": letter I corrected to 1 (check digit confirms)
+  '#27': '3BKDL40X6NF989384', // sheet 17 · "KW T800 (ABDUL 27)"
+  '#30': '1NKZL40X1PJ998925', // sheet 18 · "KW T880 (ABDUL 30)"
+  '#33': '3BKDL40X3NF988497', // sheet 14 · "KW T800 (ABDUL)" — the remaining 2022 Abdul truck
+  '#10': '1NPTLP0X3KD668597', // sheet 9  · 2019 Peterbilt "367" — the other 2019 Peterbilt (#12) is the "567 - SEMI"
+  '#12': '1XPCD40X3KD276009', // sheet 10 · 2019 Peterbilt 567 - SEMI
+  '#17': '5KKHBPDV7PLUB7503', // sheet 21 · 2023 Western Star 47XSB
+  '#55': '5KKHBWFM7PLNR4815', // sheet 19 · 2023 Western Star X49
+  '#34': '5KKHBPDV4RLVD1574', // sheet 33 · 2024 Western Star 47X
+  '#32': '2NKBL50X9CM954410', // sheet 34 · 2012 Kenworth T440
+  '#35': '1XKWD40X0LR957445', // sheet 39 · 2020 Kenworth W900L
+  '#41': '1NKZLP0X7KJ959833', // sheet 42 · 2019 Kenworth T880
+  '#42': '3BJHBPDV6TDWT5196', // sheet 44 · 2026 Western Star 47X
+  '#49': '1NKZL40X5PJ953129', // sheet 45 · 2023 Kenworth T880 (the other 2023 T880 is "ABDUL 30")
+  '#14': '5KKHBWDV3TLWF5238', // sheet 46 · 2026 Western Star 49X
+};
+
+/** Not imported: the VIN could not be read/validated or could not be tied to one truck. */
+const VINS_ON_HOLD: string[] = [
+  '#06 (2018 KW T880): sheet 5 "1NKLP0X6JJ992353" has 16 characters',
+  '#207 (2012 Volvo VN): sheet 11 "4V4NC9EHCN561090" has 16 characters',
+  '#08 (2020 Freightliner): sheet 8 "1FVHG3DV3LHLP3203" fails the check digit (9th char should be 2)',
+  '#48 (2016 Peterbilt 567): sheet 43 "1NPCLP0Z2GD305747" fails the check digit (9th char should be 0)',
+  '#31 / #46 (2024 Western Star 49X): sheet 31 "5KKHBPFMLUY5815" has 15 characters; sheet 38 "5KKHBWDV4RPVH2869" is valid but which truck?',
+  '#09 / #37 / #39 (2021 KW T800): only two VINs on the sheet (40: 1NKDL40X3MR974889, 41: 1NKDL40X1MR974888) for three trucks',
+  'Not in the fleet list: sheet 15/16 VITALI (2022), trailers 20/22/35/36, 24 Dodge Ram, 25 Mercedes, 32 Range Rover',
+];
 
 const fleet: FleetRow[] = [
   { year: 2021, make: 'Kenworth', model: 'T800', plate: 'L906824', unit: '#09', driver: 'Sylvie', card: 'PETRO #00056' },
@@ -85,6 +126,10 @@ const DATA_NOTES: Record<string, string> = {
   '#48': 'Workbook bills this plate mostly as "DRIVER - CHRISTIAN OUIMET" (Daniel Labrosse 2×).',
   '#04': 'Driver "Rodose"; workbook supplier is "9400-5063 QUEBEC INC (ROSE)" — spelling to confirm.',
   '#12': 'Model written "567 - Semi".',
+  '#10 VIN': 'Registration sheet says Peterbilt "367"; the fleet list says 567.',
+  '#27 VIN': 'VIN 3BKDL… is a Kenworth T800; the fleet list says T880.',
+  '#33 VIN': 'VIN 3BKDL… is a Kenworth T800; the fleet list says T880.',
+  '#30 VIN': 'Registration sheet labels this truck "ABDUL 30"; the fleet list says Elie owns #30.',
 };
 
 const norm = (s: string) => s.normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase().replace(/[.\s]+/g, ' ').trim();
@@ -140,6 +185,15 @@ async function main() {
   ]);
   if (!equipmentType) throw new Error(`Equipment type ${NEW_TRUCK_EQUIPMENT_CODE} is missing. Run the core seed first.`);
 
+  // VINs must be valid, belong to a listed unit, and match the truck's model year.
+  for (const [unit, vin] of Object.entries(VINS)) {
+    const row = fleet.find((f) => f.unit === unit);
+    if (!row) throw new Error(`VIN for unknown unit ${unit}.`);
+    if (!isVinFormatValid(vin) || !vinCheckDigitOk(vin)) throw new Error(`VIN ${vin} (${unit}) is not valid.`);
+    if (vinModelYear(vin, 2027) !== row.year) throw new Error(`VIN ${vin} model year ${vinModelYear(vin, 2027)} ≠ ${unit} year ${row.year}.`);
+  }
+  if (new Set(Object.values(VINS)).size !== Object.keys(VINS).length) throw new Error('The same VIN is listed for two units.');
+
   // Duplicate checks inside the list itself.
   const seenPlates = new Map<string, string>();
   const seenUnits = new Map<string, string>();
@@ -174,6 +228,11 @@ async function main() {
     if (!byPlate && byUnit) {
       return { row, action: 'conflict', changes: [], driver, suggestion, conflict: `unit ${row.unit} already exists with plate ${byUnit.plate}` };
     }
+    const vin = VINS[row.unit] ?? null;
+    const byVin = vin ? trucks.find((t) => t.vin === vin) : undefined;
+    if (byVin && byVin.id !== byPlate?.id) {
+      return { row, action: 'conflict', changes: [], driver, suggestion, conflict: `VIN ${vin} is already on truck ${byVin.unitNumber} (${byVin.plate})` };
+    }
     const existing = byPlate;
     if (!existing) return { row, action: 'create', changes: ['new truck'], driver, suggestion };
 
@@ -181,6 +240,7 @@ async function main() {
     const desired: Record<string, unknown> = {
       unitNumber: row.unit, plate: row.plate, year: row.year, make: row.make, model: row.model || null,
       cardHint: row.card ?? null, ownershipType: row.partner ? 'PARTNER' : 'COMPANY', businessPartnerName: row.partner ?? null,
+      ...(vin ? { vin } : {}), // never clear a VIN someone entered by hand
       ...(desiredDriverId !== undefined ? { assignedDriverId: desiredDriverId } : {}),
     };
     const changes = Object.entries(desired)
@@ -196,6 +256,7 @@ async function main() {
     plate: p.row.plate,
     truck: `${p.row.year} ${p.row.make} ${p.row.model}`.trim(),
     owner: p.row.partner ?? 'Owner',
+    vin: VINS[p.row.unit] ?? '(on hold)',
     card: p.row.card ?? '',
     driver: p.row.driver ?? '',
     driverLink: typeof p.driver === 'object' ? `existing: ${p.driver.name}` : p.driver === 'create' ? 'will create' : p.driver === 'unmatched' ? 'NOT LINKED' : '—',
@@ -217,6 +278,8 @@ async function main() {
     console.log(`\nDrivers without an exact match${createMissingDrivers ? ' (will be created)' : ' (left unlinked; pass --create-missing-drivers to create them)'}:`);
     for (const p of unmatched) console.log(`  ${p.row.unit} "${p.row.driver}"${p.suggestion ? ` — ${p.suggestion}` : ''}`);
   }
+  console.log('\nVINs NOT imported (fix in the Fleet screen or send the original sheet):');
+  for (const line of VINS_ON_HOLD) console.log(`  ${line}`);
   console.log('\nValues to confirm with FMJ (imported as written):');
   for (const [unit, note] of Object.entries(DATA_NOTES)) if (note) console.log(`  ${unit}: ${note}`);
   console.log(`\nNew trucks get equipment type ${NEW_TRUCK_EQUIPMENT_CODE} (editable); existing trucks keep theirs and keep their status.`);
@@ -249,6 +312,7 @@ async function main() {
       const data = {
         unitNumber: p.row.unit, plate: p.row.plate, year: p.row.year, make: p.row.make, model: p.row.model || null,
         cardHint: p.row.card ?? null, ownershipType: p.row.partner ? 'PARTNER' : 'COMPANY', businessPartnerName: p.row.partner ?? null,
+        ...(VINS[p.row.unit] ? { vin: VINS[p.row.unit] } : {}),
         ...(driverId !== undefined ? { assignedDriverId: driverId } : {}),
       } satisfies Prisma.TruckUncheckedUpdateInput;
 

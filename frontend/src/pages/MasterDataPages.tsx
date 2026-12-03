@@ -5,6 +5,9 @@ import { apiFetch } from '../services/api/client.ts';
 import { useAuthStore } from '../stores/authStore.ts';
 import { StatusBadge } from '../components/ui/StatusBadge.tsx';
 import { OWNERSHIP_BADGE_CLASS, OWNERSHIP_ROW_CLASS, ownershipTone } from '../features/fleet/fleetHelpers.ts';
+import { TruckDocuments, uploadTruckDocument, type PendingTruckDocument } from '../features/fleet/TruckDocuments.tsx';
+import { normalizeVin, vinIssues, vinModelYear } from '../shared/fleet/vin.ts';
+import { ApiClientError } from '../services/api/client.ts';
 import {
   CollapsibleFormPanel,
   ConfirmDeleteModal,
@@ -42,6 +45,10 @@ export function TrucksPage() {
       cardHint: string | null;
       ownershipType: 'COMPANY' | 'PARTNER';
       businessPartnerName: string | null;
+      vin: string | null;
+      registrationExpiry: string | null;
+      insuranceExpiry: string | null;
+      documentCount?: number;
       status: string;
       equipmentType: { labelFr: string; labelEn: string };
     }>
@@ -65,6 +72,12 @@ export function TrucksPage() {
   const [cardHint, setCardHint] = useState('');
   const [ownershipType, setOwnershipType] = useState<'COMPANY' | 'PARTNER'>('COMPANY');
   const [businessPartnerName, setBusinessPartnerName] = useState('');
+  const [vin, setVin] = useState('');
+  const [registrationExpiry, setRegistrationExpiry] = useState('');
+  const [insuranceExpiry, setInsuranceExpiry] = useState('');
+  const [pendingDocs, setPendingDocs] = useState<PendingTruckDocument[]>([]);
+  const [formError, setFormError] = useState('');
+  const [saving, setSaving] = useState(false);
 
   async function load() {
     if (!accessToken) return;
@@ -93,6 +106,11 @@ export function TrucksPage() {
     setCardHint('');
     setOwnershipType('COMPANY');
     setBusinessPartnerName('');
+    setVin('');
+    setRegistrationExpiry('');
+    setInsuranceExpiry('');
+    setPendingDocs([]);
+    setFormError('');
     setFormOpen((v) => !v);
   }
 
@@ -109,12 +127,23 @@ export function TrucksPage() {
     setCardHint(t.cardHint ?? '');
     setOwnershipType(t.ownershipType ?? 'COMPANY');
     setBusinessPartnerName(t.businessPartnerName ?? '');
+    setVin(t.vin ?? '');
+    setRegistrationExpiry(t.registrationExpiry?.slice(0, 10) ?? '');
+    setInsuranceExpiry(t.insuranceExpiry?.slice(0, 10) ?? '');
+    setPendingDocs([]);
+    setFormError('');
     setFormOpen(true);
   }
 
   async function createTruck(e: FormEvent) {
     e.preventDefault();
-    if (!accessToken) return;
+    if (!accessToken || saving) return;
+    setFormError('');
+    const cleanVin = normalizeVin(vin);
+    if (cleanVin && vinIssues(cleanVin).some((issue) => issue !== 'checkDigit')) {
+      setFormError(isFr ? 'Le NIV (no de série) doit avoir 17 caractères, sans I, O ni Q.' : 'The VIN (serial number) must be 17 characters, without I, O or Q.');
+      return;
+    }
     const payload = {
       unitNumber,
       plate,
@@ -126,26 +155,50 @@ export function TrucksPage() {
       cardHint: cardHint.trim() || null,
       ownershipType,
       businessPartnerName: ownershipType === 'PARTNER' ? businessPartnerName.trim() || null : null,
+      vin: cleanVin || null,
+      registrationExpiry: registrationExpiry || null,
+      insuranceExpiry: insuranceExpiry || null,
     };
-    if (editTruckId) {
-      await apiFetch(`/api/v1/trucks/${editTruckId}`, {
-        method: 'PATCH',
-        token: accessToken,
-        body: JSON.stringify(payload),
-      });
-    } else {
-      await apiFetch('/api/v1/trucks', {
-        method: 'POST',
-        token: accessToken,
-        body: JSON.stringify(payload),
-      });
+    setSaving(true);
+    try {
+      let truckId = editTruckId;
+      if (editTruckId) {
+        await apiFetch(`/api/v1/trucks/${editTruckId}`, { method: 'PATCH', token: accessToken, body: JSON.stringify(payload) });
+      } else {
+        const created = await apiFetch<{ id: string }>('/api/v1/trucks', { method: 'POST', token: accessToken, body: JSON.stringify(payload) });
+        truckId = created.id;
+      }
+      // Documents chosen before the truck existed are attached now.
+      const failed: string[] = [];
+      for (const doc of pendingDocs) {
+        try { await uploadTruckDocument(accessToken, truckId!, doc.documentType, doc.file); } catch { failed.push(doc.file.name); }
+      }
+      setPendingDocs([]);
+      if (failed.length) {
+        setEditTruckId(truckId);
+        setFormError(isFr ? `Véhicule enregistré, mais ces fichiers n’ont pas été envoyés : ${failed.join(', ')}` : `Vehicle saved, but these files did not upload: ${failed.join(', ')}`);
+        await load();
+        return;
+      }
+      setEditTruckId(null);
+      setUnitNumber('');
+      setPlate('');
+      setModel('');
+      setVin('');
+      setFormOpen(false);
+      await load();
+    } catch (err) {
+      if (err instanceof ApiClientError && err.code === 'TRUCK_DUPLICATE') {
+        const field = (err.details as { field?: string; unitNumber?: string } | null)?.field;
+        const other = (err.details as { unitNumber?: string } | null)?.unitNumber ?? '';
+        const label = field === 'vin' ? (isFr ? 'Ce NIV' : 'This VIN') : field === 'plate' ? (isFr ? 'Cette plaque' : 'This plate') : (isFr ? 'Ce numéro d’unité' : 'This unit number');
+        setFormError(isFr ? `${label} est déjà utilisé par le camion ${other}.` : `${label} is already used by truck ${other}.`);
+      } else {
+        setFormError(err instanceof Error ? err.message : isFr ? 'Échec de l’enregistrement.' : 'Save failed.');
+      }
+    } finally {
+      setSaving(false);
     }
-    setEditTruckId(null);
-    setUnitNumber('');
-    setPlate('');
-    setModel('');
-    setFormOpen(false);
-    await load();
   }
 
   async function confirmDeleteTruck() {
@@ -244,9 +297,58 @@ export function TrucksPage() {
             <label className={fieldLabel}>{isFr ? 'Carte carburant / SuperPass' : 'Fuel card / SuperPass'}</label>
             <input value={cardHint} onChange={(e) => setCardHint(e.target.value)} placeholder="PETRO #00164" className={fieldInput} />
           </div>
+          <div className="sm:col-span-2">
+            <label className={fieldLabel}>{isFr ? 'NIV / No de série (VIN)' : 'VIN / Serial number (No de série)'}</label>
+            <input
+              value={vin}
+              onChange={(e) => setVin(normalizeVin(e.target.value).slice(0, 17))}
+              placeholder="1NKZL40X6MJ972493"
+              maxLength={20}
+              spellCheck={false}
+              autoCapitalize="characters"
+              className={`${fieldInput} font-mono tracking-wide`}
+              aria-describedby="vin-help"
+            />
+            {(() => {
+              if (!vin) return <p id="vin-help" className="mt-1 text-[11px] text-[var(--text-muted)]">{isFr ? '17 caractères (sur l’immatriculation).' : '17 characters (on the registration).'}</p>;
+              const issues = vinIssues(vin);
+              const vinYear = issues.length === 0 ? vinModelYear(vin) : null;
+              const yearMismatch = vinYear !== null && year && Number(year) !== vinYear;
+              return (
+                <p id="vin-help" className={`mt-1 text-[11px] ${issues.length ? 'text-amber-600' : yearMismatch ? 'text-amber-600' : 'text-emerald-600'}`}>
+                  {issues.includes('length') || issues.includes('characters')
+                    ? (isFr ? `${vin.length}/17 caractères — pas de I, O ni Q.` : `${vin.length}/17 characters — no I, O or Q.`)
+                    : issues.includes('checkDigit')
+                      ? (isFr ? 'Chiffre de contrôle invalide — vérifiez le NIV sur l’immatriculation.' : 'Check digit does not match — double-check the VIN on the registration.')
+                      : yearMismatch
+                        ? (isFr ? `NIV valide (modèle ${vinYear}), mais l’année saisie est ${year}.` : `Valid VIN (model year ${vinYear}), but the year entered is ${year}.`)
+                        : (isFr ? `NIV valide · modèle ${vinYear}` : `Valid VIN · model year ${vinYear}`)}
+                </p>
+              );
+            })()}
+          </div>
+          <div>
+            <label className={fieldLabel}>{isFr ? 'Échéance immatriculation' : 'Registration expiry'}</label>
+            <input type="date" value={registrationExpiry} onChange={(e) => setRegistrationExpiry(e.target.value)} className={fieldInput} />
+          </div>
+          <div>
+            <label className={fieldLabel}>{isFr ? 'Échéance assurance' : 'Insurance expiry'}</label>
+            <input type="date" value={insuranceExpiry} onChange={(e) => setInsuranceExpiry(e.target.value)} className={fieldInput} />
+          </div>
+          {accessToken && (
+            <TruckDocuments
+              token={accessToken}
+              truckId={editTruckId}
+              isFr={isFr}
+              pending={pendingDocs}
+              onPendingChange={setPendingDocs}
+              onUploaded={() => void load()}
+            />
+          )}
+          {formError && <p className="sm:col-span-3 lg:col-span-6 text-xs text-red-600" role="alert">{formError}</p>}
           <div className="sm:col-span-3 lg:col-span-6 flex justify-end gap-2 pt-2 border-t border-[var(--border)]">
             <button type="button" onClick={() => setFormOpen(false)} className={secondaryBtn}>{isFr ? 'Annuler' : 'Cancel'}</button>
-            <button type="submit" className={primaryBtn}>{isFr ? 'Enregistrer véhicule' : 'Save Vehicle'}</button>
+            <button type="submit" disabled={saving} className={primaryBtn}>{saving ? (isFr ? 'Enregistrement…' : 'Saving…') : isFr ? 'Enregistrer véhicule' : 'Save Vehicle'}</button>
           </div>
         </form>
       </CollapsibleFormPanel>
@@ -288,6 +390,8 @@ export function TrucksPage() {
                 <th className="p-3 font-semibold">{isFr ? 'Propriétaire' : 'Owner'}</th>
                 <th className="p-3 font-semibold">{isFr ? 'Chauffeur habituel' : 'Default Driver'}</th>
                 <th className="p-3 font-semibold">{isFr ? 'Carte' : 'Fuel Card'}</th>
+                <th className="p-3 font-semibold">{isFr ? 'NIV (no de série)' : 'VIN'}</th>
+                <th className="p-3 font-semibold">{isFr ? 'Documents' : 'Documents'}</th>
                 <th className="p-3 font-semibold">{isFr ? 'Statut' : 'Status'}</th>
                 <th className="p-3 text-right font-semibold">Actions</th>
               </tr>
@@ -302,6 +406,25 @@ export function TrucksPage() {
                   <td className="p-3"><span className={`inline-flex rounded-full border px-2 py-0.5 font-semibold whitespace-nowrap ${OWNERSHIP_BADGE_CLASS[ownershipTone(t)]}`}>{t.ownershipType === 'PARTNER' ? t.businessPartnerName || (isFr ? 'Partenaire' : 'Partner') : (isFr ? 'Propriétaire' : 'Owner')}</span></td>
                   <td className="p-3 whitespace-nowrap">{t.assignedDriverId ? drivers.find((driver) => driver.id === t.assignedDriverId)?.fullName ?? (isFr ? 'Chauffeur inactif' : 'Inactive driver') : '—'}</td>
                   <td className="p-3 font-mono whitespace-nowrap">{t.cardHint ?? '—'}</td>
+                  <td className="p-3 font-mono text-[11px] whitespace-nowrap">{t.vin ?? '—'}</td>
+                  <td className="p-3 whitespace-nowrap">
+                    <button type="button" onClick={() => openEditTruck(t)} className="inline-flex items-center gap-1 text-[var(--primary)] hover:underline cursor-pointer" title={isFr ? 'Voir / ajouter des documents' : 'View / add documents'}>
+                      {t.documentCount ?? 0} {isFr ? 'fichier(s)' : 'file(s)'}
+                    </button>
+                    {(() => {
+                      const today = new Date().toISOString().slice(0, 10);
+                      const soon = new Date(Date.now() + 30 * 86_400_000).toISOString().slice(0, 10);
+                      const flags = [
+                        { label: isFr ? 'Immat.' : 'Reg.', date: t.registrationExpiry?.slice(0, 10) },
+                        { label: isFr ? 'Assur.' : 'Ins.', date: t.insuranceExpiry?.slice(0, 10) },
+                      ].filter((x) => x.date && x.date <= soon);
+                      return flags.map((x) => (
+                        <span key={x.label} className={`ml-1.5 rounded px-1.5 py-0.5 text-[10px] font-semibold ${x.date! < today ? 'bg-red-100 text-red-700' : 'bg-amber-100 text-amber-800'}`}>
+                          {x.label} {x.date! < today ? (isFr ? 'expirée' : 'expired') : x.date}
+                        </span>
+                      ));
+                    })()}
+                  </td>
                   <td className="p-3"><StatusBadge status={t.status} locale={locale} /></td>
                   <td className="p-3 text-right space-x-1.5 whitespace-nowrap">
                     <Link

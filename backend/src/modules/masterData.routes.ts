@@ -5,6 +5,7 @@ import { ulid } from 'ulid';
 import { z } from 'zod';
 import { prisma } from '../config/prisma.ts';
 import { truckStep, type TruckAction } from '../domain/status/workflows.ts';
+import { isVinFormatValid, normalizeVin } from '../domain/fleet/vin.ts';
 import { requireAuth, requirePermission, requireTenant } from '../middleware/auth.ts';
 import { AppError } from '../middleware/errorHandler.ts';
 import { writeAudit } from '../services/audit.ts';
@@ -444,6 +445,20 @@ masterDataRouter.delete('/drivers/:id', requireAuth, requireTenant, requirePermi
 });
 
 // ── Trucks & Fleet Status ──────────────────────────────────────────────────
+/** Unit, plate and VIN are unique per company: answer 409 with the field instead of a database error. */
+async function assertTruckUnique(companyId: string, fields: { unitNumber?: string; plate?: string; vin?: string | null }, exceptId?: string): Promise<void> {
+  const checks = (['unitNumber', 'plate', 'vin'] as const).filter((key) => fields[key]);
+  for (const key of checks) {
+    const clash = await prisma.truck.findFirst({
+      where: { companyId, [key]: fields[key]!, ...(exceptId ? { id: { not: exceptId } } : {}) },
+      select: { unitNumber: true },
+    });
+    if (clash) throw new AppError(409, 'TRUCK_DUPLICATE', 'truck.duplicate', { field: key, unitNumber: clash.unitNumber });
+  }
+}
+
+const dateOrNull = (value: string | null | undefined) => (value ? new Date(`${value}T00:00:00.000Z`) : null);
+
 /** A truck's default driver must be an active driver of the same company (never another tenant's). */
 async function assertTenantDriver(companyId: string, driverId: string | null | undefined): Promise<void> {
   if (!driverId) return;
@@ -460,6 +475,15 @@ const truckCreateSchema = z.object({
   year: z.coerce.number().int().min(1980).max(2040).nullable().optional(),
   assignedDriverId: z.string().min(1).max(64).nullable().optional(),
   cardHint: z.string().trim().max(64).nullable().optional(),
+  vin: z
+    .string()
+    .transform(normalizeVin)
+    .refine((v) => v === '' || isVinFormatValid(v), 'A VIN has 17 characters: digits and letters except I, O and Q')
+    .transform((v) => v || null)
+    .nullable()
+    .optional(),
+  registrationExpiry: z.string().regex(/^d{4}-d{2}-d{2}$/).nullable().optional(),
+  insuranceExpiry: z.string().regex(/^d{4}-d{2}-d{2}$/).nullable().optional(),
   ownershipType: z.enum(['COMPANY', 'PARTNER']).default('COMPANY'),
   businessPartnerName: z.string().trim().max(120).nullable().optional(),
   odometerKm: z.coerce.number().int().min(0).nullable().optional(),
@@ -484,6 +508,7 @@ masterDataRouter.get('/trucks', requireAuth, requireTenant, async (req, res, nex
                 { model: { contains: q } },
                 { businessPartnerName: { contains: q } },
                 { cardHint: { contains: q } },
+                { vin: { contains: q } },
               ],
             }
           : {}),
@@ -501,9 +526,18 @@ masterDataRouter.get('/trucks', requireAuth, requireTenant, async (req, res, nex
       select: { vehicleId: true, unavailableStart: true, unavailableEnd: true, serviceType: true },
     });
     const maintenanceByTruck = new Map(activeMaintenance.map((record) => [record.vehicleId, record]));
+    const documentCounts = await prisma.document.groupBy({
+      by: ['truckId'],
+      where: { companyId, truckId: { in: items.map((item) => item.id) } },
+      _count: { _all: true },
+    });
+    const documentsByTruck = new Map(documentCounts.map((row) => [row.truckId, row._count._all]));
     const resolved = items.map((item) => {
       const maintenance = maintenanceByTruck.get(item.id);
-      return maintenance ? { ...item, status: TruckStatus.IN_GARAGE, activeMaintenance: maintenance } : { ...item, activeMaintenance: null };
+      const documentCount = documentsByTruck.get(item.id) ?? 0;
+      return maintenance
+        ? { ...item, documentCount, status: TruckStatus.IN_GARAGE, activeMaintenance: maintenance }
+        : { ...item, documentCount, activeMaintenance: null };
     });
     res.json({ items: status && ['AVAILABLE', 'ASSIGNED', 'IN_GARAGE', 'OUT_OF_SERVICE'].includes(status) ? resolved.filter((item) => item.status === status) : resolved });
   } catch (err) {
@@ -543,6 +577,7 @@ masterDataRouter.post('/trucks', requireAuth, requireTenant, requirePermission('
       throw new AppError(400, 'PARTNER_NAME_REQUIRED', 'truck.partnerNameRequired');
     }
     await assertTenantDriver(companyId, data.assignedDriverId);
+    await assertTruckUnique(companyId, { unitNumber: data.unitNumber.trim(), plate: data.plate.trim().toUpperCase(), vin: data.vin });
     const created = await prisma.$transaction(async (tx) => {
       const t = await tx.truck.create({
         data: {
@@ -556,6 +591,9 @@ masterDataRouter.post('/trucks', requireAuth, requireTenant, requirePermission('
           year: data.year ?? null,
           assignedDriverId: data.assignedDriverId ?? null,
           cardHint: data.cardHint || null,
+          vin: data.vin ?? null,
+          registrationExpiry: dateOrNull(data.registrationExpiry),
+          insuranceExpiry: dateOrNull(data.insuranceExpiry),
           ownershipType: data.ownershipType,
           businessPartnerName: data.ownershipType === 'PARTNER' ? data.businessPartnerName || null : null,
           odometerKm: data.odometerKm ?? null,
@@ -590,6 +628,7 @@ masterDataRouter.patch('/trucks/:id', requireAuth, requireTenant, requirePermiss
     if (!prev) throw new AppError(404, 'NOT_FOUND', 'truck.notFound');
     const data = truckCreateSchema.partial().extend({ active: z.boolean().optional() }).parse(req.body);
     await assertTenantDriver(req.tenant!.companyId, data.assignedDriverId);
+    await assertTruckUnique(req.tenant!.companyId, { unitNumber: data.unitNumber?.trim(), plate: data.plate?.trim().toUpperCase(), vin: data.vin }, id);
     // Ownership after this update: a company truck never keeps a partner name; a partner truck needs one.
     const nextOwnership = data.ownershipType ?? (prev.ownershipType === 'PARTNER' ? 'PARTNER' : 'COMPANY');
     const nextPartnerName = nextOwnership === 'COMPANY'
@@ -609,6 +648,9 @@ masterDataRouter.patch('/trucks/:id', requireAuth, requireTenant, requirePermiss
         ...(data.year !== undefined ? { year: data.year } : {}),
         ...(data.assignedDriverId !== undefined ? { assignedDriverId: data.assignedDriverId } : {}),
         ...(data.cardHint !== undefined ? { cardHint: data.cardHint || null } : {}),
+        ...(data.vin !== undefined ? { vin: data.vin } : {}),
+        ...(data.registrationExpiry !== undefined ? { registrationExpiry: dateOrNull(data.registrationExpiry) } : {}),
+        ...(data.insuranceExpiry !== undefined ? { insuranceExpiry: dateOrNull(data.insuranceExpiry) } : {}),
         ownershipType: nextOwnership,
         businessPartnerName: nextPartnerName,
         ...(data.odometerKm !== undefined ? { odometerKm: data.odometerKm } : {}),

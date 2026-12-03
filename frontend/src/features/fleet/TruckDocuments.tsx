@@ -1,0 +1,199 @@
+import { useEffect, useState } from 'react';
+import { ExternalLink, FileText, Loader2, Paperclip, Plus, X } from 'lucide-react';
+import { API_BASE, apiFetch } from '../../services/api/client.ts';
+import { fieldInput, fieldSelect } from '../../components/ui/WorkspacePrimitives.tsx';
+
+/** Papers kept per truck (FMJ keeps "#02 - L891487 - IMMATRICULATION 2026.pdf", "… INSURANCE 2026.pdf"). */
+export const TRUCK_DOCUMENT_TYPES = [
+  { value: 'TRUCK_REGISTRATION', en: 'Registration (immatriculation)', fr: 'Immatriculation' },
+  { value: 'TRUCK_INSURANCE', en: 'Insurance', fr: 'Assurance' },
+  { value: 'TRUCK_INSPECTION', en: 'Inspection (SAAQ / annual)', fr: 'Inspection (SAAQ / annuelle)' },
+  { value: 'TRUCK_PERMIT', en: 'Permit', fr: 'Permis' },
+  { value: 'TRUCK_OTHER', en: 'Other', fr: 'Autre' },
+] as const;
+
+export interface PendingTruckDocument {
+  key: string;
+  documentType: string;
+  file: File;
+}
+
+interface TruckDocumentItem {
+  id: string;
+  documentType: string;
+  originalName: string;
+  mimeType: string;
+  sizeBytes: number;
+  uploadedAt: string;
+}
+
+const ACCEPT = 'application/pdf,image/jpeg,image/png,image/webp';
+const MAX_BYTES = 20 * 1024 * 1024;
+
+export function truckDocumentLabel(type: string, isFr: boolean): string {
+  const t = TRUCK_DOCUMENT_TYPES.find((x) => x.value === type);
+  return t ? (isFr ? t.fr : t.en) : type;
+}
+
+/** Upload one file and attach it to a truck. */
+export async function uploadTruckDocument(token: string, truckId: string, documentType: string, file: File): Promise<void> {
+  const fd = new FormData();
+  fd.append('file', file);
+  fd.append('documentType', documentType);
+  fd.append('truckId', truckId);
+  const res = await fetch(`${API_BASE}/api/v1/documents`, {
+    method: 'POST',
+    credentials: 'include',
+    headers: { Authorization: `Bearer ${token}` },
+    body: fd,
+  });
+  if (!res.ok) throw new Error(`${file.name}: upload failed (${res.status})`);
+}
+
+function validateFile(file: File, isFr: boolean): string | null {
+  if (!ACCEPT.split(',').includes(file.type)) return isFr ? `${file.name} : PDF ou image seulement.` : `${file.name}: PDF or image only.`;
+  if (file.size > MAX_BYTES) return isFr ? `${file.name} : 20 Mo maximum.` : `${file.name}: 20 MB maximum.`;
+  return null;
+}
+
+/**
+ * Documents section of the truck form.
+ * - New truck: files are queued (`pending`) and uploaded by the page right after the truck is saved.
+ * - Existing truck: lists its documents and uploads new ones immediately.
+ */
+export function TruckDocuments({
+  token,
+  truckId,
+  isFr,
+  pending,
+  onPendingChange,
+  onUploaded,
+}: {
+  token: string;
+  truckId: string | null;
+  isFr: boolean;
+  pending: PendingTruckDocument[];
+  onPendingChange: (next: PendingTruckDocument[]) => void;
+  onUploaded?: () => void;
+}) {
+  const [docType, setDocType] = useState<string>(TRUCK_DOCUMENT_TYPES[0].value);
+  const [docs, setDocs] = useState<TruckDocumentItem[]>([]);
+  const [loading, setLoading] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  const [inputKey, setInputKey] = useState(0);
+
+  async function loadDocs() {
+    if (!truckId) { setDocs([]); return; }
+    setLoading(true);
+    try {
+      const r = await apiFetch<{ items: TruckDocumentItem[] }>(`/api/v1/documents?truckId=${encodeURIComponent(truckId)}`, { token });
+      setDocs(r.items);
+    } catch {
+      setDocs([]);
+    } finally {
+      setLoading(false);
+    }
+  }
+  useEffect(() => { void loadDocs(); }, [truckId, token]);
+
+  async function onFiles(files: FileList | null) {
+    if (!files?.length) return;
+    setError('');
+    const list = Array.from(files);
+    const invalid = list.map((f) => validateFile(f, isFr)).find(Boolean);
+    if (invalid) { setError(invalid); setInputKey((k) => k + 1); return; }
+    if (!truckId) {
+      onPendingChange([...pending, ...list.map((file) => ({ key: `${Date.now()}-${file.name}-${Math.random()}`, documentType: docType, file }))]);
+      setInputKey((k) => k + 1);
+      return;
+    }
+    setBusy(true);
+    try {
+      for (const file of list) await uploadTruckDocument(token, truckId, docType, file);
+      await loadDocs();
+      onUploaded?.();
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'Upload failed');
+    } finally {
+      setBusy(false);
+      setInputKey((k) => k + 1);
+    }
+  }
+
+  async function openDoc(id: string) {
+    const res = await fetch(`${API_BASE}/api/v1/documents/${id}/file`, { credentials: 'include', headers: { Authorization: `Bearer ${token}` } });
+    if (!res.ok) { setError(isFr ? 'Impossible d’ouvrir le document.' : 'Could not open the document.'); return; }
+    const url = URL.createObjectURL(await res.blob());
+    window.open(url, '_blank', 'noopener');
+    window.setTimeout(() => URL.revokeObjectURL(url), 60_000);
+  }
+
+  return (
+    <div className="sm:col-span-3 lg:col-span-6 rounded-xl border border-dashed border-[var(--border)] p-3 space-y-2.5">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="flex items-center gap-1.5 text-xs font-semibold">
+          <Paperclip className="h-3.5 w-3.5" />
+          {isFr ? 'Documents du camion' : 'Truck documents'}
+          <span className="font-normal text-[var(--text-muted)]">
+            {isFr ? '(immatriculation, assurance… — PDF ou image, 20 Mo max)' : '(registration, insurance… — PDF or image, 20 MB max)'}
+          </span>
+        </div>
+        <div className="flex items-center gap-2">
+          <select value={docType} onChange={(e) => setDocType(e.target.value)} className={`${fieldSelect} !w-auto`} aria-label={isFr ? 'Type de document' : 'Document type'}>
+            {TRUCK_DOCUMENT_TYPES.map((t) => <option key={t.value} value={t.value}>{isFr ? t.fr : t.en}</option>)}
+          </select>
+          <label className={`inline-flex items-center gap-1 rounded-lg border border-[var(--border)] px-2.5 py-2 text-xs font-medium cursor-pointer hover:bg-[var(--bg)] ${busy ? 'opacity-60 pointer-events-none' : ''}`}>
+            {busy ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Plus className="h-3.5 w-3.5" />}
+            {isFr ? 'Ajouter un fichier' : 'Add file'}
+            <input key={inputKey} type="file" accept={ACCEPT} multiple className="sr-only" onChange={(e) => void onFiles(e.target.files)} />
+          </label>
+        </div>
+      </div>
+
+      {error && <p className="text-xs text-red-600">{error}</p>}
+
+      {!truckId && pending.length > 0 && (
+        <ul className="space-y-1 text-xs">
+          {pending.map((p) => (
+            <li key={p.key} className="flex items-center justify-between gap-2 rounded-lg bg-[var(--bg)] px-2.5 py-1.5">
+              <span className="flex min-w-0 items-center gap-1.5">
+                <FileText className="h-3.5 w-3.5 shrink-0" />
+                <span className="font-semibold shrink-0">{truckDocumentLabel(p.documentType, isFr)}</span>
+                <span className="truncate text-[var(--text-muted)]">{p.file.name}</span>
+              </span>
+              <button type="button" onClick={() => onPendingChange(pending.filter((x) => x.key !== p.key))} className="p-1 text-[var(--text-muted)] hover:text-red-600 cursor-pointer" aria-label={isFr ? 'Retirer' : 'Remove'}>
+                <X className="h-3.5 w-3.5" />
+              </button>
+            </li>
+          ))}
+          <li className="text-[11px] text-[var(--text-muted)]">{isFr ? 'Les fichiers seront envoyés à l’enregistrement du véhicule.' : 'Files are uploaded when you save the vehicle.'}</li>
+        </ul>
+      )}
+
+      {truckId && (
+        loading ? (
+          <p className="text-xs text-[var(--text-muted)]">{isFr ? 'Chargement…' : 'Loading…'}</p>
+        ) : docs.length === 0 ? (
+          <p className="text-xs text-[var(--text-muted)]">{isFr ? 'Aucun document pour ce camion.' : 'No documents for this truck yet.'}</p>
+        ) : (
+          <ul className="space-y-1 text-xs">
+            {docs.map((d) => (
+              <li key={d.id} className="flex items-center justify-between gap-2 rounded-lg bg-[var(--bg)] px-2.5 py-1.5">
+                <span className="flex min-w-0 items-center gap-1.5">
+                  <FileText className="h-3.5 w-3.5 shrink-0" />
+                  <span className="font-semibold shrink-0">{truckDocumentLabel(d.documentType, isFr)}</span>
+                  <span className="truncate text-[var(--text-muted)]">{d.originalName}</span>
+                  <span className="shrink-0 text-[var(--text-muted)]">· {d.uploadedAt.slice(0, 10)}</span>
+                </span>
+                <button type="button" onClick={() => void openDoc(d.id)} className="inline-flex items-center gap-1 p-1 text-[var(--primary)] hover:underline cursor-pointer">
+                  <ExternalLink className="h-3.5 w-3.5" /> {isFr ? 'Ouvrir' : 'Open'}
+                </button>
+              </li>
+            ))}
+          </ul>
+        )
+      )}
+    </div>
+  );
+}
