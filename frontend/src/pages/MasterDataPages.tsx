@@ -375,7 +375,7 @@ export function TrucksPage() {
             <DataLoadingCard label={isFr ? 'Chargement des véhicules…' : 'Loading vehicles…'} />
           </div>
         ) : (
-        <div className="overflow-x-auto">
+        <div>
           <div className="flex flex-wrap items-center gap-3 px-3 pt-3 text-[11px] text-[var(--text-muted)]">
             <span className="font-semibold">{isFr ? 'Propriété :' : 'Ownership:'}</span>
             <span className={`inline-flex rounded-full border px-2 py-0.5 font-semibold ${OWNERSHIP_BADGE_CLASS.company}`}>{isFr ? 'Propriétaire' : 'Owner'}</span>
@@ -383,95 +383,112 @@ export function TrucksPage() {
             <span className={`inline-flex rounded-full border px-2 py-0.5 font-semibold ${OWNERSHIP_BADGE_CLASS.elie}`}>Elie</span>
             <span className={`inline-flex rounded-full border px-2 py-0.5 font-semibold ${OWNERSHIP_BADGE_CLASS.partner}`}>{isFr ? 'Autre partenaire' : 'Other partner'}</span>
           </div>
-          <table className="w-full text-xs">
+          {/* Fixed layout: columns share the page width and content wraps, so the table never scrolls sideways. */}
+          <table className="w-full table-fixed text-xs">
             <thead>
               <tr className="border-b border-[var(--border)] bg-[var(--bg)]/50 text-left text-[var(--text-muted)]">
-                <th className="p-3 font-semibold">{isFr ? 'Unité' : 'Unit'}</th>
-                <th className="p-3 font-semibold">{isFr ? 'Plaque' : 'Plate'}</th>
-                <th className="p-3 font-semibold">{isFr ? 'Catégorie' : 'Category'}</th>
-                <th className="p-3 font-semibold">{isFr ? 'Année / Marque / Modèle' : 'Year / Make / Model'}</th>
-                <th className="p-3 font-semibold">{isFr ? 'Propriétaire' : 'Owner'}</th>
-                <th className="p-3 font-semibold">{isFr ? 'Chauffeur habituel' : 'Default Driver'}</th>
-                <th className="p-3 font-semibold">{isFr ? 'Carte' : 'Fuel Card'}</th>
-                <th className="p-3 font-semibold">{isFr ? 'NIV (no de série)' : 'VIN'}</th>
-                <th className="p-3 font-semibold">{isFr ? 'Documents' : 'Documents'}</th>
-                <th className="p-3 font-semibold">{isFr ? 'Statut' : 'Status'}</th>
-                <th className="p-3 text-right font-semibold">Actions</th>
+                <th className="w-[19%] md:w-[15%] p-2.5 font-semibold">{isFr ? 'Camion' : 'Truck'}</th>
+                <th className="w-[33%] md:w-[24%] p-2.5 font-semibold">{isFr ? 'Véhicule / NIV' : 'Vehicle / VIN'}</th>
+                <th className="w-[26%] md:w-[19%] p-2.5 font-semibold">{isFr ? 'Chauffeur / carte' : 'Driver / fuel card'}</th>
+                <th className="hidden md:table-cell md:w-[15%] p-2.5 font-semibold">{isFr ? 'Documents' : 'Documents'}</th>
+                <th className="hidden lg:table-cell lg:w-[11%] p-2.5 font-semibold">{isFr ? 'Statut' : 'Status'}</th>
+                <th className="w-[22%] md:w-[16%] p-2.5 text-right font-semibold">Actions</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-[var(--border)]">
-              {items.map((t) => (
-                <tr key={t.id} className={`hover:brightness-[0.97] ${OWNERSHIP_ROW_CLASS[ownershipTone(t)]}`}>
-                  <td className="p-3 font-bold">{t.unitNumber}</td>
-                  <td className="p-3 font-mono">{t.plate}</td>
-                  <td className="p-3">{isFr ? t.equipmentType.labelFr : t.equipmentType.labelEn}</td>
-                  <td className="p-3 text-[var(--text-muted)] whitespace-nowrap">{[t.year, t.make, t.model].filter(Boolean).join(' ') || '—'}</td>
-                  <td className="p-3"><span className={`inline-flex rounded-full border px-2 py-0.5 font-semibold whitespace-nowrap ${OWNERSHIP_BADGE_CLASS[ownershipTone(t)]}`}>{t.ownershipType === 'PARTNER' ? t.businessPartnerName || (isFr ? 'Partenaire' : 'Partner') : (isFr ? 'Propriétaire' : 'Owner')}</span></td>
-                  <td className="p-3 whitespace-nowrap">{t.assignedDriverId ? drivers.find((driver) => driver.id === t.assignedDriverId)?.fullName ?? (isFr ? 'Chauffeur inactif' : 'Inactive driver') : '—'}</td>
-                  <td className="p-3 font-mono whitespace-nowrap">{t.cardHint ?? '—'}</td>
-                  <td className="p-3 font-mono text-[11px] whitespace-nowrap">{t.vin ?? '—'}</td>
-                  <td className="p-3 whitespace-nowrap">
-                    <button type="button" onClick={() => openEditTruck(t)} className="inline-flex items-center gap-1 text-[var(--primary)] hover:underline cursor-pointer" title={isFr ? 'Voir / ajouter des documents' : 'View / add documents'}>
+              {items.map((t) => {
+                const tone = ownershipTone(t);
+                const driverName = t.assignedDriverId
+                  ? drivers.find((driver) => driver.id === t.assignedDriverId)?.fullName ?? (isFr ? 'Chauffeur inactif' : 'Inactive driver')
+                  : null;
+                const today = new Date().toISOString().slice(0, 10);
+                const soon = new Date(Date.now() + 30 * 86_400_000).toISOString().slice(0, 10);
+                const expiryFlags = [
+                  { label: isFr ? 'Immat.' : 'Reg.', date: t.registrationExpiry?.slice(0, 10) },
+                  { label: isFr ? 'Assur.' : 'Ins.', date: t.insuranceExpiry?.slice(0, 10) },
+                ].filter((x) => x.date && x.date <= soon);
+                const documents = (
+                  <div className="flex flex-wrap items-center gap-1">
+                    <button type="button" onClick={() => openEditTruck(t)} className="text-[var(--primary)] hover:underline cursor-pointer" title={isFr ? 'Voir / ajouter des documents' : 'View / add documents'}>
                       {t.documentCount ?? 0} {isFr ? 'fichier(s)' : 'file(s)'}
                     </button>
-                    {(() => {
-                      const today = new Date().toISOString().slice(0, 10);
-                      const soon = new Date(Date.now() + 30 * 86_400_000).toISOString().slice(0, 10);
-                      const flags = [
-                        { label: isFr ? 'Immat.' : 'Reg.', date: t.registrationExpiry?.slice(0, 10) },
-                        { label: isFr ? 'Assur.' : 'Ins.', date: t.insuranceExpiry?.slice(0, 10) },
-                      ].filter((x) => x.date && x.date <= soon);
-                      return flags.map((x) => (
-                        <span key={x.label} className={`ml-1.5 rounded px-1.5 py-0.5 text-[10px] font-semibold ${x.date! < today ? 'bg-red-100 text-red-700' : 'bg-amber-100 text-amber-800'}`}>
-                          {x.label} {x.date! < today ? (isFr ? 'expirée' : 'expired') : x.date}
+                    {expiryFlags.map((x) => (
+                      <span key={x.label} className={`rounded px-1.5 py-0.5 text-[10px] font-semibold ${x.date! < today ? 'bg-red-100 text-red-700' : 'bg-amber-100 text-amber-800'}`}>
+                        {x.label} {x.date! < today ? (isFr ? 'expirée' : 'expired') : x.date}
+                      </span>
+                    ))}
+                  </div>
+                );
+                const iconBtn = 'inline-flex h-7 w-7 items-center justify-center rounded-lg border cursor-pointer';
+                return (
+                  <tr key={t.id} className={`align-top hover:brightness-[0.97] ${OWNERSHIP_ROW_CLASS[tone]}`}>
+                    <td className="p-2.5">
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <span className="text-sm font-bold">{t.unitNumber}</span>
+                        <span className={`inline-flex max-w-full truncate rounded-full border px-1.5 py-0.5 text-[10px] font-semibold ${OWNERSHIP_BADGE_CLASS[tone]}`}>
+                          {t.ownershipType === 'PARTNER' ? t.businessPartnerName || (isFr ? 'Partenaire' : 'Partner') : (isFr ? 'Propriétaire' : 'Owner')}
                         </span>
-                      ));
-                    })()}
-                  </td>
-                  <td className="p-3"><StatusBadge status={t.status} locale={locale} /></td>
-                  <td className="p-3 text-right space-x-1.5 whitespace-nowrap">
-                    <Link
-                      to={`../map?vehicle=${encodeURIComponent(t.id)}`}
-                      relative="path"
-                      title={isFr ? 'Voir le trajet du travail en cours sur la carte' : 'Show this truck’s current job route on the map'}
-                      className="px-2.5 py-1 rounded-lg border border-blue-200 text-[#2563EB] hover:bg-blue-50"
-                    >
-                      <RouteIcon className="h-3 w-3 inline mr-1" />{isFr ? 'Suivre' : 'Track'}
-                    </Link>
-                    {t.status !== 'IN_GARAGE' && (
-                      <button type="button" onClick={() => void truckAction(t.id, 'enter-garage')} className="px-2.5 py-1 rounded-lg border border-[var(--border)] hover:bg-[var(--bg)] cursor-pointer">
-                        <Wrench className="h-3 w-3 inline mr-1" />Garage
-                      </button>
-                    )}
-                    {(t.status === 'IN_GARAGE' || t.status === 'OUT_OF_SERVICE') && (
-                      <button type="button" onClick={() => void truckAction(t.id, 'release')} className="px-2.5 py-1 rounded-lg bg-emerald-600 text-white cursor-pointer">
-                        <CheckCircle2 className="h-3 w-3 inline mr-1" />{isFr ? 'Libérer' : 'Release'}
-                      </button>
-                    )}
-                    {t.status !== 'OUT_OF_SERVICE' && (
-                      <button type="button" onClick={() => void truckAction(t.id, 'out-of-service')} className="px-2.5 py-1 rounded-lg border border-red-300 text-red-600 cursor-pointer">
-                        <AlertTriangle className="h-3 w-3 inline mr-1" />OOS
-                      </button>
-                    )}
-                    <button
-                      type="button"
-                      onClick={() => openEditTruck(t)}
-                      title={isFr ? 'Modifier' : 'Edit'}
-                      className="px-2 py-1 rounded-lg border border-[var(--border)] hover:bg-[var(--bg)] cursor-pointer"
-                    >
-                      <Pencil className="h-3 w-3 inline" />
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setDeleteTarget({ id: t.id, label: `${t.unitNumber} (${t.plate})` })}
-                      title={isFr ? 'Supprimer' : 'Delete'}
-                      className="px-2 py-1 rounded-lg border border-red-300 text-red-600 hover:bg-red-50 cursor-pointer"
-                    >
-                      <Trash2 className="h-3 w-3 inline" />
-                    </button>
-                  </td>
-                </tr>
-              ))}
+                      </div>
+                      <div className="mt-0.5 font-mono text-[var(--text-muted)]">{t.plate}</div>
+                      <div className="mt-1 lg:hidden"><StatusBadge status={t.status} locale={locale} /></div>
+                    </td>
+                    <td className="p-2.5 break-words">
+                      <div className="font-medium">{[t.year, t.make, t.model].filter(Boolean).join(' ') || '—'}</div>
+                      <div className="text-[11px] text-[var(--text-muted)]">{isFr ? t.equipmentType.labelFr : t.equipmentType.labelEn}</div>
+                      <div className="mt-0.5 font-mono text-[10px] tracking-tight break-all text-[var(--text-muted)]" title={isFr ? 'NIV / no de série' : 'VIN'}>
+                        {t.vin ? <>NIV&nbsp;{t.vin}</> : <span className="italic">{isFr ? 'NIV manquant' : 'No VIN'}</span>}
+                      </div>
+                      <div className="mt-1 md:hidden">{documents}</div>
+                    </td>
+                    <td className="p-2.5 break-words">
+                      <div>{driverName ?? <span className="text-[var(--text-muted)]">—</span>}</div>
+                      <div className="mt-0.5 font-mono text-[11px] text-[var(--text-muted)] break-all">{t.cardHint ?? '—'}</div>
+                    </td>
+                    <td className="hidden md:table-cell p-2.5">{documents}</td>
+                    <td className="hidden lg:table-cell p-2.5"><StatusBadge status={t.status} locale={locale} /></td>
+                    <td className="p-2.5">
+                      <div className="flex flex-wrap justify-end gap-1">
+                        <Link
+                          to={`../map?vehicle=${encodeURIComponent(t.id)}`}
+                          relative="path"
+                          title={isFr ? 'Voir le trajet du travail en cours sur la carte' : 'Show this truck’s current job route on the map'}
+                          aria-label={isFr ? 'Suivre' : 'Track'}
+                          className={`${iconBtn} border-blue-200 text-[#2563EB] hover:bg-blue-50`}
+                        >
+                          <RouteIcon className="h-3.5 w-3.5" />
+                        </Link>
+                        {t.status !== 'IN_GARAGE' && (
+                          <button type="button" onClick={() => void truckAction(t.id, 'enter-garage')} title={isFr ? 'Envoyer au garage' : 'Send to garage'} aria-label="Garage" className={`${iconBtn} border-[var(--border)] hover:bg-[var(--bg)]`}>
+                            <Wrench className="h-3.5 w-3.5" />
+                          </button>
+                        )}
+                        {(t.status === 'IN_GARAGE' || t.status === 'OUT_OF_SERVICE') && (
+                          <button type="button" onClick={() => void truckAction(t.id, 'release')} title={isFr ? 'Libérer' : 'Release'} aria-label={isFr ? 'Libérer' : 'Release'} className={`${iconBtn} border-emerald-600 bg-emerald-600 text-white`}>
+                            <CheckCircle2 className="h-3.5 w-3.5" />
+                          </button>
+                        )}
+                        {t.status !== 'OUT_OF_SERVICE' && (
+                          <button type="button" onClick={() => void truckAction(t.id, 'out-of-service')} title={isFr ? 'Hors service' : 'Out of service'} aria-label={isFr ? 'Hors service' : 'Out of service'} className={`${iconBtn} border-red-300 text-red-600 hover:bg-red-50`}>
+                            <AlertTriangle className="h-3.5 w-3.5" />
+                          </button>
+                        )}
+                        <button type="button" onClick={() => openEditTruck(t)} title={isFr ? 'Modifier' : 'Edit'} aria-label={isFr ? 'Modifier' : 'Edit'} className={`${iconBtn} border-[var(--border)] hover:bg-[var(--bg)]`}>
+                          <Pencil className="h-3.5 w-3.5" />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setDeleteTarget({ id: t.id, label: `${t.unitNumber} (${t.plate})` })}
+                          title={isFr ? 'Supprimer' : 'Delete'}
+                          aria-label={isFr ? 'Supprimer' : 'Delete'}
+                          className={`${iconBtn} border-red-300 text-red-600 hover:bg-red-50`}
+                        >
+                          <Trash2 className="h-3.5 w-3.5" />
+                        </button>
+                      </div>
+                    </td>
+                  </tr>
+                );
+              })}
             </tbody>
           </table>
         </div>
