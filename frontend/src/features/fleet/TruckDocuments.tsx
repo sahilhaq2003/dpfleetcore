@@ -3,6 +3,7 @@ import { ExternalLink, FileText, Loader2, Paperclip, Pencil, Plus, Trash2, X } f
 import { API_BASE, ApiClientError, apiFetch } from '../../services/api/client.ts';
 import { appConfirm } from '../../components/ui/AppDialog';
 import { fieldInput, fieldSelect } from '../../components/ui/WorkspacePrimitives.tsx';
+import { optimizeUpload } from '../../utils/optimizeUpload.ts';
 
 /** Papers kept per truck (FMJ keeps "#02 - L891487 - IMMATRICULATION 2026.pdf", "… INSURANCE 2026.pdf"). */
 export const TRUCK_DOCUMENT_TYPES = [
@@ -39,7 +40,7 @@ export function truckDocumentLabel(type: string, isFr: boolean): string {
 /** Upload one file and attach it to a truck. */
 export async function uploadTruckDocument(token: string, truckId: string, documentType: string, file: File): Promise<void> {
   const fd = new FormData();
-  fd.append('file', file);
+  fd.append('file', await optimizeUpload(file));
   fd.append('documentType', documentType);
   fd.append('truckId', truckId);
   const res = await fetch(`${API_BASE}/api/v1/documents`, {

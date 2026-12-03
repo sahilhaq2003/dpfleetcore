@@ -66,6 +66,7 @@ const PERM_PROMPT_SNOOZED_KEY = 'dpfc_perm_prompt_snoozed';
 const INSTALL_PROMPT_SNOOZED_KEY = 'dpfc_install_prompt_snoozed';
 const INSTALL_PROMPT_NEVER_KEY = 'dpfc_install_prompt_never';
 import { buildGoogleMapsDirectionsUrl } from '../utils/googleMaps.ts';
+import { optimizeUpload } from '../utils/optimizeUpload.ts';
 
 type DriverTab = 'jobs' | 'bills' | 'timesheet' | 'profile';
 
@@ -818,7 +819,7 @@ export function DriverPwaPage({ standalone = false }: { standalone?: boolean }) 
 
       if (billFile) {
         const fd = new FormData();
-        fd.append('file', billFile);
+        fd.append('file', await optimizeUpload(billFile));
         const apiBase = (import.meta.env.VITE_API_BASE_URL as string | undefined) ?? 'http://localhost:5000';
         await fetch(`${apiBase}/api/v1/bills/${created.id}/upload`, {
           method: 'POST',
@@ -978,7 +979,7 @@ export function DriverPwaPage({ standalone = false }: { standalone?: boolean }) 
       const proof = timesheetProofs[sheetId];
       if (proof) {
         const formData = new FormData();
-        formData.append('file', proof);
+        formData.append('file', await optimizeUpload(proof));
         const apiBase = (import.meta.env.VITE_API_BASE_URL as string | undefined) ?? 'http://localhost:5000';
         const response = await fetch(`${apiBase}/api/v1/weekly-timesheets/${sheetId}/proof`, { method: 'POST', credentials: 'include', headers: { Authorization: `Bearer ${accessToken}` }, body: formData });
         if (!response.ok) throw new Error('Proof upload failed');

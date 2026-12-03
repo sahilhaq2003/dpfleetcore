@@ -34,6 +34,7 @@ import {
   SearchableSelect,
   secondaryBtn,
 } from '../components/ui/WorkspacePrimitives.tsx';
+import { optimizeUpload } from '../utils/optimizeUpload.ts';
 
 const apiBase =
   (import.meta.env.VITE_API_BASE_URL as string | undefined) ||
@@ -608,7 +609,7 @@ export function BillsPage({ category }: { category: 'job' | 'gas' | 'other' }) {
       });
       if (file) {
         const fd = new FormData();
-        fd.append('file', file);
+        fd.append('file', await optimizeUpload(file));
         await fetch(`${apiBase}/api/v1/bills/${created.id}/upload`, {
           method: 'POST',
           credentials: 'include',
@@ -2426,7 +2427,7 @@ export function DocumentsPage() {
     e.preventDefault();
     if (!accessToken || !file) return;
     const fd = new FormData();
-    fd.append('file', file);
+    fd.append('file', await optimizeUpload(file));
     fd.append('documentType', docType === 'CUSTOM' ? customDocType.trim() : docType);
     if (associationType === 'driver' && associationId) fd.append('driverId', associationId);
     if (associationType === 'truck' && associationId) fd.append('truckId', associationId);

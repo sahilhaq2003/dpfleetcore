@@ -5,6 +5,7 @@ import { apiFetch } from '../services/api/client.ts';
 import { useAuthStore } from '../stores/authStore.ts';
 import { StatusBadge } from '../components/ui/StatusBadge.tsx';
 import { secondsToHours } from '../shared/time/engine.ts';
+import { optimizeUpload } from '../utils/optimizeUpload.ts';
 
 // ── 1. Job Tickets Split-Screen Verification Workspace (Image 3 inspired) ──
 interface TicketItem {
@@ -105,7 +106,7 @@ export function TicketsPage() {
   async function handleUploadDoc(file: File | undefined) {
     if (!file || !accessToken) return;
     const fd = new FormData();
-    fd.append('file', file);
+    fd.append('file', await optimizeUpload(file));
     fd.append('documentType', 'JOB_TICKET');
     const res = await fetch(`${(import.meta.env.VITE_API_URL as string | undefined) || ''}/api/v1/documents`, {
       method: 'POST',
