@@ -44,11 +44,11 @@ interface ActiveMapJob {
 }
 
 type Severity = 'critical' | 'warning' | 'good' | 'info';
-const SEVERITY: Record<Severity, { ring: string; icon: string; chip: string }> = {
-  critical: { ring: 'border-l-[#dc3c3d]', icon: 'text-[#dc3c3d] bg-[#dc3c3d]/10', chip: 'bg-[#dc3c3d]/10 text-[#b42324] dark:text-[#f08a8a]' },
-  warning: { ring: 'border-l-[#fbb315]', icon: 'text-[#b7790a] bg-[#fbb315]/15 dark:text-[#fbb315]', chip: 'bg-[#fbb315]/15 text-[#8a5a00] dark:text-[#fbb315]' },
-  good: { ring: 'border-l-[#0aac23]', icon: 'text-[#08841b] bg-[#0aac23]/10 dark:text-[#3ccf55]', chip: 'bg-[#0aac23]/10 text-[#08741a] dark:text-[#3ccf55]' },
-  info: { ring: 'border-l-[#2563EB]', icon: 'text-[#2563EB] bg-[#2563EB]/10', chip: 'bg-[#2563EB]/10 text-[#1d4ed8] dark:text-[#7aa7ff]' },
+const SEVERITY: Record<Severity, { icon: string; chip: string }> = {
+  critical: { icon: 'text-[#dc3c3d] bg-[#dc3c3d]/10', chip: 'bg-[#dc3c3d]/10 text-[#b42324] dark:text-[#f08a8a]' },
+  warning: { icon: 'text-[#b7790a] bg-[#fbb315]/15 dark:text-[#fbb315]', chip: 'bg-[#fbb315]/15 text-[#8a5a00] dark:text-[#fbb315]' },
+  good: { icon: 'text-[#08841b] bg-[#0aac23]/10 dark:text-[#3ccf55]', chip: 'bg-[#0aac23]/10 text-[#08741a] dark:text-[#3ccf55]' },
+  info: { icon: 'text-[#2563EB] bg-[#2563EB]/10', chip: 'bg-[#2563EB]/10 text-[#1d4ed8] dark:text-[#7aa7ff]' },
 };
 
 function AttentionCard({ severity, icon, label, value, detail, action, onAction, status }: {
@@ -59,7 +59,7 @@ function AttentionCard({ severity, icon, label, value, detail, action, onAction,
     <button
       type="button"
       onClick={onAction}
-      className={`group text-left rounded-xl border border-[var(--border)] border-l-4 ${s.ring} bg-[var(--surface)] p-3.5 flex flex-col gap-2 hover:shadow-md hover:-translate-y-0.5 transition cursor-pointer`}
+      className={`group text-left rounded-xl border border-[var(--border)] bg-[var(--surface)] p-3.5 flex flex-col gap-2 hover:shadow-md hover:-translate-y-0.5 transition cursor-pointer`}
     >
       <div className="flex items-center justify-between gap-2">
         <span className={`h-8 w-8 rounded-lg flex items-center justify-center ${s.icon}`}>{icon}</span>
