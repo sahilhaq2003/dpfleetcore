@@ -83,6 +83,7 @@ export function TruckDocuments({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [inputKey, setInputKey] = useState(0);
+  const [dragOver, setDragOver] = useState(false);
   /** The saved document being edited inline (type + name). */
   const [editing, setEditing] = useState<{ id: string; documentType: string; name: string } | null>(null);
 
@@ -164,11 +165,16 @@ export function TruckDocuments({
     }
     setBusy(true);
     try {
-      for (const file of list) await uploadTruckDocument(token, truckId, docType, file);
+      // Upload every file; one failure doesn't stop the others.
+      const failed: string[] = [];
+      for (const file of list) {
+        try { await uploadTruckDocument(token, truckId, docType, file); } catch { failed.push(file.name); }
+      }
       await loadDocs();
       onUploaded?.();
-    } catch (e) {
-      setError(e instanceof Error ? e.message : 'Upload failed');
+      if (failed.length) {
+        setError(isFr ? `Non envoyés : ${failed.join(', ')}` : `Not uploaded: ${failed.join(', ')}`);
+      }
     } finally {
       setBusy(false);
       setInputKey((k) => k + 1);
@@ -183,14 +189,23 @@ export function TruckDocuments({
     window.setTimeout(() => URL.revokeObjectURL(url), 60_000);
   }
 
+  const count = truckId ? docs.length : pending.length;
   return (
-    <div className="sm:col-span-3 lg:col-span-6 rounded-xl border border-dashed border-[var(--border)] p-3 space-y-2.5">
+    <div
+      className={`sm:col-span-3 lg:col-span-6 rounded-xl border-2 border-dashed p-3 space-y-2.5 transition-colors ${dragOver ? 'border-[var(--primary,#2563eb)] bg-blue-50/60 dark:bg-blue-950/20' : 'border-[var(--border)]'}`}
+      onDragOver={(e) => { e.preventDefault(); if (!busy) setDragOver(true); }}
+      onDragLeave={(e) => { if (e.currentTarget === e.target) setDragOver(false); }}
+      onDrop={(e) => { e.preventDefault(); setDragOver(false); if (!busy) void onFiles(e.dataTransfer.files); }}
+    >
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <div className="flex items-center gap-1.5 text-xs font-semibold">
+        <div className="flex flex-wrap items-center gap-1.5 text-xs font-semibold">
           <Paperclip className="h-3.5 w-3.5" />
           {isFr ? 'Documents du camion' : 'Truck documents'}
+          {count > 0 && (
+            <span className="rounded-full bg-[var(--bg)] px-2 py-0.5 text-[10px] font-bold">{count}</span>
+          )}
           <span className="font-normal text-[var(--text-muted)]">
-            {isFr ? '(immatriculation, assurance… — PDF ou image, 20 Mo max)' : '(registration, insurance… — PDF or image, 20 MB max)'}
+            {isFr ? '— plusieurs fichiers permis (PDF ou image, 20 Mo max chacun)' : '— several files allowed (PDF or image, 20 MB max each)'}
           </span>
         </div>
         <div className="flex items-center gap-2">
@@ -199,29 +214,48 @@ export function TruckDocuments({
           </select>
           <label className={`inline-flex items-center gap-1 rounded-lg border border-[var(--border)] px-2.5 py-2 text-xs font-medium cursor-pointer hover:bg-[var(--bg)] ${busy ? 'opacity-60 pointer-events-none' : ''}`}>
             {busy ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Plus className="h-3.5 w-3.5" />}
-            {isFr ? 'Ajouter un fichier' : 'Add file'}
+            {isFr ? 'Ajouter des fichiers' : 'Add files'}
             <input key={inputKey} type="file" accept={ACCEPT} multiple className="sr-only" onChange={(e) => void onFiles(e.target.files)} />
           </label>
         </div>
       </div>
+      <p className="text-[11px] text-[var(--text-muted)]">
+        {isFr
+          ? 'Sélectionnez ou glissez-déposez plusieurs fichiers à la fois. Le type choisi s’applique aux nouveaux fichiers ; vous pouvez le changer pour chacun.'
+          : 'Select or drag & drop several files at once. The chosen type applies to the new files; you can change it for each one.'}
+      </p>
 
       {error && <p className="text-xs text-red-600">{error}</p>}
 
       {!truckId && pending.length > 0 && (
         <ul className="space-y-1 text-xs">
           {pending.map((p) => (
-            <li key={p.key} className="flex items-center justify-between gap-2 rounded-lg bg-[var(--bg)] px-2.5 py-1.5">
-              <span className="flex min-w-0 items-center gap-1.5">
+            <li key={p.key} className="flex flex-wrap items-center justify-between gap-2 rounded-lg bg-[var(--bg)] px-2.5 py-1.5">
+              <span className="flex min-w-0 flex-1 items-center gap-1.5">
                 <FileText className="h-3.5 w-3.5 shrink-0" />
-                <span className="font-semibold shrink-0">{truckDocumentLabel(p.documentType, isFr)}</span>
-                <span className="truncate text-[var(--text-muted)]">{p.file.name}</span>
+                <span className="truncate text-[var(--text-muted)]" title={p.file.name}>{p.file.name}</span>
               </span>
-              <button type="button" onClick={() => onPendingChange(pending.filter((x) => x.key !== p.key))} className="p-1 text-[var(--text-muted)] hover:text-red-600 cursor-pointer" aria-label={isFr ? 'Retirer' : 'Remove'}>
-                <X className="h-3.5 w-3.5" />
-              </button>
+              <span className="flex items-center gap-1">
+                {/* Each queued file keeps its own type. */}
+                <select
+                  value={p.documentType}
+                  onChange={(e) => onPendingChange(pending.map((x) => (x.key === p.key ? { ...x, documentType: e.target.value } : x)))}
+                  className={`${fieldSelect} !w-auto !py-1 text-xs`}
+                  aria-label={isFr ? `Type de ${p.file.name}` : `Type of ${p.file.name}`}
+                >
+                  {TRUCK_DOCUMENT_TYPES.map((t) => <option key={t.value} value={t.value}>{isFr ? t.fr : t.en}</option>)}
+                </select>
+                <button type="button" onClick={() => onPendingChange(pending.filter((x) => x.key !== p.key))} className="p-1 text-[var(--text-muted)] hover:text-red-600 cursor-pointer" aria-label={isFr ? `Retirer ${p.file.name}` : `Remove ${p.file.name}`}>
+                  <X className="h-3.5 w-3.5" />
+                </button>
+              </span>
             </li>
           ))}
-          <li className="text-[11px] text-[var(--text-muted)]">{isFr ? 'Les fichiers seront envoyés à l’enregistrement du véhicule.' : 'Files are uploaded when you save the vehicle.'}</li>
+          <li className="text-[11px] text-[var(--text-muted)]">
+            {isFr
+              ? `${pending.length} fichier(s) seront envoyés à l’enregistrement du véhicule.`
+              : `${pending.length} file(s) will be uploaded when you save the vehicle.`}
+          </li>
         </ul>
       )}
 
