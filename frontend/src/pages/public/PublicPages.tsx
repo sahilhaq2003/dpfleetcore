@@ -30,6 +30,8 @@ import {
   Linkedin,
   Twitter,
   Instagram,
+  Eye,
+  EyeOff,
 } from 'lucide-react';
 import { apiFetch, ApiClientError } from '../../services/api/client.ts';
 import { useAuthStore, type AuthUser } from '../../stores/authStore.ts';
@@ -1649,6 +1651,7 @@ export function ActivateAccountPage() {
   const [params] = useSearchParams();
   const [token, setToken] = useState(params.get('token') ?? '');
   const [password, setPassword] = useState('');
+  const [showPassword, setShowPassword] = useState(false);
   const [acceptTerms, setAcceptTerms] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
@@ -1698,7 +1701,27 @@ export function ActivateAccountPage() {
           </div>
           <div>
             <label className="block mb-1.5 font-semibold text-zinc-700">{isFr ? 'Créer un mot de passe (min 8 car.)' : 'Create secure password (min 8 chars)'}</label>
-            <input type="password" minLength={8} required placeholder="••••••••••••" value={password} onChange={(e) => setPassword(e.target.value)} className={inputCls} />
+            <div className="relative">
+              <input
+                type={showPassword ? 'text' : 'password'}
+                minLength={8}
+                required
+                autoComplete="new-password"
+                placeholder="••••••••••••"
+                value={password}
+                onChange={(e) => setPassword(e.target.value)}
+                className={`${inputCls} pr-10`}
+              />
+              <button
+                type="button"
+                onClick={() => setShowPassword((v) => !v)}
+                aria-label={showPassword ? (isFr ? 'Masquer le mot de passe' : 'Hide password') : isFr ? 'Afficher le mot de passe' : 'Show password'}
+                aria-pressed={showPassword}
+                className="absolute inset-y-0 right-0 px-3 flex items-center text-zinc-400 hover:text-zinc-700 cursor-pointer"
+              >
+                {showPassword ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+              </button>
+            </div>
             <div className="mt-1.5 flex items-center gap-1.5 text-[11px]">
               <span className={`h-2 w-2 rounded-full ${password.length >= 8 ? 'bg-emerald-600' : 'bg-zinc-300'}`} />
               <span className={password.length >= 8 ? 'text-emerald-700 font-medium' : 'text-zinc-500'}>
