@@ -5,7 +5,7 @@ import { dirtyFields, planFill, tr, withoutConflicts, type FillPlan, type FormFi
 import { TRUCK_CATEGORIES, type ParseResult } from '../shared/dispatch-message/parse.ts';
 import type { Span } from '../shared/sms/text.ts';
 import { detectMessageLanguage, needsTranslation } from '../shared/dispatch-message/language.ts';
-import { useLocation } from 'react-router';
+import { useLocation, useNavigate } from 'react-router';
 import { SearchableSelect } from '../components/ui/WorkspacePrimitives.tsx';
 import { LocationSearchInput } from '../components/ui/LocationSearchInput.tsx';
 import { JobDetailsModal } from '../components/ui/JobDetailsModal.tsx';
@@ -30,6 +30,12 @@ import { apiFetch, ApiClientError } from '../services/api/client.ts';
 import { useLiveRefresh } from '../hooks/useLiveRefresh.ts';
 import { useAuthStore } from '../stores/authStore.ts';
 import { StatusBadge } from '../components/ui/StatusBadge.tsx';
+
+/** Today as YYYY-MM-DD on the dispatcher’s own calendar (toISOString() is UTC and gives tomorrow in the evening). */
+function todayLocal(): string {
+  const d = new Date();
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+}
 
 const JOB_TYPES = ['Excavation', 'Asphalte/Planage', 'Béton liquide', 'Gros calibre', 'Double', 'Neige'];
 const SEMI_TRUCK_TYPES = ['Semi 3 Axle', 'Semi 4 Axle', 'Flow Boy'];
@@ -132,7 +138,7 @@ export function DispatchPage() {
   const [title, setTitle] = useState('');
   const [clientId, setClientId] = useState('');
   const [jobType, setJobType] = useState(JOB_TYPES[0]!);
-  const [jobDate, setJobDate] = useState(() => new Date().toISOString().slice(0, 10));
+  const [jobDate, setJobDate] = useState(() => todayLocal());
   const [startTime, setStartTime] = useState('07:00');
   const [endTime, setEndTime] = useState('16:00');
   const [location, setLocation] = useState('');
@@ -296,7 +302,16 @@ export function DispatchPage() {
     void load();
   }, [accessToken]);
 
-  const { pathname } = useLocation();
+  const { pathname, state: routeState } = useLocation();
+  const navigate = useNavigate();
+  // Quick Actions “New Job” (sidebar / mobile) lands here with { newJob } in the route state → open the form.
+  const newJobRequest = (routeState as { newJob?: number } | null)?.newJob;
+  useEffect(() => {
+    if (!newJobRequest) return;
+    openCreate();
+    navigate(pathname, { replace: true, state: null });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [newJobRequest]);
   const recycleRoute = pathname.endsWith('/recycle-bin');
   useEffect(() => {
     if (!recycleRoute || !canDeleteJobs) return;
@@ -339,7 +354,7 @@ export function DispatchPage() {
     setEditJob(null);
     setTitle('');
     setJobType(JOB_TYPES[0]!);
-    setJobDate(new Date().toISOString().slice(0, 10));
+    setJobDate(todayLocal());
     setStartTime('07:00');
     setEndTime('16:00');
     setLocation('');
@@ -364,7 +379,7 @@ export function DispatchPage() {
     setFillMeta({ confidence: {}, sources: {} });
     setHighlight(null);
     baselineRef.current = {
-      clientId, clientReference: '', jobDate: new Date().toISOString().slice(0, 10), startTime: '07:00', truckQuantity: 1,
+      clientId, clientReference: '', jobDate: todayLocal(), startTime: '07:00', truckQuantity: 1,
       truckType: SEMI_TRUCK_TYPES[0]!, location: '', foremanName: '', pickupLocation: '', materialText: '', dumpLocation: '',
       jobType: JOB_TYPES[0]!, billingMethod: 'by_hour', instructions: '',
     };

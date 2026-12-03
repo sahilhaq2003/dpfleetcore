@@ -250,7 +250,7 @@ export function AppShell({ children }: { children: ReactNode }) {
             <div className="space-y-1.5">
               <button
                 type="button"
-                onClick={() => navigate(`${base}/dispatch`)}
+                onClick={() => navigate(`${base}/dispatch`, { state: { newJob: Date.now() } })}
                 className="w-full py-2 px-3 rounded-xl bg-[#2563EB] hover:bg-[#1D4ED8] hover:-translate-y-0.5 hover:shadow-sm text-white text-xs font-semibold flex items-center justify-center gap-1.5 cursor-pointer shadow-2xs"
               >
                 <Plus className="h-3.5 w-3.5" />
@@ -455,7 +455,7 @@ export function AppShell({ children }: { children: ReactNode }) {
               {can('dispatch') && (
                 <button
                   type="button"
-                  onClick={() => navigate(`${base}/dispatch`)}
+                  onClick={() => navigate(`${base}/dispatch`, { state: { newJob: Date.now() } })}
                   aria-label={isFr ? 'Nouveau travail' : 'New Job'}
                   className="lg:hidden h-9 px-2.5 rounded-xl bg-[#2563EB] text-white text-xs font-semibold flex items-center gap-1 active:scale-95 shadow-2xs cursor-pointer"
                 >
@@ -570,7 +570,7 @@ export function AppShell({ children }: { children: ReactNode }) {
                   type="button"
                   onClick={() => {
                     setMobileMenuOpen(false);
-                    navigate(`${base}/dispatch`);
+                    navigate(`${base}/dispatch`, { state: { newJob: Date.now() } });
                   }}
                   className="col-span-2 py-2.5 px-3 rounded-xl bg-[#2563EB] text-white font-semibold flex items-center justify-center gap-1.5 shadow-2xs cursor-pointer"
                 >
