@@ -17,7 +17,7 @@ import { createNotification, writeAudit } from '../services/audit.ts';
 import { sendTestEmail } from '../services/email.ts';
 import { broadcastLiveLocation, notifyCompanyStaff, notifyDriverById } from '../services/notifications.ts';
 import { assignmentsLocked, driverNextStatus, driverPrevStatus, transitionJob, type JobActor, type JobStatus } from '../domain/status/job.ts';
-import { canTransitionWeek, financialPeriodLocked, type WeeklyTimesheetStatus } from '../domain/status/business.ts';
+import { canTransitionWeek, financialPeriodLocked, weeklyEditableByDriver, type WeeklyTimesheetStatus } from '../domain/status/business.ts';
 import { weekStartFor } from '../domain/timesheet/weekly.ts';
 import { JOB_BILL_COLUMNS, jobBillRow } from '../domain/export/jobBillsSheet.ts';
 import { parseDispatchMessage } from '../domain/dispatch-message/parse.ts';
@@ -670,12 +670,16 @@ operationsRouter.post('/weekly-timesheets/build', requireAuth, requireTenant, as
         create: { id: ulid(), companyId, driverId, weekStart: start, weekEnd: end, timeZone, status: 'draft' },
         update: { weekEnd: end },
       });
+      // Once submitted (or further), the driver's numbers are frozen: syncing never rewrites them.
+      const recompute = weekly.status.toLowerCase() === 'draft';
       const jobs = await tx.job.findMany({ where: { companyId, assignedDriverId: driverId, serviceDate: { gte: start, lte: end }, status: { in: [AssignmentStatus.COMPLETED, AssignmentStatus.APPROVED, AssignmentStatus.CLOSED] } } });
+      const existingDays = await tx.timesheetDay.findMany({ where: { timesheetId: weekly.id }, select: { date: true, manuallyEdited: true } });
+      const handEdited = new Set(existingDays.filter((d) => d.manuallyEdited).map((d) => dayKey(d.date)));
+      const existing = new Set(existingDays.map((d) => dayKey(d.date)));
       for (let offset = 0; offset < 7; offset += 1) {
         const date = addUtcDays(start, offset);
-        const jobsForDay = jobs.filter((job) => dayKey(job.serviceDate) === dayKey(date));
-        const netWorkSec = Math.round(jobsForDay.reduce((sum, job) => sum + Number(job.workHours ?? 0), 0) * 3600);
-        const travelSec = Math.round(jobsForDay.reduce((sum, job) => sum + Number(job.travelHours ?? 0), 0) * 3600);
+        if (existing.has(dayKey(date)) && (!recompute || handEdited.has(dayKey(date)))) continue; // keep typed hours
+        const { netWorkSec, travelSec } = jobHoursForDay(jobs, date);
         await tx.timesheetDay.upsert({
           where: { timesheetId_date: { timesheetId: weekly.id, date } },
           create: { id: ulid(), timesheetId: weekly.id, date, dayName: date.toLocaleDateString('en-CA', { weekday: 'long', timeZone: 'UTC' }), netWorkSec, travelSec, totalPaidSec: netWorkSec },
@@ -689,7 +693,22 @@ operationsRouter.post('/weekly-timesheets/build', requireAuth, requireTenant, as
   } catch (error) { next(error); }
 });
 
-const dayLineInput = z.object({ startTime: timeOnly, endTime: timeOnly, breakMinutes: z.number().int().min(0).max(24 * 60), travelHours: z.number().min(0).max(24).default(0), observations: z.string().max(2000).nullable().optional() });
+const dayLineInput = z.union([
+  z.object({ startTime: timeOnly, endTime: timeOnly, breakMinutes: z.number().int().min(0).max(24 * 60), travelHours: z.number().min(0).max(24).default(0), observations: z.string().max(2000).nullable().optional() }),
+  /** Day off: no hours that day. */
+  z.object({ dayOff: z.literal(true), observations: z.string().max(2000).nullable().optional() }),
+  /** Undo a manual edit: go back to the hours of the completed jobs that day. */
+  z.object({ useJobHours: z.literal(true) }),
+]);
+
+/** Work + travel seconds of the completed jobs on one day. */
+function jobHoursForDay(jobs: ReadonlyArray<{ serviceDate: Date; workHours: Prisma.Decimal | null; travelHours: Prisma.Decimal | null }>, date: Date) {
+  const jobsForDay = jobs.filter((job) => dayKey(job.serviceDate) === dayKey(date));
+  return {
+    netWorkSec: Math.round(jobsForDay.reduce((sum, job) => sum + Number(job.workHours ?? 0), 0) * 3600),
+    travelSec: Math.round(jobsForDay.reduce((sum, job) => sum + Number(job.travelHours ?? 0), 0) * 3600),
+  };
+}
 operationsRouter.patch('/weekly-timesheets/:sheetId/lines/:lineId', requireAuth, requireTenant, async (req, res, next) => {
   try {
     const sheetId = id.parse(req.params.sheetId); const lineId = id.parse(req.params.lineId); const body = dayLineInput.parse(req.body);
@@ -697,11 +716,24 @@ operationsRouter.patch('/weekly-timesheets/:sheetId/lines/:lineId', requireAuth,
     if (!sheet) throw new AppError(404, 'TIMESHEET_NOT_FOUND', 'timesheet.notFound');
     const status = sheet.status.toLowerCase() as WeeklyTimesheetStatus;
     const isOwner = req.principal!.veloceRole === 'driver' && sheet.driverId === req.principal!.driverId;
-    if (isOwner && !['draft', 'submitted'].includes(status)) throw new AppError(409, 'TIMESHEET_LOCKED', 'timesheet.locked');
+    if (isOwner && !weeklyEditableByDriver(status)) throw new AppError(409, 'TIMESHEET_LOCKED', 'timesheet.locked');
     if (!isOwner && !req.principal!.abilities.has('approve_timesheets')) throw new AppError(403, 'FORBIDDEN', 'auth.forbidden');
-    const netWorkSec = workSeconds(body.startTime, body.endTime, body.breakMinutes);
-    const travelSec = Math.round(body.travelHours * 3600);
-    const line = await prisma.timesheetDay.update({ where: { id: lineId }, data: { firstStart: body.startTime, lastFinish: body.endTime, breakSec: body.breakMinutes * 60, netWorkSec, travelSec, totalPaidSec: netWorkSec, observations: body.observations } });
+    // The line must belong to this (tenant-checked) timesheet.
+    const existingLine = await prisma.timesheetDay.findFirst({ where: { id: lineId, timesheetId: sheetId } });
+    if (!existingLine) throw new AppError(404, 'TIMESHEET_LINE_NOT_FOUND', 'timesheet.lineNotFound');
+    let data: Prisma.TimesheetDayUpdateInput;
+    if ('useJobHours' in body) {
+      const jobs = await prisma.job.findMany({ where: { companyId: req.tenant!.companyId, assignedDriverId: sheet.driverId, serviceDate: existingLine.date, status: { in: [AssignmentStatus.COMPLETED, AssignmentStatus.APPROVED, AssignmentStatus.CLOSED] } } });
+      const { netWorkSec, travelSec } = jobHoursForDay(jobs, existingLine.date);
+      data = { firstStart: null, lastFinish: null, breakSec: 0, netWorkSec, travelSec, totalPaidSec: netWorkSec, manuallyEdited: false };
+    } else if ('dayOff' in body) {
+      data = { firstStart: null, lastFinish: null, breakSec: 0, netWorkSec: 0, travelSec: 0, totalPaidSec: 0, observations: body.observations ?? existingLine.observations, manuallyEdited: true };
+    } else {
+      const netWorkSec = workSeconds(body.startTime, body.endTime, body.breakMinutes);
+      const travelSec = Math.round(body.travelHours * 3600);
+      data = { firstStart: body.startTime, lastFinish: body.endTime, breakSec: body.breakMinutes * 60, netWorkSec, travelSec, totalPaidSec: netWorkSec, observations: body.observations, manuallyEdited: true };
+    }
+    const line = await prisma.timesheetDay.update({ where: { id: existingLine.id }, data });
     const days = await prisma.timesheetDay.findMany({ where: { timesheetId: sheetId } });
     await prisma.timesheet.update({ where: { id: sheetId }, data: { totalNetWorkSec: days.reduce((sum, item) => sum + item.netWorkSec, 0), totalTravelSec: days.reduce((sum, item) => sum + item.travelSec, 0), totalPaidSec: days.reduce((sum, item) => sum + item.totalPaidSec, 0), version: { increment: 1 } } });
     res.json(line);

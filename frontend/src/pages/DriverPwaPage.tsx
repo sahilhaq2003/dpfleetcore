@@ -107,6 +107,7 @@ interface WeeklySheet {
     netWorkSec: number;
     travelSec: number;
     observations: string | null;
+    manuallyEdited?: boolean;
   }>;
 }
 
@@ -930,6 +931,20 @@ export function DriverPwaPage({ standalone = false }: { standalone?: boolean }) 
 
   async function submitWeek(sheetId: string) {
     if (!accessToken) return;
+    const sheet = sheets.find((x) => x.id === sheetId);
+    if (sheet) {
+      const hours = (sheet.totalNetWorkSec / 3600).toFixed(2);
+      const ok = await appConfirm({
+        title: isFr ? 'Soumettre la feuille de temps ?' : 'Submit this timesheet?',
+        message: isFr
+          ? `Semaine du ${sheet.weekStart.slice(0, 10)} : ${hours} h de travail. Vous pourrez encore la modifier jusqu’à ce que le bureau commence la vérification.`
+          : `Week of ${sheet.weekStart.slice(0, 10)}: ${hours} h of work. You can still edit it until the office starts reviewing.`,
+        confirmLabel: isFr ? 'Soumettre' : 'Submit',
+        cancelLabel: isFr ? 'Annuler' : 'Cancel',
+        tone: 'primary',
+      });
+      if (!ok) return;
+    }
     setError(null);
     try {
       const proof = timesheetProofs[sheetId];
@@ -946,6 +961,24 @@ export function DriverPwaPage({ standalone = false }: { standalone?: boolean }) 
       await loadAll();
     } catch (err) {
       setError(err instanceof ApiClientError ? `${err.code}: ${err.messageKey}` : 'Submission failed');
+    }
+  }
+
+  /** Day off (0 h) or back to the completed jobs' hours, for the day being edited. */
+  async function quickDayAction(kind: 'dayOff' | 'useJobHours') {
+    if (!accessToken || !editLine) return;
+    setError(null);
+    try {
+      await apiFetch(`/api/v1/weekly-timesheets/${editLine.sheetId}/lines/${editLine.lineId}`, {
+        method: 'PATCH',
+        token: accessToken,
+        body: JSON.stringify(kind === 'dayOff' ? { dayOff: true, observations: editLine.observations.trim() || null } : { useJobHours: true }),
+      });
+      setEditLine(null);
+      showToast(kind === 'dayOff' ? (isFr ? 'Journée marquée sans travail.' : 'Marked as day off.') : (isFr ? 'Heures des travaux rétablies.' : 'Job hours restored.'));
+      await loadAll();
+    } catch (err) {
+      setError(err instanceof ApiClientError ? `${err.code}: ${err.messageKey}` : 'Save failed');
     }
   }
 
@@ -1635,7 +1668,7 @@ export function DriverPwaPage({ standalone = false }: { standalone?: boolean }) 
               <div className="flex items-center justify-between px-1">
                 <div className="flex items-center gap-1.5 text-xs font-bold text-slate-700">
                   <Calendar className="h-3.5 w-3.5 text-[#2563EB]" />
-                  <span>{isFr ? 'Feuilles hebdomadaires (auto)' : 'Weekly Timesheets (Auto)'}</span>
+                  <span>{isFr ? 'Feuilles de temps hebdomadaires' : 'Weekly Timesheets'}</span>
                 </div>
                 <button
                   type="button"
@@ -1647,6 +1680,12 @@ export function DriverPwaPage({ standalone = false }: { standalone?: boolean }) 
                   <span>{isFr ? 'Sync tâches' : 'Sync jobs'}</span>
                 </button>
               </div>
+
+              <p className="px-1 text-[11px] text-slate-500">
+                {isFr
+                  ? 'Les heures viennent de vos travaux terminés. Modifiez une journée si besoin, puis soumettez la semaine vous-même.'
+                  : 'Hours come from your completed jobs. Edit any day if needed, then submit the week yourself.'}
+              </p>
 
               {sheets.map((s) => (
                 <div key={s.id} className="rounded-3xl border border-zinc-200 bg-white p-4 space-y-3.5 shadow-sm text-xs">
@@ -1662,11 +1701,14 @@ export function DriverPwaPage({ standalone = false }: { standalone?: boolean }) 
 
                   <div className="divide-y divide-zinc-100 rounded-2xl border border-zinc-200 bg-zinc-50/70 px-3">
                     {s.days.map((d) => {
-                      const canEdit = ['draft', 'submitted'].includes((s.status ?? 'draft').toLowerCase());
+                      const canEdit = ['draft', 'submitted', 'rejected'].includes((s.status ?? 'draft').toLowerCase());
                       return (
                         <div key={d.id} className="py-2.5 flex justify-between items-center gap-2">
                           <div>
                             <span className="font-semibold text-zinc-700">{d.dayName ?? d.date.slice(0, 10)}</span>
+                            {d.manuallyEdited && (
+                              <span className="ml-1.5 rounded bg-amber-100 px-1 py-px text-[9px] font-bold uppercase text-amber-800">{isFr ? 'modifié' : 'edited'}</span>
+                            )}
                             {d.firstStart && d.lastFinish && (
                               <div className="text-[10px] font-mono text-zinc-400">{d.firstStart}–{d.lastFinish}</div>
                             )}
@@ -1736,6 +1778,14 @@ export function DriverPwaPage({ standalone = false }: { standalone?: boolean }) 
                           className={`${mobileInput} h-10`}
                         />
                       </div>
+                      <div className="grid grid-cols-2 gap-2.5">
+                        <button type="button" onClick={() => void quickDayAction('dayOff')} className="h-9 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-[11px] font-semibold text-slate-700 cursor-pointer">
+                          {isFr ? 'Journée sans travail' : 'Day off (0 h)'}
+                        </button>
+                        <button type="button" onClick={() => void quickDayAction('useJobHours')} className="h-9 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-[11px] font-semibold text-slate-700 cursor-pointer">
+                          {isFr ? 'Heures des travaux' : 'Use job hours'}
+                        </button>
+                      </div>
                       <div className="grid grid-cols-2 gap-2.5 pt-1">
                         <button type="button" onClick={() => setEditLine(null)} className="h-10 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-xs font-semibold text-slate-700 cursor-pointer">
                           {isFr ? 'Annuler' : 'Cancel'}
@@ -1747,13 +1797,42 @@ export function DriverPwaPage({ standalone = false }: { standalone?: boolean }) 
                     </form>
                   )}
 
-                  {(s.status ?? 'draft').toLowerCase() === 'draft' && (
+                  {(s.status ?? 'draft').toLowerCase() === 'submitted' && (
+                    <div className="rounded-2xl bg-blue-50 border border-blue-100 px-3 py-2 text-[11px] text-blue-800">
+                      {isFr ? 'Soumise. Vous pouvez encore modifier une journée jusqu’à ce que le bureau commence la vérification.' : 'Submitted. You can still edit a day until the office starts reviewing it.'}
+                    </div>
+                  )}
+
+                  {['draft', 'rejected'].includes((s.status ?? 'draft').toLowerCase()) && (
                     <div className="space-y-2.5">
-                      <label className="flex items-center justify-center gap-2 rounded-2xl border-2 border-dashed border-zinc-300 bg-zinc-50 p-3 text-xs font-semibold text-zinc-700 cursor-pointer">
-                        <Camera className="h-4 w-4 text-[#2563EB]" />
-                        <span>{timesheetProofs[s.id]?.name ?? (isFr ? 'Ajouter une photo de la feuille papier (optionnel)' : 'Add paper timesheet photo (optional)')}</span>
-                        <input type="file" accept="image/*,application/pdf" capture="environment" className="hidden" onChange={(e) => setTimesheetProofs((current) => ({ ...current, [s.id]: e.target.files?.[0] ?? null }))} />
-                      </label>
+                      {(s.status ?? '').toLowerCase() === 'rejected' && (
+                        <div className="rounded-2xl bg-red-50 border border-red-100 px-3 py-2 text-[11px] text-red-800">
+                          {isFr ? 'Renvoyée par le bureau. Corrigez les journées puis soumettez de nouveau.' : 'Returned by the office. Correct the days, then submit again.'}
+                        </div>
+                      )}
+                      <div className="text-[11px] font-semibold text-zinc-600">
+                        {isFr ? 'Photo de la feuille papier (optionnel)' : 'Paper timesheet photo (optional)'}
+                      </div>
+                      <div className="grid grid-cols-2 gap-2">
+                        <label className="flex items-center justify-center gap-1.5 rounded-2xl border-2 border-dashed border-zinc-300 bg-zinc-50 hover:bg-zinc-100 p-3 text-xs font-semibold text-zinc-700 cursor-pointer">
+                          <Camera className="h-4 w-4 text-[#2563EB] shrink-0" />
+                          <span>{isFr ? 'Caméra' : 'Take Photo'}</span>
+                          <input type="file" accept="image/*" capture="environment" className="hidden" onChange={(e) => { setTimesheetProofs((current) => ({ ...current, [s.id]: e.target.files?.[0] ?? null })); e.target.value = ''; }} />
+                        </label>
+                        <label className="flex items-center justify-center gap-1.5 rounded-2xl border-2 border-dashed border-zinc-300 bg-zinc-50 hover:bg-zinc-100 p-3 text-xs font-semibold text-zinc-700 cursor-pointer">
+                          <ImageIcon className="h-4 w-4 text-[#2563EB] shrink-0" />
+                          <span>{isFr ? 'Galerie / PDF' : 'Upload File'}</span>
+                          <input type="file" accept="image/*,application/pdf" className="hidden" onChange={(e) => { setTimesheetProofs((current) => ({ ...current, [s.id]: e.target.files?.[0] ?? null })); e.target.value = ''; }} />
+                        </label>
+                      </div>
+                      {timesheetProofs[s.id] && (
+                        <div className="flex items-center justify-between gap-2 rounded-xl border border-emerald-200 bg-emerald-50 px-3 py-2 text-xs text-emerald-800">
+                          <span className="truncate font-medium">{timesheetProofs[s.id]!.name}</span>
+                          <button type="button" onClick={() => setTimesheetProofs((current) => ({ ...current, [s.id]: null }))} className="shrink-0 font-semibold text-emerald-900 cursor-pointer">
+                            {isFr ? 'Retirer' : 'Remove'}
+                          </button>
+                        </div>
+                      )}
                       {(s.proofDocuments?.length ?? 0) > 0 && <div className="text-[11px] text-emerald-700 font-semibold">{s.proofDocuments!.length} {isFr ? 'preuve(s) déjà jointe(s)' : 'proof file(s) already attached'}</div>}
                       <motion.button
                         type="button"
@@ -1761,7 +1840,7 @@ export function DriverPwaPage({ standalone = false }: { standalone?: boolean }) 
                         onClick={() => void submitWeek(s.id)}
                         className="w-full h-13 rounded-2xl bg-emerald-600 text-white text-sm font-bold cursor-pointer flex items-center justify-center gap-2 shadow"
                       >
-                        <Send className="h-4 w-4" /> {isFr ? 'Soumettre pour approbation' : 'Submit Weekly Timesheet'}
+                        <Send className="h-4 w-4" /> {(s.status ?? '').toLowerCase() === 'rejected' ? (isFr ? 'Soumettre de nouveau' : 'Resubmit Timesheet') : isFr ? 'Soumettre pour approbation' : 'Submit Weekly Timesheet'}
                       </motion.button>
                     </div>
                   )}

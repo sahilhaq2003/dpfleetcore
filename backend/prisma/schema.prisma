@@ -1306,6 +1306,8 @@ model TimesheetDay {
   otherPaidReason String?            @db.VarChar(500)
   observations    String?            @db.Text
   totalPaidSec    Int                @default(0)
+  /// Driver/office typed these hours; job sync must not overwrite them.
+  manuallyEdited  Boolean            @default(false)
   jobLinks        TimesheetJobLink[]
 
   @@unique([timesheetId, date])
