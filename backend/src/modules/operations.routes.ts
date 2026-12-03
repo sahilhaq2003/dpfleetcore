@@ -135,17 +135,28 @@ async function resolvedTruckType(companyId: string, vehicleId: string | null | u
 async function assertResourcesAvailable(companyId: string, input: { jobId?: string; jobDate: string; startTime: string; endTime: string; assignedDriverId?: string | null; assignedVehicleId?: string | null }) {
   if (input.endTime === input.startTime) throw new AppError(400, 'INVALID_TIME_RANGE', 'job.invalidTimeRange');
   const requestedRange = scheduleRange(input.jobDate, input.startTime, input.endTime);
+  let driverName: string | null = null;
+  let unitNumber: string | null = null;
   if (input.assignedDriverId) {
     const driver = await prisma.driver.findFirst({ where: { id: input.assignedDriverId, companyId } });
     if (!driver) throw new AppError(404, 'DRIVER_NOT_FOUND', 'driver.notFound');
-    if (!['available', 'assigned'].includes(driver.status)) throw new AppError(409, 'DRIVER_UNAVAILABLE', 'driver.unavailable', { status: driver.status });
+    if (!['available', 'assigned'].includes(driver.status)) throw new AppError(409, 'DRIVER_UNAVAILABLE', 'driver.unavailable', { status: driver.status, driverName: driver.fullName });
+    driverName = driver.fullName;
   }
   if (input.assignedVehicleId) {
     const vehicle = await prisma.truck.findFirst({ where: { id: input.assignedVehicleId, companyId } });
     if (!vehicle) throw new AppError(404, 'VEHICLE_NOT_FOUND', 'vehicle.notFound');
-    if (![AssignmentStatus.ASSIGNED.toString(), 'AVAILABLE'].includes(vehicle.status)) throw new AppError(409, 'VEHICLE_UNAVAILABLE', 'vehicle.unavailable', { status: vehicle.status });
+    if (![AssignmentStatus.ASSIGNED.toString(), 'AVAILABLE'].includes(vehicle.status)) throw new AppError(409, 'VEHICLE_UNAVAILABLE', 'vehicle.unavailable', { status: vehicle.status, unitNumber: vehicle.unitNumber });
+    unitNumber = vehicle.unitNumber;
     const maintenance = await prisma.maintenanceRecord.findFirst({ where: { companyId, vehicleId: vehicle.id, status: 'open', unavailableStart: { lt: requestedRange.end }, unavailableEnd: { gt: requestedRange.start } } });
-    if (maintenance) throw new AppError(409, 'VEHICLE_MAINTENANCE_CONFLICT', 'vehicle.maintenanceConflict');
+    if (maintenance) {
+      throw new AppError(409, 'VEHICLE_MAINTENANCE_CONFLICT', 'vehicle.maintenanceConflict', {
+        unitNumber: vehicle.unitNumber,
+        serviceType: maintenance.serviceType,
+        unavailableStart: maintenance.unavailableStart?.toISOString() ?? null,
+        unavailableEnd: maintenance.unavailableEnd?.toISOString() ?? null,
+      });
+    }
   }
   const date = new Date(`${input.jobDate}T00:00:00.000Z`);
   const previousDate = addUtcDays(date, -1);
@@ -159,16 +170,29 @@ async function assertResourcesAvailable(companyId: string, input: { jobId?: stri
         ...(input.assignedVehicleId ? [{ assignedVehicleId: input.assignedVehicleId }] : []),
       ],
     },
-    select: { id: true, jobNumber: true, serviceDate: true, startTime: true, endTime: true, assignedDriverId: true, assignedVehicleId: true },
+    select: {
+      id: true, jobNumber: true, title: true, clientNameSnapshot: true, location: true, serviceDate: true, startTime: true, endTime: true,
+      assignedDriverId: true, assignedVehicleId: true,
+    },
   });
   const overlap = conflicts.find((other) => other.startTime && other.endTime && datedIntervalsOverlap(
     { date: input.jobDate, start: input.startTime, end: input.endTime },
     { date: dayKey(other.serviceDate), start: other.startTime, end: other.endTime },
   ));
   if (overlap) {
+    // Say exactly what clashes so the dispatcher can fix it (not just “conflict”).
+    const resources: Array<'driver' | 'vehicle'> = [];
+    if (input.assignedDriverId && overlap.assignedDriverId === input.assignedDriverId) resources.push('driver');
+    if (input.assignedVehicleId && overlap.assignedVehicleId === input.assignedVehicleId) resources.push('vehicle');
     throw new AppError(409, 'SCHEDULE_CONFLICT', 'job.scheduleConflict', {
+      resources,
+      driverName: resources.includes('driver') ? driverName : null,
+      unitNumber: resources.includes('vehicle') ? unitNumber : null,
       jobNumber: overlap.jobNumber,
-      date: input.jobDate,
+      title: overlap.title,
+      clientName: overlap.clientNameSnapshot,
+      location: overlap.location,
+      date: dayKey(overlap.serviceDate),
       startTime: overlap.startTime,
       endTime: overlap.endTime,
     });

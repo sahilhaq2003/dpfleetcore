@@ -30,6 +30,7 @@ import { apiFetch, ApiClientError } from '../services/api/client.ts';
 import { useLiveRefresh } from '../hooks/useLiveRefresh.ts';
 import { useAuthStore } from '../stores/authStore.ts';
 import { StatusBadge } from '../components/ui/StatusBadge.tsx';
+import { describeJobError } from '../features/dispatch/jobErrorMessage.ts';
 
 /** Today as YYYY-MM-DD on the dispatcher’s own calendar (toISOString() is UTC and gives tomorrow in the evening). */
 function todayLocal(): string {
@@ -518,7 +519,7 @@ export function DispatchPage() {
       setCreateOpen(false);
       await load();
     } catch (err) {
-      const msg = err instanceof ApiClientError ? `${err.code}: ${err.messageKey}` : 'Failed to save job';
+      const msg = err instanceof ApiClientError ? describeJobError(err, isFr) : (isFr ? 'Impossible d’enregistrer le travail.' : 'Failed to save job');
       setFormError(msg);
       setError(msg);
     }
