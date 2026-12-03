@@ -19,7 +19,7 @@ import { JobBillsSheetTable } from '../features/bills/JobBillsSheetTable.tsx';
 import { JobBillTaxSettingsDialog, type JobBillTaxState } from '../features/bills/JobBillTaxSettingsDialog.tsx';
 import { parseFuelCardHint } from '../features/fleet/fleetHelpers.ts';
 import { useFleetPartners } from '../features/fleet/useFleetPartners.ts';
-import { applySuggestions, suggestFromJob, suggestRate, supplierFor } from '../features/bills/jobBillAutofill.ts';
+import { applySuggestions, endOfMonth, invoiceNumberFor, suggestFromJob, suggestRate, supplierFor } from '../features/bills/jobBillAutofill.ts';
 import {
   CollapsibleFormPanel,
   DataLoadingCard,
@@ -401,7 +401,7 @@ export function BillsPage({ category }: { category: 'job' | 'gas' | 'other' }) {
   const fr = locale === 'fr-CA';
   const [items, setItems] = useState<BillItem[]>([]);
   const [initialLoading, setInitialLoading] = useState(true);
-  const [jobs, setJobs] = useState<Array<{ id: string; jobNumber: string; title: string | null; clientNameSnapshot?: string | null; client?: { name?: string | null } | null; startTime?: string | null; endTime?: string | null; location?: string | null; jobType?: string | null; assignedDriverId?: string | null; assignedVehicleId?: string | null; agreedRate?: string | number | null; workHours?: string | number | null }>>([]);
+  const [jobs, setJobs] = useState<Array<{ id: string; jobNumber: string; title: string | null; clientNameSnapshot?: string | null; client?: { name?: string | null } | null; startTime?: string | null; endTime?: string | null; location?: string | null; jobType?: string | null; materialText?: string | null; assignedDriverId?: string | null; assignedVehicleId?: string | null; agreedRate?: string | number | null; workHours?: string | number | null }>>([]);
   const [drivers, setDrivers] = useState<Array<{ id: string; fullName: string }>>([]);
   const [trucks, setTrucks] = useState<Array<{ id: string; unitNumber: string; plate: string; cardHint?: string | null; ownershipType?: string | null; businessPartnerName?: string | null }>>([]);
   const [formOpen, setFormOpen] = useState(false);
@@ -444,6 +444,9 @@ export function BillsPage({ category }: { category: 'job' | 'gas' | 'other' }) {
         // SUPPLIER from the dispatched truck/driver; the general Vendor field follows it.
         supplierName: supplier,
         vendor: supplier,
+        // INVOICE NO. "DRIVER" for driver work; INVOICE DATE = last day of the bill's month.
+        supplierInvoiceNumber: invoiceNumberFor(supplier, driver?.fullName),
+        supplierInvoiceDate: endOfMonth(out.billDate),
         rate: suggestRate({ job, customer: out.customerName, mode: out.jobBillMode, bills: items }),
       }, autoFilled.current);
     }
@@ -549,12 +552,16 @@ export function BillsPage({ category }: { category: 'job' | 'gas' | 'other' }) {
       .finally(() => setInitialLoading(false));
   };
   useEffect(() => {
-    setForm((f) => ({
-      ...f,
-      billType: category === 'job' ? 'by_hour' : category === 'gas' ? 'gas' : 'toll',
-      jobBillMode: category === 'job' ? 'by_hour' : '',
-      quantityUnit: category === 'job' ? 'hours' : '',
-    }));
+    setForm((f) => {
+      const next = {
+        ...f,
+        billType: category === 'job' ? 'by_hour' : category === 'gas' ? 'gas' : 'toll',
+        jobBillMode: category === 'job' ? 'by_hour' : '',
+        quantityUnit: category === 'job' ? 'hours' : '',
+      };
+      // INVOICE DATE starts at the end of the bill date's month (still editable, tagged "auto").
+      return category === 'job' ? applySuggestions(next, { supplierInvoiceDate: endOfMonth(next.billDate) }, autoFilled.current) : next;
+    });
     load();
   }, [accessToken, category]);
 
@@ -752,7 +759,7 @@ export function BillsPage({ category }: { category: 'job' | 'gas' | 'other' }) {
           </div>
           <div>
             <label className={fieldLabel}>{fr ? 'Date *' : 'Bill Date *'}</label>
-            <input type="date" required className={fieldInput} value={form.billDate} onChange={(e) => setForm({ ...form, billDate: e.target.value })} />
+            <input type="date" required className={fieldInput} value={form.billDate} onChange={(e) => setForm(withAutofill({ ...form, billDate: e.target.value }))} />
           </div>
           <div>
             <label className={fieldLabel}>{fr ? '# Facture' : 'Bill #'}</label>
@@ -769,8 +776,8 @@ export function BillsPage({ category }: { category: 'job' | 'gas' | 'other' }) {
           {category === 'job' && (
             <>
               <div><label className={fieldLabel}>{fr ? 'Date d’entrée' : 'Date of Entry'}</label><input type="date" className={fieldInput} value={form.entryDate} onChange={(e) => setForm({ ...form, entryDate: e.target.value })} /></div>
-              <div><label className={fieldLabel}>{fr ? 'Date facture fournisseur' : 'Supplier Invoice Date'}</label><input type="date" className={fieldInput} value={form.supplierInvoiceDate} onChange={(e) => setForm({ ...form, supplierInvoiceDate: e.target.value })} /></div>
-              <div><label className={fieldLabel}>{fr ? 'No facture fournisseur' : 'Supplier Invoice No.'}</label><input className={fieldInput} value={form.supplierInvoiceNumber} onChange={(e) => setForm({ ...form, supplierInvoiceNumber: e.target.value })} /></div>
+              <div><label className={fieldLabel}>{fr ? 'Date facture fournisseur' : 'Supplier Invoice Date'}{autoTag('supplierInvoiceDate')}</label><input type="date" className={fieldInput} value={form.supplierInvoiceDate} onChange={(e) => setForm({ ...form, supplierInvoiceDate: e.target.value })} /></div>
+              <div><label className={fieldLabel}>{fr ? 'No facture fournisseur' : 'Supplier Invoice No.'}{autoTag('supplierInvoiceNumber')}</label><input className={fieldInput} value={form.supplierInvoiceNumber} onChange={(e) => setForm({ ...form, supplierInvoiceNumber: e.target.value })} /></div>
               <div><label className={fieldLabel}>{fr ? 'Fournisseur' : 'Supplier'}{autoTag('supplierName')}</label><input className={fieldInput} value={form.supplierName} onChange={(e) => setForm({ ...form, supplierName: e.target.value })} /></div>
               <div><label className={fieldLabel}>{fr ? 'Client' : 'Client'}{autoTag('customerName')}</label><input className={fieldInput} value={form.customerName} onChange={(e) => setForm({ ...form, customerName: e.target.value })} onBlur={() => setForm((f) => withAutofill(f))} /></div>
               <div><label className={fieldLabel}>{fr ? 'Heures (de - à)' : 'Time'}{autoTag('workTime')}</label><input className={fieldInput} placeholder="7:00 - 15:00" value={form.workTime} onChange={(e) => setForm({ ...form, workTime: e.target.value })} /></div>
@@ -1304,6 +1311,7 @@ export function WeeklyTimesheetsPage() {
                   <strong className="text-sm">{w.driver.fullName}</strong> · <span className="font-mono">{w.weekStart.slice(0, 10)} → {w.weekEnd.slice(0, 10)}</span>
                   <div className="font-mono text-[var(--text-muted)]">
                     Work: {(w.totalNetWorkSec / 3600).toFixed(2)}h · Travel: {(w.totalTravelSec / 3600).toFixed(2)}h
+                    {' · '}<strong className="text-[var(--text)]">Total: {((w.totalNetWorkSec + w.totalTravelSec) / 3600).toFixed(2)}h</strong>
                   </div>
                 </div>
                 <div className="flex flex-wrap items-center gap-1.5">
@@ -1336,6 +1344,7 @@ export function WeeklyTimesheetsPage() {
                     <div className="font-semibold">{d.dayName?.slice(0, 3) ?? d.date.slice(5, 10)}</div>
                     <div className="font-mono font-bold mt-0.5">{(d.netWorkSec / 3600).toFixed(2)}h</div>
                     {d.travelSec > 0 && <div className="font-mono text-[10px] text-[var(--text-muted)]">T:{(d.travelSec / 3600).toFixed(1)}h</div>}
+                    {d.travelSec > 0 && <div className="font-mono text-[10px] font-semibold">{fr ? 'Total' : 'Total'}: {((d.netWorkSec + d.travelSec) / 3600).toFixed(2)}h</div>}
                   </div>
                 ))}
               </div>

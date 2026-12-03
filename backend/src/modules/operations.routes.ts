@@ -1755,14 +1755,11 @@ operationsRouter.put('/bills/tax-settings', requireAuth, requireTenant, requireA
 
 /**
  * Look of docs/Dulan.xlsx: blue header (#6D9EEB) with medium light-grey borders, Calibri 11,
- * left-aligned cells, and columns A–O in yellow while a line is not yet invoiced to the customer
- * (Sheet1 = lines being processed are all yellow; Sheet2 = invoiced history has no fill).
+ * left-aligned cells. Rows have no yellow highlight.
  */
 const XLSX_FONT = { name: 'Calibri', family: 2, size: 11, color: { argb: 'FF000000' } };
 const XLSX_HEADER_FILL: ExcelJS.Fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FF6D9EEB' }, bgColor: { argb: 'FF6D9EEB' } };
-const XLSX_PENDING_FILL: ExcelJS.Fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFFFFF00' } };
 const XLSX_HEADER_BORDER_SIDE: Partial<ExcelJS.Border> = { style: 'medium', color: { argb: 'FFCCCCCC' } };
-const XLSX_PENDING_COLUMNS = 15; // A (DATE OF ENTRY) … O (Taux/H), as in the workbook
 
 const ACCOUNTING_FMT = '_("$"* #,##0.00_);_("$"* (#,##0.00);_("$"* "-"??_);_(@_)';
 
@@ -1843,26 +1840,16 @@ operationsRouter.get('/bills/export.xlsx', requireAuth, requireTenant, requireAb
         cell.font = XLSX_FONT;
         cell.alignment = { horizontal: 'left' };
       }
-      // Keep the workbook's live formulas: Total = Heures/voyages × Taux/H; TOTAL falls back to Total.
-      if (row.lineTotal !== null) {
-        excelRow.getCell('lineTotal').value = { formula: `${letter('quantity')}${r}*${letter('rate')}${r}`, result: row.lineTotal as number };
-      }
-      if (bill.amount === null && row.lineTotal !== null) {
-        excelRow.getCell('invoiceTotal').value = { formula: `${letter('lineTotal')}${r}`, result: row.lineTotal as number };
-      }
-      // Deduction & taxes as live formulas on TOTAL, like the workbook (Sheet1 columns Q–U).
+      // Deduction & taxes as live formulas on the line's total (no TOTAL column in the sheet any more,
+      // so the total itself is the literal computed value).
       if (taxes.enabled && typeof row.invoiceTotal === 'number') {
-        const total = `${letter('invoiceTotal')}${r}`;
+        const total = String(row.invoiceTotal);
         const net = `${letter('netTotal')}${r}`;
         excelRow.getCell('deduction').value = { formula: `${total}*${taxes.deductionPct}/100`, result: row.deduction as number };
         excelRow.getCell('netTotal').value = { formula: `${total}-${letter('deduction')}${r}`, result: row.netTotal as number };
         excelRow.getCell('gst').value = { formula: `${net}*${taxes.gstPct}/100`, result: row.gst as number };
         excelRow.getCell('qst').value = { formula: `${net}*${taxes.qstPct}/100`, result: row.qst as number };
         excelRow.getCell('totalWithTax').value = { formula: `SUM(${net}:${letter('qst')}${r})`, result: row.totalWithTax as number };
-      }
-      // Not invoiced to the customer yet → yellow on A–O, like the workbook's working sheet.
-      if (!row.customerInvoiceNumber) {
-        for (let c = 1; c <= XLSX_PENDING_COLUMNS; c += 1) excelRow.getCell(c).fill = XLSX_PENDING_FILL;
       }
     }
 

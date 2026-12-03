@@ -34,6 +34,7 @@ import {
   PauseCircle,
   PlayCircle,
   MessageSquare,
+  Package,
 } from 'lucide-react';
 import { apiFetch, ApiClientError } from '../services/api/client.ts';
 import { useLiveRefresh } from '../hooks/useLiveRefresh.ts';
@@ -84,6 +85,8 @@ interface DriverJob {
   googleMapsUrl?: string | null;
   navigationUrl?: string;
   instructions: string | null;
+  /** Product / material to haul, entered at dispatch. */
+  materialText?: string | null;
   /** The client's dispatch message as pasted by dispatch (verbatim) and its translation, if any. */
   originalSms?: string | null;
   travelHours: string | null;
@@ -689,6 +692,7 @@ export function DriverPwaPage({ standalone = false }: { standalone?: boolean }) 
         message: [
           `${job.jobNumber} — ${jobName}`,
           job.location ? `📍 ${job.location}` : null,
+          job.materialText?.trim() ? `📦 ${job.materialText}` : null,
           `🕒 ${startsAt}`,
           '',
           isFr
@@ -1301,6 +1305,11 @@ export function DriverPwaPage({ standalone = false }: { standalone?: boolean }) 
 
                     {/* Info Chips */}
                     <div className="flex flex-wrap gap-1.5 text-[11px]">
+                      {job.materialText?.trim() && (
+                        <span className="px-2.5 py-1 rounded-full bg-amber-100 text-amber-900 font-semibold">
+                          <Package className="h-3 w-3 inline mr-1" /> {isFr ? 'Produit' : 'Product'}: {job.materialText}
+                        </span>
+                      )}
                       {job.assignedVehicle && (
                         <span className="px-2.5 py-1 rounded-full bg-zinc-100 text-zinc-800 font-semibold">
                           <Truck className="h-3 w-3 inline mr-1" /> {job.assignedVehicle.unitNumber} ({job.assignedVehicle.plate})
@@ -1716,6 +1725,7 @@ export function DriverPwaPage({ standalone = false }: { standalone?: boolean }) 
                       <div className="font-extrabold text-sm text-zinc-900">{s.weekStart.slice(0, 10)} → {s.weekEnd.slice(0, 10)}</div>
                       <div className="font-mono text-zinc-500 mt-0.5">
                         Work: {(s.totalNetWorkSec / 3600).toFixed(2)}h · Travel: {(s.totalTravelSec / 3600).toFixed(2)}h
+                        {' · '}<strong className="text-zinc-900">Total: {((s.totalNetWorkSec + s.totalTravelSec) / 3600).toFixed(2)}h</strong>
                       </div>
                     </div>
                     <StatusBadge status={(s.status ?? 'draft').toUpperCase()} locale={locale} />

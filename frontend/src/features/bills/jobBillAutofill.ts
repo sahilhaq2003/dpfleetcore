@@ -14,6 +14,8 @@ export interface AutofillJob {
   endTime?: string | null;
   location?: string | null;
   jobType?: string | null;
+  /** Product / material entered at dispatch. */
+  materialText?: string | null;
   assignedDriverId?: string | null;
   assignedVehicleId?: string | null;
   agreedRate?: string | number | null;
@@ -64,6 +66,26 @@ export function supplierFor(opts: {
   return partner || supplierForDriver(opts.driverName);
 }
 
+/** INVOICE DATE: the last day of the bill's month ("2026-02-10" → "2026-02-28"). */
+export function endOfMonth(date: string | null | undefined): string | null {
+  const m = /^(\d{4})-(\d{2})-\d{2}$/.exec(date ?? '');
+  if (!m) return null;
+  const year = Number(m[1]);
+  const month = Number(m[2]);
+  if (month < 1 || month > 12) return null;
+  const lastDay = new Date(Date.UTC(year, month, 0)).getUTCDate();
+  return `${m[1]}-${m[2]}-${String(lastDay).padStart(2, '0')}`;
+}
+
+/**
+ * INVOICE NO.: "DRIVER" when the work is billed under a driver. A partner's truck has the
+ * partner's own invoice number, so it gets '' (clears a previous auto "DRIVER"); nobody yet → null.
+ */
+export function invoiceNumberFor(supplier: string | null, driverName: string | null | undefined): string | null {
+  if (!supplier) return null;
+  return supplier === supplierForDriver(driverName) ? 'DRIVER' : '';
+}
+
 /** Fields that come straight from the selected job. */
 export function suggestFromJob(job: AutofillJob, mode: string): Record<string, string | null> {
   return {
@@ -71,7 +93,8 @@ export function suggestFromJob(job: AutofillJob, mode: string): Record<string, s
     workTime: job.startTime && job.endTime ? `${job.startTime} - ${job.endTime}` : null,
     workPlace: job.location?.trim() || null,
     jobNumberRef: job.jobNumber || null,
-    productComment: job.jobType?.trim() || null,
+    // PRODUIT: the product entered at dispatch; older jobs without one fall back to the job type.
+    productComment: job.materialText?.trim() || job.jobType?.trim() || null,
     driverId: job.assignedDriverId || null,
     vehicleId: job.assignedVehicleId || null,
     quantityValue: mode === 'by_hour' ? quantity(job.workHours) : null,

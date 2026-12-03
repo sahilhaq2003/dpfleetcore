@@ -18,8 +18,6 @@ export interface JobBillSheetItem extends Omit<JobBillSource, 'jobNumber' | 'tru
   originalName?: string | null;
 }
 
-/** Columns A–O are yellow while a line is not invoiced to the customer, as in docs/Dulan.xlsx. */
-const PENDING_COLUMNS = 15;
 /** Excel width (characters) → pixels, capped so very wide workbook columns (PLACE) stay readable. */
 const px = (column: JobBillColumn) => Math.min(Math.max(Math.round(column.width * 7.5), 72), column.key === 'place' ? 380 : 260);
 const SUM_KEYS = new Set(['quantity', 'lineTotal', 'invoiceTotal', 'amount', 'deduction', 'netTotal', 'gst', 'qst', 'totalWithTax']);
@@ -32,7 +30,7 @@ const STATUS_CLASS: Record<string, string> = {
 
 /**
  * Job Bills on screen with exactly the columns, order and look of the Excel download
- * (docs/Dulan.xlsx): blue header, grid lines, yellow not-yet-invoiced lines.
+ * (docs/Dulan.xlsx): blue header and grid lines. No yellow highlight on rows.
  */
 export function JobBillsSheetTable({ bills, fr, currency, onViewDocument, taxes }: {
   bills: JobBillSheetItem[];
@@ -130,7 +128,8 @@ export function JobBillsSheetTable({ bills, fr, currency, onViewDocument, taxes 
   const page = (dir: -1 | 1) => scrollRef.current?.scrollBy({ left: dir * Math.max(200, (scrollRef.current?.clientWidth ?? 600) * 0.7), behavior: 'smooth' });
   const overflowing = scrollWidth > clientWidth + 1;
 
-  const headCell = 'border-2 border-[#CCCCCC] bg-[#6D9EEB] px-2 py-1.5 text-left align-bottom font-bold text-black whitespace-normal leading-tight';
+  // Headers: always capitals, larger, dark text on the workbook blue so they read clearly.
+  const headCell = 'border-2 border-[#CCCCCC] bg-[#6D9EEB] px-2 py-2 text-left align-middle text-[12.5px] font-extrabold uppercase tracking-wide text-[#0B1F44] whitespace-normal leading-tight';
   const bodyCell = 'border border-[#D9D9D9] px-2 py-1 text-left whitespace-nowrap overflow-hidden text-ellipsis';
   const rowNumCell = 'sticky left-0 z-10 w-10 min-w-10 border border-[#D9D9D9] bg-[#F3F3F3] px-1 text-center text-[10px] text-zinc-500';
 
@@ -176,13 +175,12 @@ export function JobBillsSheetTable({ bills, fr, currency, onViewDocument, taxes 
           </thead>
           <tbody>
             {rows.map(({ id, row }, index) => {
-              const pending = !row.customerInvoiceNumber;
               return (
                 <tr key={id} className="hover:[&>td]:brightness-95">
                   <td className={rowNumCell}>{index + 2}</td>
                   {columns.map((column, i) => {
                     const value = row[column.key];
-                    const bg = pending && i < PENDING_COLUMNS ? 'bg-[#FFFF00]' : 'bg-white';
+                    const bg = 'bg-white';
                     // DATE OF ENTRY stays visible while scrolling sideways.
                     const cellBase = `${bodyCell} ${bg} ${i === 0 ? 'sticky left-10 z-10' : ''}`;
                     if (column.key === 'document') {

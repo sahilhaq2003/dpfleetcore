@@ -1,7 +1,7 @@
 /** Job Bills auto-fill: sensible suggestions, and never overwriting what the user typed. */
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { applySuggestions, suggestFromJob, suggestRate, supplierFor, supplierForDriver } from '../../src/features/bills/jobBillAutofill.ts';
+import { applySuggestions, endOfMonth, invoiceNumberFor, suggestFromJob, suggestRate, supplierFor, supplierForDriver } from '../../src/features/bills/jobBillAutofill.ts';
 
 const FMJ_PARTNERS = { enabled: true, partners: [{ name: 'Abdul', color: 'red' as const }, { name: 'Elie', color: 'purple' as const }] };
 
@@ -30,6 +30,20 @@ test('supplier follows the workbook "DRIVER - NAME" convention', () => {
   assert.equal(supplierForDriver(null), null);
 });
 
+test('INVOICE DATE = last day of the bill month (leap years too)', () => {
+  assert.equal(endOfMonth('2026-12-03'), '2026-12-31');
+  assert.equal(endOfMonth('2026-02-10'), '2026-02-28');
+  assert.equal(endOfMonth('2028-02-01'), '2028-02-29');
+  assert.equal(endOfMonth('2026-04-30'), '2026-04-30');
+  assert.equal(endOfMonth(''), null);
+});
+
+test('INVOICE NO. = DRIVER for driver work, cleared for a partner truck', () => {
+  assert.equal(invoiceNumberFor('DRIVER - SUJI', 'Suji'), 'DRIVER');
+  assert.equal(invoiceNumberFor('Abdul', 'Alain'), '');
+  assert.equal(invoiceNumberFor(null, null), null);
+});
+
 test('job fields', () => {
   const s = suggestFromJob(job, 'by_hour');
   assert.equal(s.customerName, 'AXO CONSTRUCTION');
@@ -40,6 +54,11 @@ test('job fields', () => {
   assert.equal(s.quantityValue, '8.5');
   assert.equal(suggestFromJob(job, 'by_ton').quantityValue, null); // hours are not tonnes
   assert.equal(suggestFromJob({ jobNumber: 'X', client: { name: 'Bucaro' } }, 'by_hour').customerName, 'Bucaro');
+});
+
+test('PRODUIT comes from the product entered at dispatch, else the job type', () => {
+  assert.equal(suggestFromJob({ ...job, materialText: ' MG-20 ' }, 'by_hour').productComment, 'MG-20');
+  assert.equal(suggestFromJob(job, 'by_hour').productComment, 'Asphalte');
 });
 
 test('rate: agreed job rate first, else the latest bill for the same client and mode', () => {

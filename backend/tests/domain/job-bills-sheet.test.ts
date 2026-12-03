@@ -9,8 +9,7 @@ import { JOB_BILL_COLUMNS, WORKBOOK_COLUMNS, jobBillRow, jobDescriptionFor } fro
 test('column order and headers follow the workbook', () => {
   assert.deepEqual(WORKBOOK_COLUMNS.map((c) => c.header), [
     'DATE OF ENTRY', 'INVOICE DATE', 'INVOICE NO.', 'SUPPLIER', 'CLIENT', 'JOB DESCRIPTION', 'TIME', 'PLACE',
-    'JOB NUM.', 'CAMION', 'DATE', 'BILL NO.', 'PRODUIT/COMMENT', 'Heures/voyages', 'Taux/H', 'Total',
-    'INVOICE NUMBER', 'INVOICE DATE', 'TOTAL', 'COMMENT',
+    'JOB NUM.', 'CAMION', 'BILL NO.', 'BILL DATE', 'PRODUIT/COMMENT', 'HEURES/VOYAGES', 'TAUX/H', 'NOTE',
   ]);
 });
 
@@ -52,9 +51,9 @@ test('recorded amount wins for TOTAL; missing rate leaves Total empty', () => {
   assert.equal(row.supplier, 'DRIVER - SUJI');
 });
 
-test('original Job Bills fields are kept after the workbook columns', () => {
-  assert.deepEqual(JOB_BILL_COLUMNS.slice(0, 20).map((c) => c.key), WORKBOOK_COLUMNS.map((c) => c.key));
-  assert.deepEqual(JOB_BILL_COLUMNS.slice(20).map((c) => c.header), ['DRIVER', 'JOB TITLE', 'UNIT #', 'TYPE', 'VENDOR', 'QTY UNIT', 'AMOUNT', 'STATUS', 'DOCUMENT']);
+test('after TAUX/H only NOTE and DOCUMENT; the row still carries the app fields', () => {
+  assert.deepEqual(JOB_BILL_COLUMNS.slice(0, 16).map((c) => c.key), WORKBOOK_COLUMNS.map((c) => c.key));
+  assert.deepEqual(JOB_BILL_COLUMNS.slice(14).map((c) => c.header), ['TAUX/H', 'NOTE', 'DOCUMENT']);
   const row = jobBillRow({
     createdAt: '2026-01-01', billDate: '2026-01-02', billType: 'by_hour', vendor: 'Vendor Inc', amount: '1200.50',
     driverName: 'Suji', jobTitle: 'Asphalte Dickson', truckUnit: '#03', quantityUnit: 'hours', status: 'approved', document: 'ticket.pdf',
@@ -75,12 +74,12 @@ test('original Job Bills fields are kept after the workbook columns', () => {
 test('deduction + taxes: off by default, workbook maths when on', async () => {
   const m = await import('../../src/domain/export/jobBillsSheet.ts');
   assert.equal(m.DEFAULT_JOB_BILL_TAXES.enabled, false);
-  assert.equal(m.jobBillColumnsFor(m.DEFAULT_JOB_BILL_TAXES).length, 29);
+  assert.equal(m.jobBillColumnsFor(m.DEFAULT_JOB_BILL_TAXES).length, 17);
   const on = m.normalizeJobBillTaxes({ enabled: true, deductionLabel: ' Commission ', deductionPct: 5, gstPct: 5, qstPct: 9.975 });
   const cols = m.jobBillColumnsFor(on);
-  assert.equal(cols.length, 34);
-  assert.deepEqual(cols.slice(20, 25).map((c) => c.header), ['COMMISSION 5%', 'NET TOTAL', 'TPS/GST 5%', 'TVQ/QST 9.975%', 'TOTAL WITH TAX']);
-  assert.equal(cols[25]!.key, 'driver'); // app fields stay last
+  assert.equal(cols.length, 22);
+  assert.deepEqual(cols.slice(16, 21).map((c) => c.header), ['COMMISSION 5%', 'NET TOTAL', 'TPS/GST 5%', 'TVQ/QST 9.975%', 'TOTAL WITH TAX']);
+  assert.equal(cols[21]!.key, 'document'); // DOCUMENT stays last
   // Workbook row: Total 1000 → −50 → 950 → +47.50 +94.76 → 1092.26
   assert.deepEqual(m.jobBillTaxBreakdown(1000, on), { deduction: 50, netTotal: 950, gst: 47.5, qst: 94.76, totalWithTax: 1092.26 });
   const row = m.jobBillRowWithTaxes({ createdAt: '2026-01-01', billDate: '2026-01-02', billType: 'by_hour', quantityValue: '8', rate: '125' }, on);

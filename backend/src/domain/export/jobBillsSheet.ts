@@ -31,29 +31,19 @@ export const JOB_BILL_COLUMNS: readonly JobBillColumn[] = [
   { key: 'place', header: 'PLACE', kind: 'text', width: 99.89 },
   { key: 'jobNumber', header: 'JOB NUM.', kind: 'text', width: 23.89 },
   { key: 'truck', header: 'CAMION', kind: 'text', width: 23.89 },
-  { key: 'workDate', header: 'DATE', kind: 'date', width: 14.66 },
   { key: 'billNumber', header: 'BILL NO.', kind: 'text', width: 23.89 },
+  // The bill's own date, right after its number.
+  { key: 'workDate', header: 'BILL DATE', kind: 'date', width: 14.66 },
   { key: 'productComment', header: 'PRODUIT/COMMENT', kind: 'text', width: 23.89 },
-  { key: 'quantity', header: 'Heures/voyages', kind: 'number', width: 7.89 },
-  { key: 'rate', header: 'Taux/H', kind: 'money', width: 12.89 },
-  { key: 'lineTotal', header: 'Total', kind: 'money', width: 12.55 },
-  { key: 'customerInvoiceNumber', header: 'INVOICE NUMBER', kind: 'text', width: 12 },
-  { key: 'customerInvoiceDate', header: 'INVOICE DATE', kind: 'date', width: 13.33 },
-  { key: 'invoiceTotal', header: 'TOTAL', kind: 'money', width: 16.44 },
-  { key: 'comment', header: 'COMMENT', kind: 'text', width: 18.33 },
-  // App fields kept from the original Job Bills list (after the workbook layout, so its order is unchanged).
-  { key: 'driver', header: 'DRIVER', kind: 'text', width: 22, extra: true },
-  { key: 'jobTitle', header: 'JOB TITLE', kind: 'text', width: 26, extra: true },
-  { key: 'truckUnit', header: 'UNIT #', kind: 'text', width: 10, extra: true },
-  { key: 'billType', header: 'TYPE', kind: 'text', width: 14, extra: true },
-  { key: 'vendor', header: 'VENDOR', kind: 'text', width: 26, extra: true },
-  { key: 'quantityUnit', header: 'QTY UNIT', kind: 'text', width: 10, extra: true },
-  { key: 'amount', header: 'AMOUNT', kind: 'money', width: 14, extra: true },
-  { key: 'status', header: 'STATUS', kind: 'text', width: 12, extra: true },
+  { key: 'quantity', header: 'HEURES/VOYAGES', kind: 'number', width: 7.89 },
+  { key: 'rate', header: 'TAUX/H', kind: 'money', width: 12.89 },
+  // After TAUX/H only the bill's note and its document (totals and customer-invoice columns removed;
+  // the row still computes them, e.g. for the optional taxes).
+  { key: 'comment', header: 'NOTE', kind: 'text', width: 18.33 },
   { key: 'document', header: 'DOCUMENT', kind: 'text', width: 28, extra: true },
 ];
 
-/** The 20 columns of the manual billing workbook, in its order. */
+/** The sheet's columns before the app's own DOCUMENT column, in order. */
 export const WORKBOOK_COLUMNS: readonly JobBillColumn[] = JOB_BILL_COLUMNS.filter((c) => !c.extra);
 
 /** Workbook wording for the job billing mode (column JOB DESCRIPTION). */
