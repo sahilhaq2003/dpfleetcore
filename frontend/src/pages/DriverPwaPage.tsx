@@ -69,6 +69,19 @@ import { buildGoogleMapsDirectionsUrl } from '../utils/googleMaps.ts';
 
 type DriverTab = 'jobs' | 'bills' | 'timesheet' | 'profile';
 
+/** Text compared ignoring case, accents, punctuation and spacing. */
+const looseText = (s: string) => s.normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
+
+/**
+ * True when every line of the instructions comes from the client's message (original or its
+ * translation) — i.e. it was auto-filled from it and is already shown in the Client message box.
+ */
+function repeatsClientMessage(instructions: string, ...messages: Array<string | null | undefined>): boolean {
+  const sources = messages.map((m) => looseText(m ?? '')).filter(Boolean);
+  const lines = instructions.split(/\r?\n/).map(looseText).filter(Boolean);
+  return sources.length > 0 && lines.length > 0 && lines.every((line) => sources.some((src) => src.includes(line)));
+}
+
 interface DriverJob {
   id: string;
   jobNumber: string;
@@ -89,6 +102,7 @@ interface DriverJob {
   materialText?: string | null;
   /** The client's dispatch message as pasted by dispatch (verbatim) and its translation, if any. */
   originalSms?: string | null;
+  sourceMessageTranslated?: string | null;
   travelHours: string | null;
   workHours: string | null;
   assignedVehicle?: { id: string; unitNumber: string; plate: string } | null;
@@ -1367,7 +1381,10 @@ export function DriverPwaPage({ standalone = false }: { standalone?: boolean }) 
                       </div>
                     )}
 
-                    {job.instructions && <p className="text-xs text-zinc-600 bg-amber-50/70 border border-amber-200 rounded-xl px-3 py-2">{job.instructions}</p>}
+                    {/* Instructions copied from the client's message are shown once, inside the Client message box. */}
+                    {job.instructions?.trim() && !repeatsClientMessage(job.instructions, job.originalSms, job.sourceMessageTranslated) && (
+                      <p className="text-xs text-zinc-600 bg-amber-50/70 border border-amber-200 rounded-xl px-3 py-2">{job.instructions}</p>
+                    )}
 
                     {job.originalSms?.trim() && (
                       <details open className="group rounded-xl border border-blue-200 bg-blue-50/60 text-xs">
