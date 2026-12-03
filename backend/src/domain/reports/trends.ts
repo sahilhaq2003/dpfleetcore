@@ -129,3 +129,33 @@ export function buildDashboardTrends(input: {
     },
   };
 }
+
+/** Same-length window just before the current one, for "vs previous period" deltas. */
+export function previousPeriodEnd(today: string, days: TrendDays): string {
+  return addDays(today, -days);
+}
+
+/** Expiry state of a document date relative to today: expired, due within `withinDays`, or fine (null). */
+export function expiryState(dateKey: string | null, today: string, withinDays = 30): 'expired' | 'soon' | null {
+  if (!dateKey) return null;
+  if (dateKey < today) return 'expired';
+  return dateKey <= addDays(today, withinDays) ? 'soon' : null;
+}
+
+/** Jobs a dispatcher must still staff: not cancelled, not done, no driver. */
+export function needsDriver(job: { status: string; driverId: string | null }): boolean {
+  return !job.driverId && !NOT_COUNTED.has(job.status) && !DONE.has(job.status);
+}
+
+/** Today's jobs grouped into the stages a dispatcher follows. */
+export function todayPipeline(jobs: Array<{ status: string }>): { planned: number; onTheWay: number; working: number; done: number } {
+  const out = { planned: 0, onTheWay: 0, working: 0, done: 0 };
+  for (const j of jobs) {
+    if (NOT_COUNTED.has(j.status)) continue;
+    if (DONE.has(j.status)) out.done++;
+    else if (j.status === 'EN_ROUTE' || j.status === 'ARRIVED') out.onTheWay++;
+    else if (j.status === 'WORKING' || j.status === 'IN_PROGRESS' || j.status === 'ON_BREAK') out.working++;
+    else out.planned++;
+  }
+  return out;
+}

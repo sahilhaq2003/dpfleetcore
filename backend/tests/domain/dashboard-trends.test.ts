@@ -56,3 +56,30 @@ test('clients past the top N fold into "Other"', () => {
   const t = buildDashboardTrends({ days: 7, today: '2026-12-03', driverNames: {}, bills: [], jobs, topClientCount: 2 });
   assert.deepEqual(t.topClients, [{ name: 'A', jobs: 3 }, { name: 'B', jobs: 2 }, { name: 'Other', jobs: 2 }]);
 });
+
+test('previous period ends the day before the current window starts', async () => {
+  const { previousPeriodEnd } = await import('../../src/domain/reports/trends.ts');
+  assert.equal(previousPeriodEnd('2026-12-03', 7), '2026-11-26'); // current window 11-27 … 12-03
+  assert.equal(previousPeriodEnd('2026-12-03', 30), '2026-11-03');
+});
+
+test('expiry state: expired, due within 30 days, or fine', async () => {
+  const { expiryState } = await import('../../src/domain/reports/trends.ts');
+  assert.equal(expiryState('2026-12-02', '2026-12-03'), 'expired');
+  assert.equal(expiryState('2026-12-03', '2026-12-03'), 'soon');
+  assert.equal(expiryState('2027-01-02', '2026-12-03'), 'soon');
+  assert.equal(expiryState('2027-01-03', '2026-12-03'), null);
+  assert.equal(expiryState(null, '2026-12-03'), null);
+});
+
+test('needs a driver / today pipeline', async () => {
+  const { needsDriver, todayPipeline } = await import('../../src/domain/reports/trends.ts');
+  assert.equal(needsDriver({ status: 'SCHEDULED', driverId: null }), true);
+  assert.equal(needsDriver({ status: 'SCHEDULED', driverId: 'd1' }), false);
+  assert.equal(needsDriver({ status: 'CANCELLED', driverId: null }), false);
+  assert.equal(needsDriver({ status: 'COMPLETED', driverId: null }), false);
+  assert.deepEqual(
+    todayPipeline(['SCHEDULED', 'ASSIGNED', 'EN_ROUTE', 'ARRIVED', 'WORKING', 'ON_BREAK', 'COMPLETED', 'CANCELLED'].map((status) => ({ status }))),
+    { planned: 2, onTheWay: 2, working: 2, done: 1 },
+  );
+});

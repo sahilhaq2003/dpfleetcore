@@ -7,7 +7,7 @@ import { workOrderStep, type WorkOrderAction, type WorkOrderStatus } from '../do
 import { requireAuth, requirePermission, requireTenant } from '../middleware/auth.ts';
 import { AppError } from '../middleware/errorHandler.ts';
 import { writeAudit } from '../services/audit.ts';
-import { buildDashboardTrends, TREND_DAYS, type TrendDays } from '../domain/reports/trends.ts';
+import { buildDashboardTrends, expiryState, needsDriver, previousPeriodEnd, todayPipeline, TREND_DAYS, type TrendDays } from '../domain/reports/trends.ts';
 import { isValidTimeZone, localDateKey } from '../domain/time/zone.ts';
 
 export const garageReportsRouter = Router();
@@ -147,6 +147,69 @@ garageReportsRouter.get('/maintenance/schedules', requireAuth, requireTenant, as
   }
 });
 
+/** Admin dashboard “needs attention”: what a dispatcher/owner should act on now. */
+garageReportsRouter.get('/reports/dashboard-attention', requireAuth, requireTenant, async (req, res, next) => {
+  try {
+    const companyId = req.tenant!.companyId;
+    const principal = req.principal!;
+    if (principal.veloceRole === 'driver' || (!principal.abilities.has('dispatch') && !principal.abilities.has('view_reports'))) {
+      throw new AppError(403, 'FORBIDDEN', 'auth.forbidden');
+    }
+    const company = await prisma.company.findUnique({ where: { id: companyId }, select: { timeZone: true } });
+    const tz = company?.timeZone && isValidTimeZone(company.timeZone) ? company.timeZone : 'America/Toronto';
+    const today = localDateKey(Date.now(), tz);
+    const day = (offset: number) => { const d = new Date(`${today}T00:00:00.000Z`); d.setUTCDate(d.getUTCDate() + offset); return d; };
+    const key = (d: Date | null) => (d ? d.toISOString().slice(0, 10) : null);
+
+    const [nearJobs, billsToReview, timesheetsToReview, trucks, drivers, maintenanceDue] = await Promise.all([
+      prisma.job.findMany({
+        where: { companyId, deletedAt: null, serviceDate: { gte: day(0), lte: day(1) } },
+        select: { id: true, jobNumber: true, serviceDate: true, startTime: true, clientNameSnapshot: true, status: true, assignedDriverId: true },
+        orderBy: [{ serviceDate: 'asc' }, { startTime: 'asc' }],
+      }),
+      prisma.billReceipt.count({ where: { companyId, status: 'submitted' } }),
+      prisma.timesheet.count({ where: { companyId, status: { in: ['submitted', 'SUBMITTED'] } } }),
+      prisma.truck.findMany({ where: { companyId, active: true }, select: { id: true, unitNumber: true, status: true, registrationExpiry: true, insuranceExpiry: true } }),
+      prisma.driver.findMany({ where: { companyId, active: true }, select: { id: true, fullName: true, licenseExpiry: true } }),
+      prisma.maintenanceRecord.count({ where: { companyId, nextServiceDate: { gte: day(0), lte: day(14) } } }),
+    ]);
+
+    const jobs = nearJobs.map((j) => ({ ...j, date: key(j.serviceDate)!, status: String(j.status), driverId: j.assignedDriverId }));
+    const unassigned = jobs.filter(needsDriver);
+    const expiring: Array<{ kind: 'registration' | 'insurance' | 'licence'; who: string; date: string; state: 'expired' | 'soon' }> = [];
+    for (const t of trucks) {
+      for (const [kind, d] of [['registration', t.registrationExpiry], ['insurance', t.insuranceExpiry]] as const) {
+        const state = expiryState(key(d), today);
+        if (state) expiring.push({ kind, who: t.unitNumber, date: key(d)!, state });
+      }
+    }
+    for (const d of drivers) {
+      const state = expiryState(key(d.licenseExpiry), today);
+      if (state) expiring.push({ kind: 'licence', who: d.fullName, date: key(d.licenseExpiry)!, state });
+    }
+    expiring.sort((a, b) => a.date.localeCompare(b.date));
+    const fleet = { AVAILABLE: 0, ASSIGNED: 0, IN_GARAGE: 0, OUT_OF_SERVICE: 0 } as Record<string, number>;
+    for (const t of trucks) fleet[String(t.status)] = (fleet[String(t.status)] ?? 0) + 1;
+
+    res.json({
+      today,
+      unassigned: {
+        today: unassigned.filter((j) => j.date === today).length,
+        tomorrow: unassigned.filter((j) => j.date !== today).length,
+        items: unassigned.slice(0, 5).map((j) => ({ id: j.id, jobNumber: j.jobNumber, date: j.date, startTime: j.startTime, clientName: j.clientNameSnapshot })),
+      },
+      todayPipeline: todayPipeline(jobs.filter((j) => j.date === today)),
+      billsToReview,
+      timesheetsToReview,
+      expiring: { expired: expiring.filter((e) => e.state === 'expired').length, soon: expiring.filter((e) => e.state === 'soon').length, items: expiring.slice(0, 6) },
+      maintenanceDue,
+      fleet: { total: trucks.length, available: fleet.AVAILABLE ?? 0, assigned: fleet.ASSIGNED ?? 0, garage: fleet.IN_GARAGE ?? 0, outOfService: fleet.OUT_OF_SERVICE ?? 0 },
+    });
+  } catch (err) {
+    next(err);
+  }
+});
+
 /** Admin dashboard charts: jobs per day, billing vs expenses per week, top clients, driver hours. */
 garageReportsRouter.get('/reports/dashboard-trends', requireAuth, requireTenant, async (req, res, next) => {
   try {
@@ -161,7 +224,7 @@ garageReportsRouter.get('/reports/dashboard-trends', requireAuth, requireTenant,
     const tz = company?.timeZone && isValidTimeZone(company.timeZone) ? company.timeZone : 'America/Toronto';
     const today = localDateKey(Date.now(), tz);
     const fromDate = new Date(`${today}T00:00:00.000Z`);
-    fromDate.setUTCDate(fromDate.getUTCDate() - (days - 1) - 7); // margin: the first Monday-week may start earlier
+    fromDate.setUTCDate(fromDate.getUTCDate() - (2 * days - 1) - 7); // current + previous period, plus a Monday-week margin
     const toDate = new Date(`${today}T00:00:00.000Z`);
 
     const [jobs, bills, drivers] = await Promise.all([
@@ -176,9 +239,7 @@ garageReportsRouter.get('/reports/dashboard-trends', requireAuth, requireTenant,
       prisma.driver.findMany({ where: { companyId }, select: { id: true, fullName: true } }),
     ]);
 
-    res.json(buildDashboardTrends({
-      days,
-      today,
+    const input = {
       driverNames: Object.fromEntries(drivers.map((d) => [d.id, d.fullName])),
       jobs: jobs.map((j) => ({
         serviceDate: j.serviceDate.toISOString().slice(0, 10),
@@ -193,7 +254,10 @@ garageReportsRouter.get('/reports/dashboard-trends', requireAuth, requireTenant,
         amount: b.amount == null ? null : Number(b.amount),
         status: b.status,
       })),
-    }));
+    };
+    const current = buildDashboardTrends({ days, today, topClientCount: 5, ...input }); // 5 + “Other” = 6 donut slices
+    const previous = buildDashboardTrends({ days, today: previousPeriodEnd(today, days), ...input });
+    res.json({ ...current, previous: { from: previous.from, to: previous.to, totals: previous.totals } });
   } catch (err) {
     next(err);
   }
