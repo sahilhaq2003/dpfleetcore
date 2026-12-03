@@ -14,33 +14,33 @@ export interface JobBillColumn {
   key: string;
   header: string;
   kind: JobBillCellKind;
-  /** Excel column width (characters), taken from the reference workbook. */
+  /** Excel column width (characters), copied from docs/Dulan.xlsx. */
   width: number;
   /** Not in the manual workbook: the app's own bill fields, appended after the workbook columns. */
   extra?: boolean;
 }
 
 export const JOB_BILL_COLUMNS: readonly JobBillColumn[] = [
-  { key: 'entryDate', header: 'DATE OF ENTRY', kind: 'date', width: 13 },
-  { key: 'supplierInvoiceDate', header: 'INVOICE DATE', kind: 'date', width: 13 },
-  { key: 'supplierInvoiceNumber', header: 'INVOICE NO.', kind: 'text', width: 15 },
-  { key: 'supplier', header: 'SUPPLIER', kind: 'text', width: 32 },
-  { key: 'customer', header: 'CLIENT', kind: 'text', width: 26 },
-  { key: 'jobDescription', header: 'JOB DESCRIPTION', kind: 'text', width: 16 },
-  { key: 'time', header: 'TIME', kind: 'text', width: 14 },
-  { key: 'place', header: 'PLACE', kind: 'text', width: 48 },
-  { key: 'jobNumber', header: 'JOB NUM.', kind: 'text', width: 14 },
-  { key: 'truck', header: 'CAMION', kind: 'text', width: 16 },
-  { key: 'workDate', header: 'DATE', kind: 'date', width: 13 },
-  { key: 'billNumber', header: 'BILL NO.', kind: 'text', width: 14 },
-  { key: 'productComment', header: 'PRODUIT/COMMENT', kind: 'text', width: 22 },
-  { key: 'quantity', header: 'Heures/voyages', kind: 'number', width: 14 },
-  { key: 'rate', header: 'Taux/H', kind: 'money', width: 13 },
-  { key: 'lineTotal', header: 'Total', kind: 'money', width: 14 },
-  { key: 'customerInvoiceNumber', header: 'INVOICE NUMBER', kind: 'text', width: 17 },
-  { key: 'customerInvoiceDate', header: 'INVOICE DATE', kind: 'date', width: 13 },
-  { key: 'invoiceTotal', header: 'TOTAL', kind: 'money', width: 15 },
-  { key: 'comment', header: 'COMMENT', kind: 'text', width: 30 },
+  { key: 'entryDate', header: 'DATE OF ENTRY', kind: 'date', width: 11.89 },
+  { key: 'supplierInvoiceDate', header: 'INVOICE DATE', kind: 'date', width: 13.33 },
+  { key: 'supplierInvoiceNumber', header: 'INVOICE NO.', kind: 'text', width: 22.66 },
+  { key: 'supplier', header: 'SUPPLIER', kind: 'text', width: 29.55 },
+  { key: 'customer', header: 'CLIENT', kind: 'text', width: 23.89 },
+  { key: 'jobDescription', header: 'JOB DESCRIPTION', kind: 'text', width: 14.66 },
+  { key: 'time', header: 'TIME', kind: 'text', width: 14.66 },
+  { key: 'place', header: 'PLACE', kind: 'text', width: 99.89 },
+  { key: 'jobNumber', header: 'JOB NUM.', kind: 'text', width: 23.89 },
+  { key: 'truck', header: 'CAMION', kind: 'text', width: 23.89 },
+  { key: 'workDate', header: 'DATE', kind: 'date', width: 14.66 },
+  { key: 'billNumber', header: 'BILL NO.', kind: 'text', width: 23.89 },
+  { key: 'productComment', header: 'PRODUIT/COMMENT', kind: 'text', width: 23.89 },
+  { key: 'quantity', header: 'Heures/voyages', kind: 'number', width: 7.89 },
+  { key: 'rate', header: 'Taux/H', kind: 'money', width: 12.89 },
+  { key: 'lineTotal', header: 'Total', kind: 'money', width: 12.55 },
+  { key: 'customerInvoiceNumber', header: 'INVOICE NUMBER', kind: 'text', width: 12 },
+  { key: 'customerInvoiceDate', header: 'INVOICE DATE', kind: 'date', width: 13.33 },
+  { key: 'invoiceTotal', header: 'TOTAL', kind: 'money', width: 16.44 },
+  { key: 'comment', header: 'COMMENT', kind: 'text', width: 18.33 },
   // App fields kept from the original Job Bills list (after the workbook layout, so its order is unchanged).
   { key: 'driver', header: 'DRIVER', kind: 'text', width: 22, extra: true },
   { key: 'jobTitle', header: 'JOB TITLE', kind: 'text', width: 26, extra: true },
@@ -214,11 +214,11 @@ const fmtPct = (n: number) => `${Number(n.toFixed(3))}%`;
 /** The 5 calculated columns, labelled with the company's own name and percentages. */
 export function jobBillTaxColumns(t: JobBillTaxSettings): JobBillColumn[] {
   return [
-    { key: 'deduction', header: `${t.deductionLabel.toUpperCase()} ${fmtPct(t.deductionPct)}`, kind: 'money', width: 15 },
-    { key: 'netTotal', header: 'NET TOTAL', kind: 'money', width: 15 },
-    { key: 'gst', header: `TPS/GST ${fmtPct(t.gstPct)}`, kind: 'money', width: 14 },
-    { key: 'qst', header: `TVQ/QST ${fmtPct(t.qstPct)}`, kind: 'money', width: 14 },
-    { key: 'totalWithTax', header: 'TOTAL WITH TAX', kind: 'money', width: 16 },
+    { key: 'deduction', header: `${t.deductionLabel.toUpperCase()} ${fmtPct(t.deductionPct)}`, kind: 'money', width: 12.55 },
+    { key: 'netTotal', header: 'NET TOTAL', kind: 'money', width: 12.55 },
+    { key: 'gst', header: `TPS/GST ${fmtPct(t.gstPct)}`, kind: 'money', width: 9.11 },
+    { key: 'qst', header: `TVQ/QST ${fmtPct(t.qstPct)}`, kind: 'money', width: 13.33 },
+    { key: 'totalWithTax', header: 'TOTAL WITH TAX', kind: 'money', width: 15.44 },
   ];
 }
 

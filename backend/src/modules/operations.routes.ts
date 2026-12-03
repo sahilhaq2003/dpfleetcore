@@ -1729,6 +1729,17 @@ operationsRouter.put('/bills/tax-settings', requireAuth, requireTenant, requireA
   } catch (error) { next(error); }
 });
 
+/**
+ * Look of docs/Dulan.xlsx: blue header (#6D9EEB) with medium light-grey borders, Calibri 11,
+ * left-aligned cells, and columns A–O in yellow while a line is not yet invoiced to the customer
+ * (Sheet1 = lines being processed are all yellow; Sheet2 = invoiced history has no fill).
+ */
+const XLSX_FONT = { name: 'Calibri', family: 2, size: 11, color: { argb: 'FF000000' } };
+const XLSX_HEADER_FILL: ExcelJS.Fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FF6D9EEB' }, bgColor: { argb: 'FF6D9EEB' } };
+const XLSX_PENDING_FILL: ExcelJS.Fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFFFFF00' } };
+const XLSX_HEADER_BORDER_SIDE: Partial<ExcelJS.Border> = { style: 'medium', color: { argb: 'FFCCCCCC' } };
+const XLSX_PENDING_COLUMNS = 15; // A (DATE OF ENTRY) … O (Taux/H), as in the workbook
+
 const ACCOUNTING_FMT = '_("$"* #,##0.00_);_("$"* (#,##0.00);_("$"* "-"??_);_(@_)';
 
 /** Job Bills as a real .xlsx in the manual workbook layout (docs/Dulan.xlsx). Tenant-scoped, staff only. */
@@ -1805,6 +1816,8 @@ operationsRouter.get('/bills/export.xlsx', requireAuth, requireTenant, requireAb
         } else {
           cell.value = value ?? null;
         }
+        cell.font = XLSX_FONT;
+        cell.alignment = { horizontal: 'left' };
       }
       // Keep the workbook's live formulas: Total = Heures/voyages × Taux/H; TOTAL falls back to Total.
       if (row.lineTotal !== null) {
@@ -1823,20 +1836,22 @@ operationsRouter.get('/bills/export.xlsx', requireAuth, requireTenant, requireAb
         excelRow.getCell('qst').value = { formula: `${net}*${taxes.qstPct}/100`, result: row.qst as number };
         excelRow.getCell('totalWithTax').value = { formula: `SUM(${net}:${letter('qst')}${r})`, result: row.totalWithTax as number };
       }
+      // Not invoiced to the customer yet → yellow on A–O, like the workbook's working sheet.
+      if (!row.customerInvoiceNumber) {
+        for (let c = 1; c <= XLSX_PENDING_COLUMNS; c += 1) excelRow.getCell(c).fill = XLSX_PENDING_FILL;
+      }
     }
 
+    // Header styled like docs/Dulan.xlsx (every column, including tax and app fields).
     const header = sheet.getRow(1);
-    header.font = { bold: true };
-    header.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFD9EAD3' } };
-    header.alignment = { vertical: 'middle', horizontal: 'center', wrapText: true };
-    header.height = 30;
-    // App fields appended after the workbook layout: grey header so they read as extra columns.
-    columns.forEach((column, index) => {
-      if (column.extra) header.getCell(index + 1).fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFE7E6E6' } };
-      if ((['deduction', 'netTotal', 'gst', 'qst', 'totalWithTax'] as string[]).includes(column.key)) {
-        header.getCell(index + 1).fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFFFF2CC' } };
-      }
-    });
+    header.height = 29.4;
+    for (let c = 1; c <= columns.length; c += 1) {
+      const cell = header.getCell(c);
+      cell.font = { ...XLSX_FONT, bold: true };
+      cell.fill = XLSX_HEADER_FILL;
+      cell.alignment = { horizontal: 'left', wrapText: true };
+      cell.border = { top: XLSX_HEADER_BORDER_SIDE, left: XLSX_HEADER_BORDER_SIDE, bottom: XLSX_HEADER_BORDER_SIDE, right: XLSX_HEADER_BORDER_SIDE };
+    }
     sheet.autoFilter = { from: { row: 1, column: 1 }, to: { row: Math.max(1, sheet.rowCount), column: columns.length } };
 
     const buffer = await workbook.xlsx.writeBuffer();
