@@ -13,6 +13,7 @@ import {
   Loader2,
   Edit3,
   Phone,
+  Mail,
 } from 'lucide-react';
 import { apiFetch } from '../../services/api/client.ts';
 import { useLiveRefresh } from '../../hooks/useLiveRefresh.ts';
@@ -149,6 +150,33 @@ export function JobDetailsModal({
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const markersRef = useRef<any[]>([]);
   const hasFitRef = useRef(false);
+  const [emailing, setEmailing] = useState(false);
+  const [emailNote, setEmailNote] = useState<{ ok: boolean; text: string } | null>(null);
+
+  /** Send (again) the job + client message to the assigned driver by email. */
+  async function emailDriver() {
+    if (!accessToken) return;
+    setEmailing(true);
+    setEmailNote(null);
+    try {
+      const r = await apiFetch<{ sent: boolean; to?: string; reason?: string }>(`/api/v1/jobs/${jobId}/email-driver`, { method: 'POST', token: accessToken, body: '{}' });
+      if (r.sent) setEmailNote({ ok: true, text: isFr ? `Envoyé à ${r.to}` : `Sent to ${r.to}` });
+      else {
+        const reasons: Record<string, [string, string]> = {
+          NO_DRIVER: ['Aucun chauffeur assigné.', 'No driver assigned.'],
+          NO_EMAIL: ['Le chauffeur n’a pas d’adresse courriel.', 'The driver has no email address.'],
+          EMAIL_OPT_OUT: ['Le chauffeur a désactivé les courriels.', 'The driver turned email notifications off.'],
+          SMTP_NOT_CONFIGURED: ['Courriel non configuré sur le serveur.', 'Email is not configured on the server.'],
+        };
+        const pair = reasons[r.reason ?? ''] ?? ['Échec de l’envoi.', 'Sending failed.'];
+        setEmailNote({ ok: false, text: isFr ? pair[0] : pair[1] });
+      }
+    } catch {
+      setEmailNote({ ok: false, text: isFr ? 'Échec de l’envoi.' : 'Sending failed.' });
+    } finally {
+      setEmailing(false);
+    }
+  }
 
   async function loadDetails(silent = false) {
     if (!accessToken) return;
@@ -364,6 +392,21 @@ export function JobDetailsModal({
                     <UserCheck className="h-4 w-4 text-[#2563EB]" />
                     <span>{data.driver?.fullName ?? (isFr ? 'Non assigné' : 'Unassigned')}</span>
                   </div>
+                  {data.driver && (
+                    <div className="flex flex-wrap items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={() => void emailDriver()}
+                        disabled={emailing}
+                        title={isFr ? 'Envoie le travail et le message du client au chauffeur' : 'Sends the job and the client message to the driver'}
+                        className="inline-flex items-center gap-1 rounded-lg border border-[var(--border)] bg-[var(--surface)] px-2 py-1 text-[11px] font-semibold hover:bg-[var(--bg)] cursor-pointer disabled:opacity-60"
+                      >
+                        {emailing ? <Loader2 className="h-3 w-3 animate-spin" /> : <Mail className="h-3 w-3" />}
+                        {isFr ? 'Envoyer par courriel au chauffeur' : 'Email to driver'}
+                      </button>
+                      {emailNote && <span className={`text-[11px] ${emailNote.ok ? 'text-emerald-600' : 'text-amber-600'}`} role="status">{emailNote.text}</span>}
+                    </div>
+                  )}
                   {data.driver?.phoneE164 && (
                     <a href={`tel:${data.driver.phoneE164}`} className="inline-flex items-center gap-1 text-[11px] text-[#2563EB] hover:underline font-mono">
                       <Phone className="h-3 w-3" /> {data.driver.phoneE164}

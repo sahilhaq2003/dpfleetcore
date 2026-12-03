@@ -16,6 +16,7 @@ import { coordinatesFromGoogleMapsUrl, mapsNavigationUrl } from '../domain/map/c
 import { createNotification, writeAudit } from '../services/audit.ts';
 import { sendTestEmail } from '../services/email.ts';
 import { broadcastLiveLocation, notifyCompanyStaff, notifyDriverById } from '../services/notifications.ts';
+import { emailJobToDriver, type JobEmailResult } from '../services/jobEmail.ts';
 import { assignmentsLocked, driverNextStatus, driverPrevStatus, transitionJob, type JobActor, type JobStatus } from '../domain/status/job.ts';
 import { canTransitionWeek, financialPeriodLocked, weeklyEditableByDriver, type WeeklyTimesheetStatus } from '../domain/status/business.ts';
 import { weekStartFor } from '../domain/timesheet/weekly.ts';
@@ -318,7 +319,11 @@ operationsRouter.post('/jobs', requireAuth, requireTenant, requireAbility('dispa
       priority: 'normal',
       category: 'dispatch',
     });
-    res.status(201).json({ ...created, status: toPublicJobStatus(created.status) });
+    // Email the job (with the client's pasted message) to the assigned driver.
+    const driverEmail: JobEmailResult | null = created.assignedDriverId
+      ? await emailJobToDriver(companyId, created.id).catch(() => ({ sent: false as const, reason: 'SEND_FAILED' as const }))
+      : null;
+    res.status(201).json({ ...created, status: toPublicJobStatus(created.status), driverEmail });
   } catch (error) { next(error); }
 });
 
@@ -355,6 +360,10 @@ operationsRouter.patch('/jobs/:id', requireAuth, requireTenant, requireAbility('
     if (updated.count !== 1) throw new AppError(409, 'STALE_JOB', 'job.staleVersion');
     const result = await prisma.job.findUniqueOrThrow({ where: { id: jobId } });
     await writeAudit({ req, action: overrideReason ? 'JOB_OVERRIDE_UPDATED' : 'JOB_UPDATED', entityType: 'Job', entityId: jobId, previousValue: current, newValue: result, reason: overrideReason });
+    // A different driver now has the job: email it to them (with the client's message).
+    const driverEmail: JobEmailResult | null = result.assignedDriverId && result.assignedDriverId !== current.assignedDriverId
+      ? await emailJobToDriver(companyId, result.id, { reassigned: Boolean(current.assignedDriverId) }).catch(() => ({ sent: false as const, reason: 'SEND_FAILED' as const }))
+      : null;
     if (result.assignedDriverId) {
       void notifyDriverById(companyId, result.assignedDriverId, {
         eventType: 'JOB_UPDATED',
@@ -366,7 +375,18 @@ operationsRouter.patch('/jobs/:id', requireAuth, requireTenant, requireAbility('
         category: 'dispatch',
       });
     }
-    res.json({ ...result, status: toPublicJobStatus(result.status) });
+    res.json({ ...result, status: toPublicJobStatus(result.status), driverEmail });
+  } catch (error) { next(error); }
+});
+
+/** Send (again) the job email — details + client message — to the assigned driver. */
+operationsRouter.post('/jobs/:id/email-driver', requireAuth, requireTenant, requireAbility('dispatch'), async (req, res, next) => {
+  try {
+    const jobId = id.parse(req.params.id);
+    const result = await emailJobToDriver(req.tenant!.companyId, jobId);
+    if (!result.sent && result.reason === 'NOT_FOUND') throw new AppError(404, 'JOB_NOT_FOUND', 'job.notFound');
+    await writeAudit({ req, action: 'JOB_EMAILED_TO_DRIVER', entityType: 'Job', entityId: jobId, newValue: result });
+    res.json(result);
   } catch (error) { next(error); }
 });
 

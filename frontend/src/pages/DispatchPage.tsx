@@ -90,6 +90,8 @@ interface TimelineEntry {
   createdAt: string;
 }
 
+type DriverEmailResult = { sent: true; to: string } | { sent: false; reason: string; to?: string };
+
 export function DispatchPage() {
   const { accessToken, user, locale } = useAuthStore();
   const isFr = locale === 'fr-CA';
@@ -251,9 +253,23 @@ export function DispatchPage() {
     </>
   );
 
-  function notify(msg: string) {
+  function notify(msg: string, ms = 3500) {
     setToast(msg);
-    setTimeout(() => setToast((cur) => (cur === msg ? null : cur)), 3500);
+    setTimeout(() => setToast((cur) => (cur === msg ? null : cur)), ms);
+  }
+
+  /** One line telling the dispatcher whether the driver got the job by email. */
+  function driverEmailNote(result: DriverEmailResult | null | undefined): string {
+    if (!result) return '';
+    if (result.sent) return isFr ? ` Envoyé par courriel au chauffeur (${result.to}).` : ` Emailed to the driver (${result.to}).`;
+    const reasons: Record<string, [string, string]> = {
+      NO_EMAIL: ['Le chauffeur n’a pas d’adresse courriel — non envoyé.', 'The driver has no email address — not emailed.'],
+      EMAIL_OPT_OUT: ['Le chauffeur a désactivé les courriels.', 'The driver turned email notifications off.'],
+      SMTP_NOT_CONFIGURED: ['Courriel non configuré sur le serveur.', 'Email is not configured on the server.'],
+      SEND_FAILED: ['Échec de l’envoi du courriel au chauffeur.', 'Sending the email to the driver failed.'],
+    };
+    const pair = reasons[result.reason];
+    return pair ? ` ${isFr ? pair[0] : pair[1]}` : '';
   }
 
   async function load() {
@@ -464,7 +480,7 @@ export function DispatchPage() {
     };
     try {
       if (editJob) {
-        await apiFetch(`/api/v1/jobs/${editJob.id}`, {
+        const updatedJob = await apiFetch<{ driverEmail?: DriverEmailResult | null }>(`/api/v1/jobs/${editJob.id}`, {
           method: 'PATCH',
           token: accessToken,
           body: JSON.stringify({
@@ -473,14 +489,14 @@ export function DispatchPage() {
             ...(editOverrideReason.trim() ? { overrideReason: editOverrideReason.trim() } : {}),
           }),
         });
-        notify(isFr ? 'Travail mis à jour.' : 'Job updated.');
+        notify((isFr ? 'Travail mis à jour.' : 'Job updated.') + driverEmailNote(updatedJob.driverEmail), 6000);
       } else {
-        await apiFetch('/api/v1/jobs', {
+        const createdJob = await apiFetch<{ driverEmail?: DriverEmailResult | null }>('/api/v1/jobs', {
           method: 'POST',
           token: accessToken,
           body: JSON.stringify(payload),
         });
-        notify(isFr ? 'Travail créé.' : 'Job created.');
+        notify((isFr ? 'Travail créé.' : 'Job created.') + driverEmailNote(createdJob.driverEmail), 6000);
       }
       setCreateOpen(false);
       await load();

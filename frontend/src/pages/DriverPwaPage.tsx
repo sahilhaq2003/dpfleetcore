@@ -33,6 +33,7 @@ import {
   Trash2,
   PauseCircle,
   PlayCircle,
+  MessageSquare,
 } from 'lucide-react';
 import { apiFetch, ApiClientError } from '../services/api/client.ts';
 import { useLiveRefresh } from '../hooks/useLiveRefresh.ts';
@@ -83,6 +84,9 @@ interface DriverJob {
   googleMapsUrl?: string | null;
   navigationUrl?: string;
   instructions: string | null;
+  /** The client's dispatch message as pasted by dispatch (verbatim) and its translation, if any. */
+  originalSms?: string | null;
+  sourceMessageTranslated?: string | null;
   travelHours: string | null;
   workHours: string | null;
   assignedVehicle?: { id: string; unitNumber: string; plate: string } | null;
@@ -1349,6 +1353,24 @@ export function DriverPwaPage({ standalone = false }: { standalone?: boolean }) 
                     )}
 
                     {job.instructions && <p className="text-xs text-zinc-600 bg-amber-50/70 border border-amber-200 rounded-xl px-3 py-2">{job.instructions}</p>}
+
+                    {job.originalSms?.trim() && (
+                      <details open className="group rounded-xl border border-blue-200 bg-blue-50/60 text-xs">
+                        <summary className="flex cursor-pointer list-none items-center justify-between gap-2 px-3 py-2 font-bold text-blue-900">
+                          <span className="inline-flex items-center gap-1.5"><MessageSquare className="h-3.5 w-3.5" />{isFr ? 'Message du client' : 'Client message'}</span>
+                          <span className="text-[10px] font-semibold text-blue-700 group-open:hidden">{isFr ? 'Afficher' : 'Show'}</span>
+                        </summary>
+                        <div className="space-y-2 px-3 pb-3">
+                          <pre className="max-h-48 overflow-y-auto whitespace-pre-wrap break-words rounded-lg border border-blue-100 bg-white p-2.5 font-sans text-[12px] leading-relaxed text-zinc-800">{job.originalSms}</pre>
+                          {job.sourceMessageTranslated?.trim() && job.sourceMessageTranslated.trim() !== job.originalSms.trim() && (
+                            <div>
+                              <div className="mb-1 text-[10px] font-bold uppercase tracking-wide text-blue-800">{isFr ? 'Traduction' : 'Translation'}</div>
+                              <pre className="max-h-48 overflow-y-auto whitespace-pre-wrap break-words rounded-lg border border-blue-100 bg-white p-2.5 font-sans text-[12px] leading-relaxed text-zinc-700">{job.sourceMessageTranslated}</pre>
+                            </div>
+                          )}
+                        </div>
+                      </details>
+                    )}
 
                     {/* Oversized 56px Outdoor Touch Button + Undo / Step Back */}
                     {(job.nextDriverStatus || job.prevDriverStatus) && (

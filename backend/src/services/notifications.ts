@@ -205,6 +205,11 @@ export function broadcastLiveLocation(companyId: string, payload: {
   ioServer?.to(`company:${companyId}`).emit('live-map:location', payload);
 }
 
+/** Notification text comes from user input (job titles, locations, notes): never inject it as HTML. */
+function escapeHtml(value: string): string {
+  return value.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;').replaceAll('"', '&quot;').replaceAll("'", '&#39;');
+}
+
 export async function dispatchNotification(input: DispatchNotificationInput) {
   const priority: NotificationPriority = input.priority ?? 'normal';
   const payload = {
@@ -296,8 +301,8 @@ export async function dispatchNotification(input: DispatchNotificationInput) {
               <span style="float:right;font-size:11px;text-transform:uppercase;color:#F59E0B;font-weight:700">${priority}</span>
             </div>
             <div style="padding:22px;color:#1e293b;font-size:14px;line-height:1.6">
-              <h2 style="margin:0 0 8px;color:#0F172A;font-size:17px">${input.title}</h2>
-              <p style="margin:0 0 16px">${input.body}</p>
+              <h2 style="margin:0 0 8px;color:#0F172A;font-size:17px">${escapeHtml(input.title)}</h2>
+              <p style="margin:0 0 16px">${escapeHtml(input.body)}</p>
               <a href="${env.APP_URL}" style="display:inline-block;background:#2563EB;color:#fff;text-decoration:none;font-weight:700;padding:10px 20px;border-radius:8px;font-size:13px">Open DP FleetCore</a>
             </div>
           </div>`,

@@ -429,3 +429,87 @@ export async function sendTestEmail(to: string, companyName: string): Promise<bo
     text: `DP FleetCore email system test succeeded for ${companyName}.\nSent from info@dpfleetcore.com.`,
   });
 }
+
+/** Job sent to a driver by email, with the client's original dispatch message verbatim. */
+export async function sendJobAssignedEmail(opts: {
+  to: string;
+  locale: 'fr' | 'en';
+  driverName: string;
+  companyName: string;
+  reassigned?: boolean;
+  job: {
+    jobNumber: string;
+    title: string | null;
+    serviceDate: string;
+    startTime: string | null;
+    endTime: string | null;
+    clientName: string | null;
+    location: string | null;
+    pickupLocation: string | null;
+    dumpLocation: string | null;
+    truck: string | null;
+    instructions: string | null;
+    googleMapsUrl: string | null;
+  };
+  clientMessage: string | null;
+  clientMessageTranslated: string | null;
+}): Promise<boolean> {
+  const fr = opts.locale === 'fr';
+  const j = opts.job;
+  const time = [j.startTime, j.endTime].filter(Boolean).join(' – ');
+  const rows: Array<[string, string | null]> = [
+    [fr ? 'Travail' : 'Job', `${j.jobNumber}${j.title ? ` · ${j.title}` : ''}`],
+    [fr ? 'Date' : 'Date', j.serviceDate],
+    [fr ? 'Heure' : 'Time', time || null],
+    [fr ? 'Client' : 'Client', j.clientName],
+    [fr ? 'Lieu' : 'Location', j.location],
+    [fr ? 'Chargement' : 'Pickup', j.pickupLocation],
+    [fr ? 'Décharge' : 'Dump', j.dumpLocation],
+    [fr ? 'Camion' : 'Truck', j.truck],
+    [fr ? 'Instructions' : 'Instructions', j.instructions],
+  ];
+  const shown = rows.filter((row): row is [string, string] => Boolean(row[1]?.trim()));
+  const rowsHtml = shown
+    .map(([label, value]) => `<tr><td style="padding:6px 12px 6px 0;color:#64748B;font-size:13px;vertical-align:top;white-space:nowrap">${escapeHtml(label)}</td><td style="padding:6px 0;color:#0F172A;font-size:14px;font-weight:600;word-break:break-word">${escapeHtml(value)}</td></tr>`)
+    .join('');
+  const messageBlock = (label: string, text: string) => `
+      <div style="font-size:12px;font-weight:700;color:#64748B;text-transform:uppercase;letter-spacing:0.06em;margin:20px 0 6px">${escapeHtml(label)}</div>
+      <div style="white-space:pre-wrap;word-break:break-word;font-family:'SFMono-Regular',Consolas,Menlo,monospace;font-size:13px;line-height:1.5;color:#0F172A;background:#FFFBEB;border:1px solid #FDE68A;border-radius:8px;padding:12px 14px">${escapeHtml(text)}</div>`;
+  const message = opts.clientMessage?.trim();
+  const translated = opts.clientMessageTranslated?.trim();
+  const html = wrapBrandedLayout({
+    preheader: `${j.jobNumber} · ${j.serviceDate}${time ? ` ${time}` : ''}${j.location ? ` · ${j.location}` : ''}`,
+    badge: opts.reassigned ? (fr ? 'Travail réassigné' : 'Job Reassigned') : (fr ? 'Nouveau travail' : 'New Job'),
+    heading: fr ? `Nouveau travail pour vous · ${j.jobNumber}` : `New job for you · ${j.jobNumber}`,
+    bodyHtml: `
+      <p style="margin:0 0 12px">${fr ? 'Bonjour' : 'Hello'} <strong>${escapeHtml(opts.driverName)}</strong>,</p>
+      <p style="margin:0 0 12px">${fr
+        ? `<strong>${escapeHtml(opts.companyName)}</strong> vous a assigné le travail suivant.`
+        : `<strong>${escapeHtml(opts.companyName)}</strong> has assigned you the following job.`}</p>
+      <table role="presentation" cellspacing="0" cellpadding="0" style="width:100%;border-top:1px solid #E2E8F0;margin:8px 0 0">${rowsHtml}</table>
+      ${message ? messageBlock(fr ? 'Message du client (original)' : 'Client message (original)', message) : ''}
+      ${message && translated && translated !== message ? messageBlock(fr ? 'Traduction' : 'Translation', translated) : ''}
+      ${j.googleMapsUrl ? `<p style="margin:16px 0 0"><a href="${escapeHtml(j.googleMapsUrl)}" style="color:#2563EB;font-weight:600">${fr ? 'Ouvrir dans Google Maps' : 'Open in Google Maps'}</a></p>` : ''}
+    `,
+    ctaLabel: fr ? 'Ouvrir l’app chauffeur' : 'Open the Driver App',
+    ctaUrl: `${env.APP_URL.replace(/\/$/, '')}/login`,
+    footerNote: fr ? 'Vous recevez ce courriel parce qu’un travail vous a été assigné.' : 'You are receiving this email because a job was assigned to you.',
+  });
+  const text = [
+    fr ? `Nouveau travail · ${j.jobNumber}` : `New job · ${j.jobNumber}`,
+    '',
+    ...shown.map(([label, value]) => `${label}: ${value}`),
+    ...(message ? ['', fr ? 'Message du client (original) :' : 'Client message (original):', message] : []),
+    ...(message && translated && translated !== message ? ['', fr ? 'Traduction :' : 'Translation:', translated] : []),
+    '',
+    `${env.APP_URL.replace(/\/$/, '')}/login`,
+  ].join('\n');
+  return sendEmail({
+    to: opts.to,
+    subject: fr
+      ? `[DP FleetCore] Nouveau travail ${j.jobNumber} · ${j.serviceDate}${time ? ` ${time}` : ''}`
+      : `[DP FleetCore] New job ${j.jobNumber} · ${j.serviceDate}${time ? ` ${time}` : ''}`,
+    html,
+    text,
+  });
+}
