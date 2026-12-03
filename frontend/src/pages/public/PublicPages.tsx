@@ -45,8 +45,8 @@ const PUBLIC_FEATURES = [
   {
     icon: CalendarRange,
     en: 'Dispatch Board', fr: 'Tableau de répartition',
-    descEn: 'Plan every job by date, client, driver and truck — including overnight shifts. Double-bookings and trucks in the garage are blocked automatically, and deleted jobs can be restored for 30 days.',
-    descFr: 'Planifiez chaque travail par date, client, chauffeur et camion — y compris les quarts de nuit. Les doubles réservations et les camions au garage sont bloqués automatiquement, et les travaux supprimés se restaurent pendant 30 jours.',
+    descEn: 'Plan every job by date, client, driver and truck - including overnight shifts. Double-bookings and trucks in the garage are blocked automatically, and deleted jobs can be restored for 30 days.',
+    descFr: 'Planifiez chaque travail par date, client, chauffeur et camion - y compris les quarts de nuit. Les doubles réservations et les camions au garage sont bloqués automatiquement, et les travaux supprimés se restaurent pendant 30 jours.',
   },
   {
     icon: Smartphone,
@@ -69,8 +69,8 @@ const PUBLIC_FEATURES = [
   {
     icon: Wrench,
     en: 'Fleet & Maintenance', fr: 'Flotte et entretien',
-    descEn: 'A complete truck register — 10 and 12-wheelers, semi 3 and 4-axle, flow boy. Booking a maintenance window puts the truck in the garage and keeps it off the schedule until the work is done.',
-    descFr: 'Un registre complet des camions — 10 et 12 roues, semi 3 et 4 essieux, flow boy. Une période d’entretien met le camion au garage et le retire de la répartition jusqu’à la fin des travaux.',
+    descEn: 'A complete truck register - 10 and 12-wheelers, semi 3 and 4-axle, flow boy. Booking a maintenance window puts the truck in the garage and keeps it off the schedule until the work is done.',
+    descFr: 'Un registre complet des camions - 10 et 12 roues, semi 3 et 4 essieux, flow boy. Une période d’entretien met le camion au garage et le retire de la répartition jusqu’à la fin des travaux.',
   },
   {
     icon: MapPin,
@@ -87,14 +87,14 @@ const PUBLIC_FEATURES = [
   {
     icon: BarChart3,
     en: 'Reports & Exports', fr: 'Rapports et exportations',
-    descEn: 'Pick a period and the sections you need — jobs, driver hours, truck usage, bills, maintenance, timesheets — then print a clean report or export to CSV for your accountant.',
-    descFr: 'Choisissez une période et les sections voulues — travaux, heures des chauffeurs, utilisation des camions, factures, entretien, feuilles de temps — puis imprimez un rapport clair ou exportez en CSV pour votre comptable.',
+    descEn: 'Pick a period and the sections you need - jobs, driver hours, truck usage, bills, maintenance, timesheets - then print a clean report or export to CSV for your accountant.',
+    descFr: 'Choisissez une période et les sections voulues - travaux, heures des chauffeurs, utilisation des camions, factures, entretien, feuilles de temps - puis imprimez un rapport clair ou exportez en CSV pour votre comptable.',
   },
   {
     icon: Globe,
     en: 'Bilingual, Private & Audited', fr: 'Bilingue, privé et audité',
-    descEn: 'French and English throughout. Each company works in its own private workspace with roles for owners, office staff, dispatchers and drivers — and every important change is recorded.',
-    descFr: 'Français et anglais partout. Chaque entreprise travaille dans son propre espace privé avec des rôles pour propriétaires, bureau, répartiteurs et chauffeurs — et chaque changement important est consigné.',
+    descEn: 'French and English throughout. Each company works in its own private workspace with roles for owners, office staff, dispatchers and drivers - and every important change is recorded.',
+    descFr: 'Français et anglais partout. Chaque entreprise travaille dans son propre espace privé avec des rôles pour propriétaires, bureau, répartiteurs et chauffeurs - et chaque changement important est consigné.',
   },
 ] as const;
 
@@ -102,8 +102,8 @@ const PUBLIC_ROLES = [
   {
     roleEn: 'Dispatchers', roleFr: 'Répartiteurs',
     titleEn: 'Build the schedule with confidence', titleFr: 'Bâtissez l’horaire en toute confiance',
-    pointsEn: ['Filter jobs by date, truck, driver and client', 'Automatic warnings for double-bookings and trucks in maintenance', 'Truck type filled in from the vehicle — no re-typing'],
-    pointsFr: ['Filtrez les travaux par date, camion, chauffeur et client', 'Alertes automatiques pour doubles réservations et camions en entretien', 'Type de camion rempli selon le véhicule — rien à ressaisir'],
+    pointsEn: ['Filter jobs by date, truck, driver and client', 'Automatic warnings for double-bookings and trucks in maintenance', 'Truck type filled in from the vehicle - no re-typing'],
+    pointsFr: ['Filtrez les travaux par date, camion, chauffeur et client', 'Alertes automatiques pour doubles réservations et camions en entretien', 'Type de camion rempli selon le véhicule - rien à ressaisir'],
   },
   {
     roleEn: 'Office & Payroll', roleFr: 'Bureau et paie',
@@ -130,14 +130,14 @@ const PUBLIC_BEFORE = {
     'Jobs planned on whiteboards, texts and phone calls',
     'Fuel receipts and toll slips lost before billing day',
     'Hours argued over at the end of every week',
-    'Trucks booked twice — or sent out while in the garage',
+    'Trucks booked twice - or sent out while in the garage',
     'Separate tools for dispatch, drivers and the office',
   ],
   fr: [
     'Travaux planifiés sur tableau blanc, textos et appels',
     'Reçus de carburant et de péage perdus avant la facturation',
     'Heures contestées à la fin de chaque semaine',
-    'Camions réservés deux fois — ou envoyés pendant une réparation',
+    'Camions réservés deux fois - ou envoyés pendant une réparation',
     'Des outils séparés pour la répartition, les chauffeurs et le bureau',
   ],
 };
@@ -488,7 +488,7 @@ function PublicCtaCard() {
   );
 }
 
-// ── 1. Public SaaS Landing Page (/) — Black & White Enterprise Theme ───────
+// ── 1. Public SaaS Landing Page (/) - Black & White Enterprise Theme ───────
 export function LandingPage() {
   const { locale } = useAuthStore();
   const isFr = locale === 'fr-CA';
@@ -497,7 +497,7 @@ export function LandingPage() {
   const roleCards = PUBLIC_ROLES;
   const beforeItems = isFr ? PUBLIC_BEFORE.fr : PUBLIC_BEFORE.en;
   const afterItems = isFr ? PUBLIC_AFTER.fr : PUBLIC_AFTER.en;
-  const steps = (isFr ? PUBLIC_STEPS.fr : PUBLIC_STEPS.en).map((step) => step.title);
+  const steps = isFr ? PUBLIC_STEPS.fr : PUBLIC_STEPS.en;
 
   return (
     <div className="min-h-screen flex flex-col bg-[#0F172A] text-white">
@@ -536,6 +536,27 @@ export function LandingPage() {
         </svg>
 
         <section className="relative z-10 max-w-5xl mx-auto px-6 pt-28 sm:pt-32 pb-12 text-center space-y-6">
+          <motion.div
+            initial={{ opacity: 0, y: 10 }}
+            animate={{ opacity: 1, y: 0 }}
+            transition={{ duration: 0.4, ease: [0.22, 1, 0.36, 1] }}
+            className="flex justify-center"
+          >
+            <a
+              href="#driver-app"
+              onClick={(e) => {
+                e.preventDefault();
+                document.getElementById('driver-app')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+              }}
+              className="group inline-flex items-center gap-2 rounded-full border border-white/15 bg-white/[0.06] py-1 pl-1 pr-3 text-xs text-slate-300 backdrop-blur hover:border-white/30 transition"
+            >
+              <span className="rounded-full bg-[#F59E0B] px-2 py-0.5 text-[10px] font-bold uppercase tracking-wider text-[#0F172A]">
+                {isFr ? 'Chauffeurs' : 'Drivers'}
+              </span>
+              {isFr ? 'L’app s’installe sur tout téléphone, sans magasin' : 'Install the app on any phone, no app store'}
+              <ArrowRight className="h-3.5 w-3.5 transition-transform group-hover:translate-x-0.5" />
+            </a>
+          </motion.div>
           <motion.h1
             initial={{ opacity: 0, y: 22 }}
             animate={{ opacity: 1, y: 0 }}
@@ -684,6 +705,30 @@ export function LandingPage() {
         </motion.div>
       </div>
 
+      {/* Platform at a glance */}
+      <section className="relative z-10 bg-white text-zinc-800 border-b border-zinc-200">
+        <div className="max-w-6xl mx-auto grid grid-cols-2 lg:grid-cols-4 divide-x divide-y lg:divide-y-0 divide-zinc-200">
+          {[
+            { value: '9', en: 'modules in one platform', fr: 'modules en une plateforme' },
+            { value: '4', en: 'team roles, one workspace', fr: 'rôles, un seul espace' },
+            { value: 'EN · FR', en: 'fully bilingual', fr: 'entièrement bilingue' },
+            { value: '30', en: 'day recycle bin for jobs', fr: 'jours de corbeille pour les travaux' },
+          ].map((s, i) => (
+            <motion.div
+              key={s.en}
+              initial={{ opacity: 0, y: 10 }}
+              whileInView={{ opacity: 1, y: 0 }}
+              viewport={{ once: true, amount: 0.4 }}
+              transition={{ duration: 0.4, delay: i * 0.06 }}
+              className="px-6 py-8 text-center"
+            >
+              <div className="text-3xl sm:text-4xl font-extrabold tracking-tight text-[#0F172A]">{s.value}</div>
+              <div className="mt-1 text-xs text-zinc-500">{isFr ? s.fr : s.en}</div>
+            </motion.div>
+          ))}
+        </div>
+      </section>
+
       {/* Interactive Video-Style Product Simulation */}
       <InteractiveProductSimulation />
 
@@ -710,7 +755,9 @@ export function LandingPage() {
               <ul className="space-y-3 text-sm text-zinc-600">
                 {beforeItems.map((item) => (
                   <li key={item} className="flex items-start gap-2.5">
-                    <span className="h-5 w-5 rounded-full border border-zinc-300 text-zinc-400 flex items-center justify-center text-xs shrink-0 mt-0.5">✕</span>
+                    <span className="h-5 w-5 rounded-full border border-red-200 bg-red-50 text-red-500 flex items-center justify-center shrink-0 mt-0.5">
+                      <X className="h-3 w-3" />
+                    </span>
                     <span>{item}</span>
                   </li>
                 ))}
@@ -781,10 +828,17 @@ export function LandingPage() {
                 viewport={{ once: true, amount: 0.15 }}
                 transition={{ duration: 0.4, delay: (i % 3) * 0.06, ease: [0.22, 1, 0.36, 1] }}
                 whileHover={{ y: -4 }}
-                className="rounded-2xl border border-zinc-200 bg-white p-6 space-y-3 hover:border-zinc-700 hover:shadow-lg transition-shadow"
+                className="group relative overflow-hidden rounded-2xl border border-zinc-200 bg-white p-6 space-y-3 hover:border-zinc-300 hover:shadow-xl transition-shadow"
               >
-                <div className="h-10 w-10 rounded-xl bg-[#0F172A] text-white flex items-center justify-center">
-                  <f.icon className="h-5 w-5" />
+                <div
+                  aria-hidden="true"
+                  className="absolute inset-x-0 top-0 h-0.5 bg-gradient-to-r from-[#60A5FA] to-[#F59E0B] opacity-0 group-hover:opacity-100 transition-opacity"
+                />
+                <div className="flex items-center justify-between">
+                  <div className="h-10 w-10 rounded-xl bg-[#0F172A] text-white flex items-center justify-center group-hover:bg-gradient-to-br group-hover:from-[#1E3A8A] group-hover:to-[#0F172A] transition-colors">
+                    <f.icon className="h-5 w-5" />
+                  </div>
+                  <span className="text-xs font-mono font-semibold text-zinc-300">{String(i + 1).padStart(2, '0')}</span>
                 </div>
                 <h3 className="font-bold text-sm">{isFr ? f.fr : f.en}</h3>
                 <p className="text-xs text-zinc-600 leading-relaxed">{isFr ? f.descFr : f.descEn}</p>
@@ -809,15 +863,28 @@ export function LandingPage() {
             </h2>
           </div>
 
-          <div className="grid sm:grid-cols-5 gap-4">
-            {steps.map((s, idx) => (
-              <div key={idx} className="rounded-2xl border border-zinc-200 bg-zinc-50 p-4 space-y-2.5">
-                <div className="h-7 w-7 rounded-full bg-[#0F172A] text-white text-xs font-bold flex items-center justify-center">
-                  {idx + 1}
-                </div>
-                <p className="text-xs font-medium text-zinc-800 leading-snug">{s}</p>
-              </div>
-            ))}
+          <div className="relative">
+            <div aria-hidden="true" className="hidden sm:block absolute left-[10%] right-[10%] top-5 h-px bg-gradient-to-r from-zinc-200 via-zinc-400 to-zinc-200" />
+            <ol className="relative grid sm:grid-cols-5 gap-6 sm:gap-4">
+              {steps.map((s, idx) => (
+                <motion.li
+                  key={s.title}
+                  initial={{ opacity: 0, y: 14 }}
+                  whileInView={{ opacity: 1, y: 0 }}
+                  viewport={{ once: true, amount: 0.3 }}
+                  transition={{ duration: 0.4, delay: idx * 0.07 }}
+                  className="flex sm:flex-col items-start sm:items-center gap-4 sm:gap-3 sm:text-center"
+                >
+                  <div className={`h-10 w-10 shrink-0 rounded-full text-sm font-bold flex items-center justify-center ring-4 ring-white ${idx === steps.length - 1 ? 'bg-[#F59E0B] text-[#0F172A]' : 'bg-[#0F172A] text-white'}`}>
+                    {idx + 1}
+                  </div>
+                  <div className="space-y-1">
+                    <p className="text-sm font-bold text-zinc-800 leading-snug">{s.title}</p>
+                    <p className="text-xs text-zinc-500 leading-relaxed">{s.desc}</p>
+                  </div>
+                </motion.li>
+              ))}
+            </ol>
           </div>
 
           <PublicCtaCard />
@@ -1492,7 +1559,7 @@ export function ApplicationStatusPage() {
             </div>
             <div className="rounded-xl bg-zinc-50 border border-zinc-200 p-3">
               <div className="font-mono font-bold text-zinc-800">ACTIVATED</div>
-              <div className="mt-0.5">{isFr ? 'Espace entreprise actif — connectez-vous sur /login.' : 'Company workspace live — sign in at /login.'}</div>
+              <div className="mt-0.5">{isFr ? 'Espace entreprise actif - connectez-vous sur /login.' : 'Company workspace live - sign in at /login.'}</div>
             </div>
           </div>
         </div>

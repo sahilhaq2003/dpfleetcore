@@ -33,8 +33,8 @@ export function InteractiveProductSimulation() {
       icon: ClipboardList,
       label: isFr ? '1. Nouveau travail' : '1. New Job',
       caption: isFr
-        ? 'Un client appelle ou écrit : le bureau saisit le travail une seule fois — client, chantier, type de camion et heures.'
-        : 'A customer calls or emails: the office enters the job once — client, site, truck type and hours.',
+        ? 'Un client appelle ou écrit : le bureau saisit le travail une seule fois - client, chantier, type de camion et heures.'
+        : 'A customer calls or emails: the office enters the job once - client, site, truck type and hours.',
     },
     {
       id: 'dispatch',
@@ -194,7 +194,7 @@ export function InteractiveProductSimulation() {
                     </div>
                     <div className="flex items-center gap-1.5 text-[11px] text-zinc-500">
                       <CheckCircle2 className="h-3.5 w-3.5 text-emerald-600" />
-                      {isFr ? 'Saisi une fois — partagé avec la répartition, le chauffeur et la facturation' : 'Entered once — shared with dispatch, the driver and billing'}
+                      {isFr ? 'Saisi une fois - partagé avec la répartition, le chauffeur et la facturation' : 'Entered once - shared with dispatch, the driver and billing'}
                     </div>
                   </div>
 
@@ -410,8 +410,8 @@ export function InteractiveProductSimulation() {
                     </div>
                     <div className="text-[11px] text-slate-600">
                       {isFr
-                        ? 'Factures approuvées immuables — toute réouverture exige un Super Admin avec motif audité.'
-                        : 'Approved bills are immutable — reopening requires a Super Admin audited override with typed reason.'}
+                        ? 'Factures approuvées immuables - toute réouverture exige un Super Admin avec motif audité.'
+                        : 'Approved bills are immutable - reopening requires a Super Admin audited override with typed reason.'}
                     </div>
                   </div>
 
