@@ -17,6 +17,8 @@ export interface JobBillColumn {
   kind: JobBillCellKind;
   /** Excel column width (characters), taken from the reference workbook. */
   width: number;
+  /** Not in the manual workbook: the app's own bill fields, appended after the workbook columns. */
+  extra?: boolean;
 }
 
 export const JOB_BILL_COLUMNS: readonly JobBillColumn[] = [
@@ -40,7 +42,20 @@ export const JOB_BILL_COLUMNS: readonly JobBillColumn[] = [
   { key: 'customerInvoiceDate', header: 'INVOICE DATE', kind: 'date', width: 13 },
   { key: 'invoiceTotal', header: 'TOTAL', kind: 'money', width: 15 },
   { key: 'comment', header: 'COMMENT', kind: 'text', width: 30 },
+  // App fields kept from the original Job Bills list (after the workbook layout, so its order is unchanged).
+  { key: 'driver', header: 'DRIVER', kind: 'text', width: 22, extra: true },
+  { key: 'jobTitle', header: 'JOB TITLE', kind: 'text', width: 26, extra: true },
+  { key: 'truckUnit', header: 'UNIT #', kind: 'text', width: 10, extra: true },
+  { key: 'billType', header: 'TYPE', kind: 'text', width: 14, extra: true },
+  { key: 'vendor', header: 'VENDOR', kind: 'text', width: 26, extra: true },
+  { key: 'quantityUnit', header: 'QTY UNIT', kind: 'text', width: 10, extra: true },
+  { key: 'amount', header: 'AMOUNT', kind: 'money', width: 14, extra: true },
+  { key: 'status', header: 'STATUS', kind: 'text', width: 12, extra: true },
+  { key: 'document', header: 'DOCUMENT', kind: 'text', width: 28, extra: true },
 ];
+
+/** The 20 columns of the manual billing workbook, in its order. */
+export const WORKBOOK_COLUMNS: readonly JobBillColumn[] = JOB_BILL_COLUMNS.filter((c) => !c.extra);
 
 /** Workbook wording for the job billing mode (column JOB DESCRIPTION). */
 export const JOB_DESCRIPTION_LABELS: Readonly<Record<string, string>> = {
@@ -76,6 +91,13 @@ export interface JobBillSource {
   customerInvoiceNumber?: string | null;
   customerInvoiceDate?: string | Date | null;
   notes?: string | null;
+  // App fields (original Job Bills list)
+  driverName?: string | null;
+  jobTitle?: string | null;
+  quantityUnit?: string | null;
+  status?: string | null;
+  /** Receipt file attached to the bill: its name, or true when the name is unknown. */
+  document?: string | boolean | null;
 }
 
 export type JobBillCell = string | number | null;
@@ -138,5 +160,94 @@ export function jobBillRow(bill: JobBillSource): JobBillRow {
     customerInvoiceDate: dateKey(bill.customerInvoiceDate),
     invoiceTotal: amount ?? lineTotal,
     comment: text(bill.notes),
+    driver: text(bill.driverName),
+    jobTitle: text(bill.jobTitle),
+    truckUnit: text(bill.truckUnit),
+    billType: text(bill.customBillType) ?? text(bill.billType),
+    vendor: text(bill.vendor),
+    quantityUnit: text(bill.quantityUnit),
+    amount,
+    status: text(bill.status),
+    document: typeof bill.document === 'string' ? text(bill.document) ?? 'Yes' : bill.document ? 'Yes' : null,
   };
+}
+
+// ── Optional deduction & taxes (FMJ workbook Sheet1: Total → −5% → TOTAL → +GST +QST → TOTAL) ──
+
+export interface JobBillTaxSettings {
+  /** Off by default: the columns only appear once a company turns them on. */
+  enabled: boolean;
+  /** What the deduction is called on screen and in Excel (e.g. "Commission"). */
+  deductionLabel: string;
+  deductionPct: number;
+  gstPct: number;
+  qstPct: number;
+}
+
+export const DEFAULT_JOB_BILL_TAXES: JobBillTaxSettings = {
+  enabled: false,
+  deductionLabel: 'Deduction',
+  deductionPct: 5,
+  gstPct: 5,
+  qstPct: 9.975,
+};
+
+const pct = (value: unknown, fallback: number): number => {
+  const n = typeof value === 'number' ? value : Number(value);
+  return Number.isFinite(n) && n >= 0 && n <= 100 ? Math.round(n * 1000) / 1000 : fallback;
+};
+
+/** Read a stored setting defensively; anything missing or invalid falls back to the defaults. */
+export function normalizeJobBillTaxes(value: unknown): JobBillTaxSettings {
+  const v = (value && typeof value === 'object' ? value : {}) as Partial<Record<keyof JobBillTaxSettings, unknown>>;
+  const label = typeof v.deductionLabel === 'string' ? v.deductionLabel.trim().slice(0, 40) : '';
+  return {
+    enabled: v.enabled === true,
+    deductionLabel: label || DEFAULT_JOB_BILL_TAXES.deductionLabel,
+    deductionPct: pct(v.deductionPct, DEFAULT_JOB_BILL_TAXES.deductionPct),
+    gstPct: pct(v.gstPct, DEFAULT_JOB_BILL_TAXES.gstPct),
+    qstPct: pct(v.qstPct, DEFAULT_JOB_BILL_TAXES.qstPct),
+  };
+}
+
+const fmtPct = (n: number) => `${Number(n.toFixed(3))}%`;
+
+/** The 5 calculated columns, labelled with the company's own name and percentages. */
+export function jobBillTaxColumns(t: JobBillTaxSettings): JobBillColumn[] {
+  return [
+    { key: 'deduction', header: `${t.deductionLabel.toUpperCase()} ${fmtPct(t.deductionPct)}`, kind: 'money', width: 15 },
+    { key: 'netTotal', header: 'NET TOTAL', kind: 'money', width: 15 },
+    { key: 'gst', header: `TPS/GST ${fmtPct(t.gstPct)}`, kind: 'money', width: 14 },
+    { key: 'qst', header: `TVQ/QST ${fmtPct(t.qstPct)}`, kind: 'money', width: 14 },
+    { key: 'totalWithTax', header: 'TOTAL WITH TAX', kind: 'money', width: 16 },
+  ];
+}
+
+export const TAX_COLUMN_KEYS = ['deduction', 'netTotal', 'gst', 'qst', 'totalWithTax'] as const;
+
+/** Workbook columns, then the tax columns when enabled, then the app's own fields. */
+export function jobBillColumnsFor(t: JobBillTaxSettings | null | undefined): JobBillColumn[] {
+  const workbook = JOB_BILL_COLUMNS.filter((c) => !c.extra);
+  const extras = JOB_BILL_COLUMNS.filter((c) => c.extra);
+  return [...workbook, ...(t?.enabled ? jobBillTaxColumns(t) : []), ...extras];
+}
+
+const cents = (n: number) => Math.round(n * 100) / 100;
+
+/** Deduction on TOTAL, then GST and QST on the net amount (both taxes on the same base, as in Quebec). */
+export function jobBillTaxBreakdown(total: number | null, t: JobBillTaxSettings) {
+  if (total === null) return { deduction: null, netTotal: null, gst: null, qst: null, totalWithTax: null };
+  const deduction = cents(total * t.deductionPct / 100);
+  const netTotal = cents(total - deduction);
+  const gst = cents(netTotal * t.gstPct / 100);
+  const qst = cents(netTotal * t.qstPct / 100);
+  return { deduction, netTotal, gst, qst, totalWithTax: cents(netTotal + gst + qst) };
+}
+
+/** jobBillRow plus the tax columns when they are enabled. */
+export function jobBillRowWithTaxes(bill: JobBillSource, t: JobBillTaxSettings | null | undefined): JobBillRow {
+  const row = jobBillRow(bill);
+  if (!t?.enabled) return row;
+  const base = typeof row.invoiceTotal === 'number' ? row.invoiceTotal : null;
+  return { ...row, ...jobBillTaxBreakdown(base, t) };
 }

@@ -3,7 +3,7 @@ import { Fragment, useEffect, useRef, useState, type FormEvent } from 'react';
 import maplibregl from 'maplibre-gl';
 import 'maplibre-gl/dist/maplibre-gl.css';
 import { io } from 'socket.io-client';
-import { Download, Printer, ExternalLink, Upload, CheckCircle2, FileText, ShieldCheck, Users, LogOut, Globe, Truck, Eye, X, Loader2, Route as RouteIcon, MapPin as MapPinIcon } from 'lucide-react';
+import { Download, Printer, ExternalLink, Upload, CheckCircle2, FileText, ShieldCheck, Users, LogOut, Globe, Truck, Eye, X, Loader2, Percent, Route as RouteIcon, MapPin as MapPinIcon } from 'lucide-react';
 import { apiFetch, ApiClientError } from '../services/api/client.ts';
 import { useLiveRefresh } from '../hooks/useLiveRefresh.ts';
 import { useAuthStore } from '../stores/authStore.ts';
@@ -15,6 +15,7 @@ import { loadGoogleMaps } from '../utils/googleMaps.ts';
 import { mapViewForCountry, useCompanyRegion } from '../features/settings/companyRegion.ts';
 import { RegionSettingsCard } from '../features/settings/RegionSettingsCard.tsx';
 import { JobBillsSheetTable } from '../features/bills/JobBillsSheetTable.tsx';
+import { JobBillTaxSettingsDialog, type JobBillTaxState } from '../features/bills/JobBillTaxSettingsDialog.tsx';
 import { parseFuelCardHint } from '../features/fleet/fleetHelpers.ts';
 import { applySuggestions, suggestFromJob, suggestRate, supplierForDriver } from '../features/bills/jobBillAutofill.ts';
 import {
@@ -411,6 +412,12 @@ export function BillsPage({ category }: { category: 'job' | 'gas' | 'other' }) {
   const companySlug = useAuthStore((s) => s.user?.activeCompany?.slug ?? 'company');
   const [jobView, setJobView] = useState<'sheet' | 'list'>('sheet');
   const [downloading, setDownloading] = useState(false);
+  const [taxes, setTaxes] = useState<JobBillTaxState | null>(null);
+  const [taxDialogOpen, setTaxDialogOpen] = useState(false);
+  useEffect(() => {
+    if (!accessToken || category !== 'job') return;
+    apiFetch<JobBillTaxState>('/api/v1/bills/tax-settings', { token: accessToken }).then(setTaxes).catch(() => setTaxes(null));
+  }, [accessToken, category]);
   /** Values the form filled in automatically; a field still equal to its entry here is "auto". */
   const autoFilled = useRef<Record<string, string>>({});
 
@@ -894,6 +901,20 @@ export function BillsPage({ category }: { category: 'job' | 'gas' | 'other' }) {
                 </button>
               ))}
             </div>
+            {taxes && (
+              <button
+                type="button"
+                onClick={() => setTaxDialogOpen(true)}
+                className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--border)] bg-[var(--surface)] px-3 py-2 text-xs font-semibold hover:bg-[var(--bg)] cursor-pointer"
+                title={fr ? 'Déduction et taxes (TPS / TVQ)' : 'Deduction & taxes (GST / QST)'}
+              >
+                <Percent className="h-3.5 w-3.5" />
+                {fr ? 'Déduction et taxes' : 'Deduction & taxes'}
+                <span className={`rounded px-1.5 py-0.5 text-[10px] font-bold ${taxes.enabled ? 'bg-emerald-100 text-emerald-800 dark:bg-emerald-900/50 dark:text-emerald-200' : 'bg-zinc-100 text-zinc-600 dark:bg-zinc-800 dark:text-zinc-300'}`}>
+                  {taxes.enabled ? (fr ? 'Actif' : 'On') : (fr ? 'Inactif' : 'Off')}
+                </span>
+              </button>
+            )}
             <button type="button" onClick={() => void downloadSpreadsheet()} disabled={downloading} className={primaryBtn}>
               {downloading ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Download className="h-3.5 w-3.5" />} {fr ? 'Télécharger Excel' : 'Download Excel'}
             </button>
@@ -904,7 +925,13 @@ export function BillsPage({ category }: { category: 'job' | 'gas' | 'other' }) {
       {initialLoading ? (
         <DataLoadingCard label={fr ? 'Chargement des factures…' : 'Loading bill records…'} />
       ) : category === 'job' && jobView === 'sheet' ? (
-        <JobBillsSheetTable bills={filtered} fr={fr} currency={currency} />
+        <JobBillsSheetTable
+          bills={filtered}
+          fr={fr}
+          currency={currency}
+          onViewDocument={(billId) => { const bill = filtered.find((b) => b.id === billId); if (bill) void viewReceipt(bill); }}
+          taxes={taxes}
+        />
       ) : (
       <div className="rounded-2xl border border-[var(--border)] bg-[var(--surface)] overflow-hidden shadow-2xs">
         <div className="overflow-x-auto">
@@ -994,6 +1021,17 @@ export function BillsPage({ category }: { category: 'job' | 'gas' | 'other' }) {
           </table>
         </div>
       </div>
+      )}
+
+      {taxDialogOpen && taxes && accessToken && (
+        <JobBillTaxSettingsDialog
+          token={accessToken}
+          fr={fr}
+          currency={currency}
+          value={taxes}
+          onClose={() => setTaxDialogOpen(false)}
+          onSaved={setTaxes}
+        />
       )}
 
       {/* Document Viewer Popup Modal */}
@@ -2714,7 +2752,8 @@ export function AppSettingsBrandingPage() {
       .then((r) => {
         const next = { ...settings };
         // The time zone now lives on the company (Region & time zone card), not in app settings.
-        for (const item of r.items) if (item.key !== 'timezone') next[item.key] = String(item.value ?? '');
+        // Structured settings have their own screens (Region card, Job Bills "Deduction & taxes").
+        for (const item of r.items) if (item.key !== 'timezone' && item.key !== 'job_bill_taxes') next[item.key] = String(item.value ?? '');
         setSettings(next);
         if (next.currency) setCurrency(next.currency);
       })

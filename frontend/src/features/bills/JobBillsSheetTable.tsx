@@ -1,18 +1,36 @@
 import { useMemo } from 'react';
-import { jobBillRow, type JobBillRow, type JobBillSource } from '../../shared/export/jobBillsSheet.ts';
+import { Eye } from 'lucide-react';
+import { jobBillRowWithTaxes, type JobBillRow, type JobBillSource, type JobBillTaxSettings } from '../../shared/export/jobBillsSheet.ts';
 
-export interface JobBillSheetItem extends Omit<JobBillSource, 'jobNumber' | 'truckPlate' | 'truckUnit'> {
+export interface JobBillSheetItem extends Omit<JobBillSource, 'jobNumber' | 'truckPlate' | 'truckUnit' | 'driverName' | 'jobTitle' | 'document'> {
   id: string;
-  job?: { jobNumber: string } | null;
+  job?: { jobNumber: string; title?: string | null } | null;
   vehicle?: { plate: string; unitNumber: string } | null;
+  driver?: { fullName: string } | null;
+  filePath?: string | null;
+  originalName?: string | null;
 }
+
+const STATUS_CLASS: Record<string, string> = {
+  approved: 'bg-emerald-100 text-emerald-800 dark:bg-emerald-900/50 dark:text-emerald-200',
+  rejected: 'bg-red-100 text-red-800 dark:bg-red-900/50 dark:text-red-200',
+  submitted: 'bg-blue-100 text-blue-800 dark:bg-blue-900/50 dark:text-blue-200',
+};
 
 /**
  * Job Bills as a compact, page-width table. Same data and row mapping as the .xlsx download
  * (docs/Dulan.xlsx layout), but the 20 workbook columns are grouped into 6 so nothing scrolls
  * sideways; the Excel file keeps one column per field.
  */
-export function JobBillsSheetTable({ bills, fr, currency }: { bills: JobBillSheetItem[]; fr: boolean; currency: string }) {
+export function JobBillsSheetTable({ bills, fr, currency, onViewDocument, taxes }: {
+  bills: JobBillSheetItem[];
+  fr: boolean;
+  currency: string;
+  /** Company deduction & taxes; the breakdown shows only when enabled. */
+  taxes?: JobBillTaxSettings | null;
+  /** Opens the bill's receipt (same viewer as the "By driver" list). */
+  onViewDocument?: (billId: string) => void;
+}) {
   const locale = fr ? 'fr-CA' : 'en-CA';
   const money = useMemo(
     () => new Intl.NumberFormat(locale, { style: 'currency', currency: currency || 'CAD', minimumFractionDigits: 2 }),
@@ -23,22 +41,30 @@ export function JobBillsSheetTable({ bills, fr, currency }: { bills: JobBillShee
       .sort((a, b) => String(a.billDate).localeCompare(String(b.billDate)))
       .map((bill) => ({
         id: bill.id,
-        row: jobBillRow({
+        row: jobBillRowWithTaxes({
           ...bill,
           jobNumber: bill.job?.jobNumber ?? null,
+          jobTitle: bill.job?.title ?? null,
+          driverName: bill.driver?.fullName ?? null,
           truckPlate: bill.vehicle?.plate ?? null,
           truckUnit: bill.vehicle?.unitNumber ?? null,
-        }),
+          document: bill.filePath ? bill.originalName || true : null,
+        }, taxes),
       })),
-    [bills],
+    [bills, taxes],
   );
   const totals = useMemo(() => rows.reduce(
     (acc, { row }) => ({
       quantity: acc.quantity + (typeof row.quantity === 'number' ? row.quantity : 0),
       lineTotal: acc.lineTotal + (typeof row.lineTotal === 'number' ? row.lineTotal : 0),
       invoiceTotal: acc.invoiceTotal + (typeof row.invoiceTotal === 'number' ? row.invoiceTotal : 0),
+      deduction: acc.deduction + (typeof row.deduction === 'number' ? row.deduction : 0),
+      netTotal: acc.netTotal + (typeof row.netTotal === 'number' ? row.netTotal : 0),
+      gst: acc.gst + (typeof row.gst === 'number' ? row.gst : 0),
+      qst: acc.qst + (typeof row.qst === 'number' ? row.qst : 0),
+      totalWithTax: acc.totalWithTax + (typeof row.totalWithTax === 'number' ? row.totalWithTax : 0),
     }),
-    { quantity: 0, lineTotal: 0, invoiceTotal: 0 },
+    { quantity: 0, lineTotal: 0, invoiceTotal: 0, deduction: 0, netTotal: 0, gst: 0, qst: 0, totalWithTax: 0 },
   ), [rows]);
 
   const txt = (v: JobBillRow[string] | undefined) => (v === null || v === undefined || v === '' ? null : String(v));
@@ -71,6 +97,9 @@ export function JobBillsSheetTable({ bills, fr, currency }: { bills: JobBillShee
                   <td className="border-b border-emerald-100 p-2 dark:border-emerald-950">
                     <div className="font-semibold">{txt(row.workDate) ?? '—'}</div>
                     <div className={muted}>#{index + 1}{row.entryDate ? <> · {fr ? 'saisie' : 'entered'} {row.entryDate}</> : null}</div>
+                    {row.status && (
+                      <span className={`mt-1 inline-block rounded px-1.5 py-0.5 text-[10px] font-semibold uppercase ${STATUS_CLASS[String(row.status)] ?? 'bg-zinc-100 text-zinc-700'}`}>{row.status}</span>
+                    )}
                   </td>
                   <td className="border-b border-emerald-100 p-2 break-words dark:border-emerald-950">
                     <div className="font-medium">{txt(row.supplier) ?? '—'}</div>
@@ -82,24 +111,46 @@ export function JobBillsSheetTable({ bills, fr, currency }: { bills: JobBillShee
                       <span className="rounded bg-emerald-100 px-1.5 py-0.5 text-[10px] font-semibold text-emerald-900 dark:bg-emerald-900/50 dark:text-emerald-100">{txt(row.jobDescription)}</span>
                       {row.jobNumber && <span className="font-mono text-[11px]">{row.jobNumber}</span>}
                     </div>
+                    {row.jobTitle && <div className="text-[11px] font-medium">{row.jobTitle}</div>}
                     {row.time && <div className={muted}>{row.time}</div>}
                     {row.place && <div className="line-clamp-2 text-[11px]" title={String(row.place)}>{row.place}</div>}
                   </td>
                   <td className="border-b border-emerald-100 p-2 break-words dark:border-emerald-950">
-                    <div className="font-mono font-semibold">{txt(row.truck) ?? '—'}</div>
+                    <div className="font-mono font-semibold">{txt(row.truck) ?? '—'}{row.truckUnit ? <span className="ml-1 font-sans font-normal text-[var(--text-muted)]">· {row.truckUnit}</span> : null}</div>
+                    {row.driver && <div className="text-[11px]">{label('Driver', 'Chauffeur')}{row.driver}</div>}
                     {row.billNumber && <div className={muted}>{label('Bill', 'Bon')}{row.billNumber}</div>}
                     {row.productComment && <div className="text-[11px]">{row.productComment}</div>}
                   </td>
                   <td className="border-b border-emerald-100 p-2 text-right dark:border-emerald-950">
-                    <div className={muted}>{fmtNum(row.quantity) ?? '—'} × {fmtMoney(row.rate) ?? '—'}</div>
+                    <div className={muted}>{fmtNum(row.quantity) ?? '—'}{row.quantityUnit ? ` ${row.quantityUnit}` : ''} × {fmtMoney(row.rate) ?? '—'}</div>
                     <div className="font-semibold">{fmtMoney(row.lineTotal) ?? '—'}</div>
                   </td>
                   <td className="border-b border-emerald-100 p-2 text-right break-words dark:border-emerald-950">
                     <div className="font-bold">{fmtMoney(row.invoiceTotal) ?? '—'}</div>
+                    {taxes?.enabled && typeof row.totalWithTax === 'number' && (
+                      <dl className="mt-1 grid grid-cols-[1fr_auto] gap-x-2 rounded-md bg-amber-50/80 px-1.5 py-1 text-[10.5px] leading-tight dark:bg-amber-950/30">
+                        <dt className="text-left text-[var(--text-muted)] truncate">− {taxes.deductionLabel} {taxes.deductionPct}%</dt><dd>{fmtMoney(row.deduction)}</dd>
+                        <dt className="text-left text-[var(--text-muted)]">{fr ? 'Net' : 'Net'}</dt><dd>{fmtMoney(row.netTotal)}</dd>
+                        <dt className="text-left text-[var(--text-muted)]">+ TPS {taxes.gstPct}%</dt><dd>{fmtMoney(row.gst)}</dd>
+                        <dt className="text-left text-[var(--text-muted)]">+ TVQ {taxes.qstPct}%</dt><dd>{fmtMoney(row.qst)}</dd>
+                        <dt className="text-left font-semibold">{fr ? 'Total taxes incl.' : 'Total w/ tax'}</dt><dd className="font-bold">{fmtMoney(row.totalWithTax)}</dd>
+                      </dl>
+                    )}
                     {(row.customerInvoiceNumber || row.customerInvoiceDate) && (
                       <div className={muted}>{[txt(row.customerInvoiceNumber), txt(row.customerInvoiceDate)].filter(Boolean).join(' · ')}</div>
                     )}
+                    {row.vendor && row.vendor !== row.supplier && <div className={muted}>{label('Vendor', 'Fourn.')}{row.vendor}</div>}
+                    {typeof row.amount === 'number' && row.amount !== row.invoiceTotal && <div className={muted}>{label('Amount', 'Montant')}{fmtMoney(row.amount)}</div>}
                     {row.comment && <div className="line-clamp-2 text-left text-[11px] italic text-[var(--text-muted)]" title={String(row.comment)}>{row.comment}</div>}
+                    {row.document && (
+                      onViewDocument ? (
+                        <button type="button" onClick={() => onViewDocument(id)} className="mt-1 inline-flex items-center gap-1 rounded-md bg-[#2563EB] px-2 py-1 text-[11px] font-semibold text-white hover:bg-[#1D4ED8] cursor-pointer" title={String(row.document)}>
+                          <Eye className="h-3 w-3" /> {fr ? 'Document' : 'Document'}
+                        </button>
+                      ) : (
+                        <div className={muted}>{label('Doc', 'Doc')}{row.document}</div>
+                      )
+                    )}
                   </td>
                 </tr>
               );
@@ -120,7 +171,16 @@ export function JobBillsSheetTable({ bills, fr, currency }: { bills: JobBillShee
                   <div className="text-[11px] font-normal text-[var(--text-muted)]">{fmtNum(totals.quantity)} {fr ? 'h/voy.' : 'h/trips'}</div>
                   {money.format(totals.lineTotal)}
                 </td>
-                <td className={`${tf} text-right`}>{money.format(totals.invoiceTotal)}</td>
+                <td className={`${tf} text-right`}>
+                  {money.format(totals.invoiceTotal)}
+                  {taxes?.enabled && (
+                    <div className="mt-0.5 text-[10.5px] font-normal leading-tight text-[var(--text-muted)]">
+                      <div>− {money.format(totals.deduction)} · {fr ? 'net' : 'net'} {money.format(totals.netTotal)}</div>
+                      <div>+ TPS {money.format(totals.gst)} · TVQ {money.format(totals.qst)}</div>
+                      <div className="font-bold text-[var(--text)]">{fr ? 'Total taxes incl.' : 'Total w/ tax'} {money.format(totals.totalWithTax)}</div>
+                    </div>
+                  )}
+                </td>
               </tr>
             </tfoot>
           )}

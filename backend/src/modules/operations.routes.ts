@@ -20,7 +20,7 @@ import { emailJobToDriver, type JobEmailResult } from '../services/jobEmail.ts';
 import { assignmentsLocked, driverNextStatus, driverPrevStatus, transitionJob, type JobActor, type JobStatus } from '../domain/status/job.ts';
 import { canTransitionWeek, financialPeriodLocked, weeklyEditableByDriver, type WeeklyTimesheetStatus } from '../domain/status/business.ts';
 import { weekStartFor } from '../domain/timesheet/weekly.ts';
-import { JOB_BILL_COLUMNS, jobBillRow } from '../domain/export/jobBillsSheet.ts';
+import { jobBillColumnsFor, jobBillRowWithTaxes, normalizeJobBillTaxes, type JobBillTaxSettings } from '../domain/export/jobBillsSheet.ts';
 import { parseDispatchMessage } from '../domain/dispatch-message/parse.ts';
 import { libreTranslateClient, myMemoryClient, translateParsedMessage } from '../services/translation.ts';
 import { env } from '../config/env.ts';
@@ -1003,62 +1003,6 @@ operationsRouter.get('/bills', requireAuth, requireTenant, async (req, res, next
   } catch (error) { next(error); }
 });
 
-operationsRouter.get('/bills/export.xlsx', requireAuth, requireTenant, async (req, res, next) => {
-  try {
-    if (req.principal!.veloceRole === 'driver' || !req.principal!.abilities.has('dispatch')) {
-      throw new AppError(403, 'FORBIDDEN', 'auth.forbidden');
-    }
-    const category = typeof req.query.category === 'string' ? req.query.category : 'job';
-    const from = typeof req.query.from === 'string' ? new Date(`${dateOnly.parse(req.query.from)}T00:00:00.000Z`) : undefined;
-    const to = typeof req.query.to === 'string' ? new Date(`${dateOnly.parse(req.query.to)}T23:59:59.999Z`) : undefined;
-    const bills = await prisma.billReceipt.findMany({
-      where: { companyId: req.tenant!.companyId, receiptCategory: category, ...(from || to ? { billDate: { ...(from ? { gte: from } : {}), ...(to ? { lte: to } : {}) } } : {}) },
-      orderBy: [{ billDate: 'asc' }, { createdAt: 'asc' }],
-      take: 10_000,
-    });
-    const vehicleIds = [...new Set(bills.map((bill) => bill.vehicleId).filter((value): value is string => Boolean(value)))];
-    const vehicles = await prisma.truck.findMany({ where: { companyId: req.tenant!.companyId, id: { in: vehicleIds } }, select: { id: true, plate: true, unitNumber: true } });
-    const vehicleMap = new Map(vehicles.map((vehicle) => [vehicle.id, vehicle]));
-    const workbook = new ExcelJS.Workbook();
-    workbook.creator = 'DP FleetCore';
-    const sheet = workbook.addWorksheet('Job Bills', { views: [{ state: 'frozen', ySplit: 1 }] });
-    sheet.columns = [
-      ['DATE OF ENTRY', 15], ['INVOICE DATE', 15], ['INVOICE NO.', 16], ['SUPPLIER', 26], ['CLIENT', 26],
-      ['JOB DESCRIPTION', 20], ['TIME', 18], ['PLACE', 34], ['JOB NUM.', 16], ['CAMION', 16], ['DATE', 15],
-      ['BILL NO.', 16], ['PRODUIT/COMMENT', 24], ['Heures/voyages', 18], ['Taux/H', 13], ['Total', 14],
-      ['INVOICE NUMBER', 18], ['INVOICE DATE', 15], ['TOTAL', 14], ['COMMENT', 30],
-    ].map(([header, width]) => ({ header: String(header), key: String(header), width: Number(width) }));
-    for (const bill of bills) {
-      const vehicle = bill.vehicleId ? vehicleMap.get(bill.vehicleId) : undefined;
-      const quantity = Number(bill.quantityValue ?? 0);
-      const rate = Number(bill.rate ?? 0);
-      sheet.addRow([
-        bill.entryDate ?? bill.createdAt, bill.supplierInvoiceDate, bill.supplierInvoiceNumber ?? '', bill.supplierName ?? bill.vendor ?? '', bill.customerName ?? '',
-        bill.billType, bill.workTime ?? '', bill.workPlace ?? '', bill.jobNumberRef ?? '', vehicle?.plate ?? vehicle?.unitNumber ?? '', bill.billDate,
-        bill.billNumber ?? '', bill.productComment ?? '', quantity || '', rate || '', Number(bill.amount ?? (quantity && rate ? quantity * rate : 0)) || '',
-        bill.customerInvoiceNumber ?? '', bill.customerInvoiceDate, Number(bill.amount ?? 0) || '', bill.notes ?? '',
-      ]);
-    }
-    const header = sheet.getRow(1);
-    header.font = { bold: true, color: { argb: 'FFFFFFFF' } };
-    header.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FF1F4E78' } };
-    header.alignment = { vertical: 'middle', horizontal: 'center' };
-    header.height = 26;
-    sheet.autoFilter = { from: 'A1', to: 'T1' };
-    sheet.getColumn(1).numFmt = 'yyyy-mm-dd';
-    sheet.getColumn(2).numFmt = 'yyyy-mm-dd';
-    sheet.getColumn(11).numFmt = 'yyyy-mm-dd';
-    sheet.getColumn(18).numFmt = 'yyyy-mm-dd';
-    sheet.getColumn(15).numFmt = '$#,##0.00';
-    sheet.getColumn(16).numFmt = '$#,##0.00';
-    sheet.getColumn(19).numFmt = '$#,##0.00';
-    const buffer = await workbook.xlsx.writeBuffer();
-    res.setHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
-    res.setHeader('Content-Disposition', `attachment; filename="fmj-${category}-bills.xlsx"`);
-    res.send(Buffer.from(buffer));
-  } catch (error) { next(error); }
-});
-
 operationsRouter.post('/bills', requireAuth, requireTenant, async (req, res, next) => {
   try {
     const body = billInput.parse(req.body);
@@ -1749,6 +1693,42 @@ const jobBillExportQuery = z.object({
   q: z.string().trim().max(120).optional(),
 });
 
+const JOB_BILL_TAXES_KEY = 'job_bill_taxes';
+
+async function jobBillTaxes(companyId: string): Promise<JobBillTaxSettings> {
+  const row = await prisma.appSetting.findUnique({ where: { companyId_key: { companyId, key: JOB_BILL_TAXES_KEY } } });
+  return normalizeJobBillTaxes(row?.value);
+}
+
+/** Job Bills deduction & taxes (company setting). Readable by staff who see Job Bills. */
+operationsRouter.get('/bills/tax-settings', requireAuth, requireTenant, requireAbility('dispatch'), async (req, res, next) => {
+  try {
+    res.json({ ...(await jobBillTaxes(req.tenant!.companyId)), canEdit: req.principal!.abilities.has('settings') });
+  } catch (error) { next(error); }
+});
+
+const percent = z.number().min(0).max(100).refine((n) => Math.round(n * 1000) === n * 1000, 'At most 3 decimals');
+operationsRouter.put('/bills/tax-settings', requireAuth, requireTenant, requireAbility('settings'), async (req, res, next) => {
+  try {
+    const body = z.object({
+      enabled: z.boolean(),
+      deductionLabel: z.string().trim().min(1).max(40),
+      deductionPct: percent,
+      gstPct: percent,
+      qstPct: percent,
+    }).parse(req.body);
+    const companyId = req.tenant!.companyId;
+    const previous = await jobBillTaxes(companyId);
+    const setting = await prisma.appSetting.upsert({
+      where: { companyId_key: { companyId, key: JOB_BILL_TAXES_KEY } },
+      create: { id: ulid(), companyId, key: JOB_BILL_TAXES_KEY, value: body },
+      update: { value: body },
+    });
+    await writeAudit({ req, action: 'JOB_BILL_TAXES_UPDATED', entityType: 'AppSetting', entityId: setting.id, previousValue: previous, newValue: body });
+    res.json({ ...normalizeJobBillTaxes(setting.value), canEdit: true });
+  } catch (error) { next(error); }
+});
+
 const ACCOUNTING_FMT = '_("$"* #,##0.00_);_("$"* (#,##0.00);_("$"* "-"??_);_(@_)';
 
 /** Job Bills as a real .xlsx in the manual workbook layout (docs/Dulan.xlsx). Tenant-scoped, staff only. */
@@ -1775,32 +1755,40 @@ operationsRouter.get('/bills/export.xlsx', requireAuth, requireTenant, requireAb
     const bills = await prisma.billReceipt.findMany({ where, orderBy: [{ billDate: 'asc' }, { createdAt: 'asc' }], take: 50_000 });
     const vehicleIds = [...new Set(bills.map((bill) => bill.vehicleId).filter((value): value is string => Boolean(value)))];
     const jobIds = [...new Set(bills.map((bill) => bill.jobId).filter((value): value is string => Boolean(value)))];
-    const [vehicles, jobs] = await Promise.all([
+    const driverIds = [...new Set(bills.map((bill) => bill.driverId).filter((value): value is string => Boolean(value)))];
+    const [vehicles, jobs, billDrivers] = await Promise.all([
       prisma.truck.findMany({ where: { companyId, id: { in: vehicleIds } }, select: { id: true, plate: true, unitNumber: true } }),
-      prisma.job.findMany({ where: { companyId, id: { in: jobIds } }, select: { id: true, jobNumber: true } }),
+      prisma.job.findMany({ where: { companyId, id: { in: jobIds } }, select: { id: true, jobNumber: true, title: true } }),
+      prisma.driver.findMany({ where: { companyId, id: { in: driverIds } }, select: { id: true, fullName: true } }),
     ]);
     const vehicleMap = new Map(vehicles.map((vehicle) => [vehicle.id, vehicle]));
     const jobMap = new Map(jobs.map((job) => [job.id, job]));
+    const driverMap = new Map(billDrivers.map((driver) => [driver.id, driver]));
 
+    const taxes = await jobBillTaxes(companyId);
+    const columns = jobBillColumnsFor(taxes);
     const workbook = new ExcelJS.Workbook();
     workbook.creator = 'DP FleetCore';
     workbook.created = new Date();
     const sheet = workbook.addWorksheet('Job Bills', { views: [{ state: 'frozen', ySplit: 1 }] });
-    sheet.columns = JOB_BILL_COLUMNS.map((column) => ({ header: column.header, key: column.key, width: column.width }));
-    const colIndex = (key: string) => JOB_BILL_COLUMNS.findIndex((column) => column.key === key) + 1;
+    sheet.columns = columns.map((column) => ({ header: column.header, key: column.key, width: column.width }));
+    const colIndex = (key: string) => columns.findIndex((column) => column.key === key) + 1;
     const letter = (key: string) => sheet.getColumn(colIndex(key)).letter;
 
     for (const bill of bills) {
       const vehicle = bill.vehicleId ? vehicleMap.get(bill.vehicleId) : undefined;
-      const row = jobBillRow({
+      const row = jobBillRowWithTaxes({
         ...bill,
         jobNumber: bill.jobId ? jobMap.get(bill.jobId)?.jobNumber ?? null : null,
+        jobTitle: bill.jobId ? jobMap.get(bill.jobId)?.title ?? null : null,
+        driverName: bill.driverId ? driverMap.get(bill.driverId)?.fullName ?? null : null,
         truckPlate: vehicle?.plate ?? null,
         truckUnit: vehicle?.unitNumber ?? null,
-      });
+        document: bill.filePath ? bill.originalName || true : null,
+      }, taxes);
       const excelRow = sheet.addRow({});
       const r = excelRow.number;
-      for (const column of JOB_BILL_COLUMNS) {
+      for (const column of columns) {
         const value = row[column.key];
         const cell = excelRow.getCell(column.key);
         if (column.kind === 'date') {
@@ -1825,6 +1813,16 @@ operationsRouter.get('/bills/export.xlsx', requireAuth, requireTenant, requireAb
       if (bill.amount === null && row.lineTotal !== null) {
         excelRow.getCell('invoiceTotal').value = { formula: `${letter('lineTotal')}${r}`, result: row.lineTotal as number };
       }
+      // Deduction & taxes as live formulas on TOTAL, like the workbook (Sheet1 columns Q–U).
+      if (taxes.enabled && typeof row.invoiceTotal === 'number') {
+        const total = `${letter('invoiceTotal')}${r}`;
+        const net = `${letter('netTotal')}${r}`;
+        excelRow.getCell('deduction').value = { formula: `${total}*${taxes.deductionPct}/100`, result: row.deduction as number };
+        excelRow.getCell('netTotal').value = { formula: `${total}-${letter('deduction')}${r}`, result: row.netTotal as number };
+        excelRow.getCell('gst').value = { formula: `${net}*${taxes.gstPct}/100`, result: row.gst as number };
+        excelRow.getCell('qst').value = { formula: `${net}*${taxes.qstPct}/100`, result: row.qst as number };
+        excelRow.getCell('totalWithTax').value = { formula: `SUM(${net}:${letter('qst')}${r})`, result: row.totalWithTax as number };
+      }
     }
 
     const header = sheet.getRow(1);
@@ -1832,7 +1830,14 @@ operationsRouter.get('/bills/export.xlsx', requireAuth, requireTenant, requireAb
     header.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFD9EAD3' } };
     header.alignment = { vertical: 'middle', horizontal: 'center', wrapText: true };
     header.height = 30;
-    sheet.autoFilter = { from: { row: 1, column: 1 }, to: { row: Math.max(1, sheet.rowCount), column: JOB_BILL_COLUMNS.length } };
+    // App fields appended after the workbook layout: grey header so they read as extra columns.
+    columns.forEach((column, index) => {
+      if (column.extra) header.getCell(index + 1).fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFE7E6E6' } };
+      if ((['deduction', 'netTotal', 'gst', 'qst', 'totalWithTax'] as string[]).includes(column.key)) {
+        header.getCell(index + 1).fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFFFF2CC' } };
+      }
+    });
+    sheet.autoFilter = { from: { row: 1, column: 1 }, to: { row: Math.max(1, sheet.rowCount), column: columns.length } };
 
     const buffer = await workbook.xlsx.writeBuffer();
     const range = [query.from, query.to].filter(Boolean).join('_to_');
