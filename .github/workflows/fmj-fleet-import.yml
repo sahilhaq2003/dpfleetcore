@@ -1,0 +1,94 @@
+name: FMJ fleet import (manual)
+
+# Runs backend/scripts/import-fmj-fleet.ts on the production API server.
+# - "preview" reads only and prints what would change (no data is written).
+# - "apply" writes, and only with confirm_company_id = the id the preview printed.
+#   The script itself also refuses unless that id is the single company where
+#   pro@fmjtransport.ca is an ACTIVE owner/admin.
+on:
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: preview (read-only) or apply (writes)
+        type: choice
+        options: [preview, apply]
+        default: preview
+      confirm_company_id:
+        description: Required for apply — the FMJ company id printed by the preview
+        type: string
+        required: false
+        default: ''
+      create_missing_drivers:
+        description: Create driver records for names with no exact match (otherwise left unlinked)
+        type: boolean
+        default: false
+
+# Never overlap a deploy (it rewrites the server checkout).
+concurrency:
+  group: deploy-dpfleetcore-prod
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+env:
+  DEPLOY_HOST: 162.0.237.197
+
+jobs:
+  import:
+    name: FMJ fleet ${{ inputs.mode }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Validate inputs
+        env:
+          MODE: ${{ inputs.mode }}
+          CONFIRM: ${{ inputs.confirm_company_id }}
+          CREATE_DRIVERS: ${{ inputs.create_missing_drivers }}
+        run: |
+          set -euo pipefail
+          args=""
+          if [ "$MODE" = "apply" ]; then
+            if ! printf '%s' "$CONFIRM" | grep -Eq '^[0-9A-Z]{26}$'; then
+              echo "::error::apply needs confirm_company_id = the 26-character company id from the preview."
+              exit 1
+            fi
+            args="--apply --confirm=$CONFIRM"
+          elif [ "$MODE" != "preview" ]; then
+            echo "::error::unknown mode"; exit 1
+          fi
+          if [ "$CREATE_DRIVERS" = "true" ]; then args="$args --create-missing-drivers"; fi
+          echo "IMPORT_ARGS=$args" >> "$GITHUB_ENV"
+          echo "Script arguments: ${args:-(none — preview)}"
+
+      - name: Configure SSH key
+        env:
+          SSH_PRIVATE_KEY: ${{ secrets.SSH_PRIVATE_KEY }}
+        run: |
+          install -m 700 -d ~/.ssh
+          printf '%s\n' "$SSH_PRIVATE_KEY" > ~/.ssh/deploy_key
+          chmod 600 ~/.ssh/deploy_key
+          ssh-keyscan -T 15 -H "$DEPLOY_HOST" >> ~/.ssh/known_hosts 2>/dev/null || true
+
+      - name: Run import on the API server
+        env:
+          EXPECTED_SHA: ${{ github.sha }}
+        run: |
+          {
+            printf 'export IMPORT_ARGS=%q\n' "$IMPORT_ARGS"
+            printf 'export EXPECTED_SHA=%q\n' "$EXPECTED_SHA"
+            cat <<'REMOTE'
+          set -euo pipefail
+          export PATH="$HOME/.nvm/versions/node/v24.22.3/bin:$PATH"
+          cd /home/dpfleetcore-api/htdocs/api.dpfleetcore.com
+          HEAD_SHA="$(git rev-parse HEAD)"
+          if [ "$HEAD_SHA" != "$EXPECTED_SHA" ]; then
+            echo "Server is at $HEAD_SHA but this run is for $EXPECTED_SHA — wait for the deploy to finish, then re-run."
+            exit 1
+          fi
+          cd backend
+          # shellcheck disable=SC2086
+          ./node_modules/.bin/tsx scripts/import-fmj-fleet.ts $IMPORT_ARGS
+          REMOTE
+          } | ssh -i ~/.ssh/deploy_key -o StrictHostKeyChecking=accept-new -o ServerAliveInterval=30 -o ConnectTimeout=30 \
+            "dpfleetcore-api@$DEPLOY_HOST" 'bash -s'

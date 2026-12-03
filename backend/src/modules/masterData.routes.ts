@@ -451,9 +451,9 @@ async function assertTruckUnique(companyId: string, fields: { unitNumber?: strin
   for (const key of checks) {
     const clash = await prisma.truck.findFirst({
       where: { companyId, [key]: fields[key]!, ...(exceptId ? { id: { not: exceptId } } : {}) },
-      select: { unitNumber: true },
+      select: { unitNumber: true, active: true },
     });
-    if (clash) throw new AppError(409, 'TRUCK_DUPLICATE', 'truck.duplicate', { field: key, unitNumber: clash.unitNumber });
+    if (clash) throw new AppError(409, 'TRUCK_DUPLICATE', 'truck.duplicate', { field: key, unitNumber: clash.unitNumber, deleted: !clash.active });
   }
 }
 
@@ -577,7 +577,40 @@ masterDataRouter.post('/trucks', requireAuth, requireTenant, requirePermission('
       throw new AppError(400, 'PARTNER_NAME_REQUIRED', 'truck.partnerNameRequired');
     }
     await assertTenantDriver(companyId, data.assignedDriverId);
-    await assertTruckUnique(companyId, { unitNumber: data.unitNumber.trim(), plate: data.plate.trim().toUpperCase(), vin: data.vin });
+    const unitNumber = data.unitNumber.trim();
+    const plate = data.plate.trim().toUpperCase();
+    // Re-adding a truck that was deleted (soft-deleted) restores that record instead of creating a duplicate.
+    const deletedMatches = await prisma.truck.findMany({
+      where: { companyId, active: false, OR: [{ unitNumber }, { plate }, ...(data.vin ? [{ vin: data.vin }] : [])] },
+      select: { id: true, status: true },
+    });
+    const restore = deletedMatches.length === 1 ? deletedMatches[0]! : undefined;
+    await assertTruckUnique(companyId, { unitNumber, plate, vin: data.vin }, restore?.id);
+    if (restore) {
+      const restored = await prisma.$transaction(async (tx) => {
+        const t = await tx.truck.update({
+          where: { id: restore.id },
+          data: {
+            unitNumber, plate, equipmentTypeId: data.equipmentTypeId,
+            make: data.make || null, model: data.model || null, year: data.year ?? null,
+            assignedDriverId: data.assignedDriverId ?? null, cardHint: data.cardHint || null,
+            vin: data.vin ?? null, registrationExpiry: dateOrNull(data.registrationExpiry), insuranceExpiry: dateOrNull(data.insuranceExpiry),
+            ownershipType: data.ownershipType,
+            businessPartnerName: data.ownershipType === 'PARTNER' ? data.businessPartnerName || null : null,
+            odometerKm: data.odometerKm ?? null, notes: data.notes || null,
+            active: true, status: TruckStatus.AVAILABLE, version: { increment: 1 },
+          },
+          include: { equipmentType: true },
+        });
+        await tx.fleetStatusHistory.create({
+          data: { id: ulid(), truckId: t.id, fromStatus: restore.status, toStatus: TruckStatus.AVAILABLE, reason: 'Restored (re-added after delete)', actorId: req.principal!.userId },
+        });
+        await writeAudit({ req, action: 'TRUCK_RESTORED', entityType: 'Truck', entityId: t.id, newValue: t }, tx);
+        return t;
+      });
+      res.status(201).json({ ...restored, restored: true });
+      return;
+    }
     const created = await prisma.$transaction(async (tx) => {
       const t = await tx.truck.create({
         data: {

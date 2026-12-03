@@ -156,7 +156,7 @@ async function resolveTenant() {
 
 type Plan = {
   row: FleetRow;
-  action: 'create' | 'update' | 'unchanged' | 'conflict';
+  action: 'create' | 'update' | 'unchanged' | 'conflict' | 'skipped-deleted';
   truckId?: string;
   changes: string[];
   driver: { id: string; name: string } | 'create' | 'none' | 'unmatched';
@@ -235,6 +235,8 @@ async function main() {
     }
     const existing = byPlate;
     if (!existing) return { row, action: 'create', changes: ['new truck'], driver, suggestion };
+    // Deleted in the app on purpose: never bring it back from the import.
+    if (!existing.active) return { row, action: 'skipped-deleted', truckId: existing.id, changes: [], driver, suggestion };
 
     const desiredDriverId = typeof driver === 'object' ? driver.id : driver === 'none' ? null : undefined; // undefined = leave as is
     const desired: Record<string, unknown> = {
@@ -273,6 +275,11 @@ async function main() {
     console.log('\nCONFLICTS — skipped, fix by hand:');
     for (const p of conflicts) console.log(`  ${p.row.unit}: ${p.conflict}`);
   }
+  const deletedSkips = plans.filter((p) => p.action === 'skipped-deleted');
+  if (deletedSkips.length) {
+    console.log('\nDeleted in the app — left deleted (re-add it from the Fleet screen to restore):');
+    for (const p of deletedSkips) console.log(`  ${p.row.unit} ${p.row.plate}`);
+  }
   const unmatched = plans.filter((p) => p.driver === 'unmatched' || p.suggestion);
   if (unmatched.length) {
     console.log(`\nDrivers without an exact match${createMissingDrivers ? ' (will be created)' : ' (left unlinked; pass --create-missing-drivers to create them)'}:`);
@@ -295,7 +302,7 @@ async function main() {
   await prisma.$transaction(async (tx) => {
     const createdDrivers = new Map<string, string>();
     for (const p of plans) {
-      if (p.action === 'conflict' || p.action === 'unchanged') continue;
+      if (p.action === 'conflict' || p.action === 'unchanged' || p.action === 'skipped-deleted') continue;
       let driverId: string | null | undefined;
       if (typeof p.driver === 'object') driverId = p.driver.id;
       else if (p.driver === 'none') driverId = null;

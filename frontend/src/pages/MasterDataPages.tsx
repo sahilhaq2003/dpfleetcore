@@ -191,8 +191,11 @@ export function TrucksPage() {
       if (err instanceof ApiClientError && err.code === 'TRUCK_DUPLICATE') {
         const field = (err.details as { field?: string; unitNumber?: string } | null)?.field;
         const other = (err.details as { unitNumber?: string } | null)?.unitNumber ?? '';
+        const wasDeleted = Boolean((err.details as { deleted?: boolean } | null)?.deleted);
         const label = field === 'vin' ? (isFr ? 'Ce NIV' : 'This VIN') : field === 'plate' ? (isFr ? 'Cette plaque' : 'This plate') : (isFr ? 'Ce numéro d’unité' : 'This unit number');
-        setFormError(isFr ? `${label} est déjà utilisé par le camion ${other}.` : `${label} is already used by truck ${other}.`);
+        setFormError(isFr
+          ? `${label} est déjà utilisé par le camion ${other}${wasDeleted ? ' (supprimé)' : ''}.`
+          : `${label} is already used by truck ${other}${wasDeleted ? ' (deleted)' : ''}.`);
       } else {
         setFormError(err instanceof Error ? err.message : isFr ? 'Échec de l’enregistrement.' : 'Save failed.');
       }
