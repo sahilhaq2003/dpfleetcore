@@ -1,3 +1,5 @@
+import { findPartner, type FleetPartnersSetting } from '../../shared/fleet/partners.ts';
+
 /**
  * Auto-fill for the Job Bills form (manual workbook fields). Suggestions only: the page applies a
  * suggestion to a field that is empty or still holds the previous suggestion, so anything the user
@@ -46,6 +48,20 @@ function quantity(value: string | number | null | undefined): string | null {
 export function supplierForDriver(fullName: string | null | undefined): string | null {
   const name = fullName?.trim();
   return name ? `DRIVER - ${name.toUpperCase()}` : null;
+}
+
+/**
+ * SUPPLIER = who did the work. A partner's truck (Abdul, Elie…) is billed under the partner;
+ * a company truck under its driver ("DRIVER - NAME").
+ */
+export function supplierFor(opts: {
+  truck?: { ownershipType?: string | null; businessPartnerName?: string | null } | null;
+  driverName?: string | null;
+  /** The company's fleet-partner setting; without it (all companies but FMJ) it's always the driver. */
+  partners?: FleetPartnersSetting | null;
+}): string | null {
+  const partner = opts.truck?.ownershipType === 'PARTNER' ? findPartner(opts.partners, opts.truck.businessPartnerName)?.name : undefined;
+  return partner || supplierForDriver(opts.driverName);
 }
 
 /** Fields that come straight from the selected job. */

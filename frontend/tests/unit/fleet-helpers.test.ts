@@ -25,12 +25,18 @@ test('unknown or empty hints', () => {
   assert.deepEqual(parseFuelCardHint('Shell 7788'), { cardType: 'Other', cardNumber: 'Shell 7788' });
 });
 
-test('ownership colour follows the partner name, tolerant of case and accents', () => {
-  assert.equal(ownershipTone({ ownershipType: 'PARTNER', businessPartnerName: 'Abdul' }), 'abdul');
-  assert.equal(ownershipTone({ ownershipType: 'PARTNER', businessPartnerName: ' abdul ' }), 'abdul');
-  assert.equal(ownershipTone({ ownershipType: 'PARTNER', businessPartnerName: 'Élie' }), 'elie');
-  assert.equal(ownershipTone({ ownershipType: 'PARTNER', businessPartnerName: 'Transport Elie Inc.' }), 'elie');
-  assert.equal(ownershipTone({ ownershipType: 'PARTNER', businessPartnerName: 'Someone else' }), 'partner');
-  assert.equal(ownershipTone({ ownershipType: 'COMPANY', businessPartnerName: 'Abdul' }), 'company');
-  assert.equal(ownershipTone({ ownershipType: 'PARTNER', businessPartnerName: 'Abdulla' }), 'partner');
+const FMJ_PARTNERS = { enabled: true, partners: [{ name: 'Abdul', color: 'red' as const }, { name: 'Elie', color: 'purple' as const }] };
+
+test('partner colours come from the company partner list (FMJ: Abdul red, Elie purple)', () => {
+  assert.equal(ownershipTone({ ownershipType: 'PARTNER', businessPartnerName: 'Abdul' }, FMJ_PARTNERS), 'red');
+  assert.equal(ownershipTone({ ownershipType: 'PARTNER', businessPartnerName: ' abdul ' }, FMJ_PARTNERS), 'red');
+  assert.equal(ownershipTone({ ownershipType: 'PARTNER', businessPartnerName: 'Élie' }, FMJ_PARTNERS), 'purple');
+  assert.equal(ownershipTone({ ownershipType: 'PARTNER', businessPartnerName: 'Someone else' }, FMJ_PARTNERS), 'partner');
+  assert.equal(ownershipTone({ ownershipType: 'COMPANY', businessPartnerName: null }, FMJ_PARTNERS), 'company');
+});
+
+test('companies without fleet partners never get partner colours', () => {
+  const truck = { ownershipType: 'PARTNER', businessPartnerName: 'Abdul' };
+  assert.equal(ownershipTone(truck, null), 'company');
+  assert.equal(ownershipTone(truck, { enabled: false, partners: FMJ_PARTNERS.partners }), 'company');
 });

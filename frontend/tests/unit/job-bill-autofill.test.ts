@@ -1,7 +1,22 @@
 /** Job Bills auto-fill: sensible suggestions, and never overwriting what the user typed. */
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { applySuggestions, suggestFromJob, suggestRate, supplierForDriver } from '../../src/features/bills/jobBillAutofill.ts';
+import { applySuggestions, suggestFromJob, suggestRate, supplierFor, supplierForDriver } from '../../src/features/bills/jobBillAutofill.ts';
+
+const FMJ_PARTNERS = { enabled: true, partners: [{ name: 'Abdul', color: 'red' as const }, { name: 'Elie', color: 'purple' as const }] };
+
+test('supplier (FMJ, partners on): partner truck → partner, company truck → DRIVER - NAME', () => {
+  assert.equal(supplierFor({ truck: { ownershipType: 'PARTNER', businessPartnerName: 'abdul' }, driverName: 'Alain', partners: FMJ_PARTNERS }), 'Abdul');
+  assert.equal(supplierFor({ truck: { ownershipType: 'COMPANY', businessPartnerName: null }, driverName: 'Suji', partners: FMJ_PARTNERS }), 'DRIVER - SUJI');
+  assert.equal(supplierFor({ truck: { ownershipType: 'PARTNER', businessPartnerName: 'Unknown' }, driverName: 'Papi', partners: FMJ_PARTNERS }), 'DRIVER - PAPI');
+  assert.equal(supplierFor({ truck: null, driverName: 'Akila', partners: FMJ_PARTNERS }), 'DRIVER - AKILA');
+  assert.equal(supplierFor({ truck: null, driverName: null, partners: FMJ_PARTNERS }), null);
+});
+
+test('supplier (other companies, partners off): always DRIVER - NAME', () => {
+  assert.equal(supplierFor({ truck: { ownershipType: 'PARTNER', businessPartnerName: 'Abdul' }, driverName: 'Alain' }), 'DRIVER - ALAIN');
+  assert.equal(supplierFor({ truck: { ownershipType: 'PARTNER', businessPartnerName: 'Abdul' }, driverName: 'Alain', partners: { enabled: false, partners: [] } }), 'DRIVER - ALAIN');
+});
 
 const job = {
   jobNumber: '25-104', clientNameSnapshot: 'AXO CONSTRUCTION', startTime: '21:00', endTime: '05:30',

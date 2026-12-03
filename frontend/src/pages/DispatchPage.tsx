@@ -9,6 +9,7 @@ import { useLocation } from 'react-router';
 import { SearchableSelect } from '../components/ui/WorkspacePrimitives.tsx';
 import { LocationSearchInput } from '../components/ui/LocationSearchInput.tsx';
 import { JobDetailsModal } from '../components/ui/JobDetailsModal.tsx';
+import { useFleetPartners } from '../features/fleet/useFleetPartners.ts';
 import {
   Plus,
   Truck,
@@ -124,6 +125,7 @@ export function DispatchPage() {
   const [error, setError] = useState<string | null>(null);
   const [formError, setFormError] = useState<string | null>(null);
   const [toast, setToast] = useState<string | null>(null);
+  const fleetPartners = useFleetPartners(accessToken);
   const [initialLoading, setInitialLoading] = useState(true);
 
   // Create/Edit job form state
@@ -1261,7 +1263,7 @@ export function DispatchPage() {
                     return {
                       value: t.id,
                       label: t.unitNumber,
-                      sublabel: `${t.plate}${t.businessPartnerName ? ` · ${t.businessPartnerName}` : ''}`,
+                      sublabel: `${t.plate}${fleetPartners.enabled && t.businessPartnerName ? ` · ${t.businessPartnerName}` : ''}`,
                       badge: c ? `${isFr ? 'Conflit' : 'Conflict'} ${c.startTime}–${c.endTime}` : t.status.replace(/_/g, ' '),
                       badgeTone: c
                         ? 'red'
@@ -1272,7 +1274,7 @@ export function DispatchPage() {
                             : t.status === 'IN_GARAGE'
                               ? 'amber'
                               : 'red',
-                      searchText: `${t.unitNumber} ${t.plate} ${t.status} ${t.businessPartnerName ?? ''}`,
+                      searchText: `${t.unitNumber} ${t.plate} ${t.status} ${fleetPartners.enabled ? t.businessPartnerName ?? '' : ''}`,
                     };
                   })}
                 />

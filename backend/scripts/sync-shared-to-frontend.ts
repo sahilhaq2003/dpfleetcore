@@ -25,6 +25,7 @@ export const SHARED_DOMAIN_FILES = [
   'export/tabular.ts',
   'export/jobBillsSheet.ts',
   'fleet/vin.ts',
+  'fleet/partners.ts',
   'sms/text.ts',
   'sms/dictionaries.ts',
   'sms/extract.ts',

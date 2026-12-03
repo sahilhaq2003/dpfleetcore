@@ -17,7 +17,8 @@ import { RegionSettingsCard } from '../features/settings/RegionSettingsCard.tsx'
 import { JobBillsSheetTable } from '../features/bills/JobBillsSheetTable.tsx';
 import { JobBillTaxSettingsDialog, type JobBillTaxState } from '../features/bills/JobBillTaxSettingsDialog.tsx';
 import { parseFuelCardHint } from '../features/fleet/fleetHelpers.ts';
-import { applySuggestions, suggestFromJob, suggestRate, supplierForDriver } from '../features/bills/jobBillAutofill.ts';
+import { useFleetPartners } from '../features/fleet/useFleetPartners.ts';
+import { applySuggestions, suggestFromJob, suggestRate, supplierFor } from '../features/bills/jobBillAutofill.ts';
 import {
   CollapsibleFormPanel,
   DataLoadingCard,
@@ -400,7 +401,7 @@ export function BillsPage({ category }: { category: 'job' | 'gas' | 'other' }) {
   const [initialLoading, setInitialLoading] = useState(true);
   const [jobs, setJobs] = useState<Array<{ id: string; jobNumber: string; title: string | null; clientNameSnapshot?: string | null; client?: { name?: string | null } | null; startTime?: string | null; endTime?: string | null; location?: string | null; jobType?: string | null; assignedDriverId?: string | null; assignedVehicleId?: string | null; agreedRate?: string | number | null; workHours?: string | number | null }>>([]);
   const [drivers, setDrivers] = useState<Array<{ id: string; fullName: string }>>([]);
-  const [trucks, setTrucks] = useState<Array<{ id: string; unitNumber: string; plate: string; cardHint?: string | null }>>([]);
+  const [trucks, setTrucks] = useState<Array<{ id: string; unitNumber: string; plate: string; cardHint?: string | null; ownershipType?: string | null; businessPartnerName?: string | null }>>([]);
   const [formOpen, setFormOpen] = useState(false);
   const [searchQ, setSearchQ] = useState('');
   const [billCatFilter, setBillCatFilter] = useState('');
@@ -410,6 +411,7 @@ export function BillsPage({ category }: { category: 'job' | 'gas' | 'other' }) {
   const [billFrom, setBillFrom] = useState('');
   const [billTo, setBillTo] = useState('');
   const companySlug = useAuthStore((s) => s.user?.activeCompany?.slug ?? 'company');
+  const fleetPartners = useFleetPartners(accessToken);
   const [jobView, setJobView] = useState<'sheet' | 'list'>('sheet');
   const [downloading, setDownloading] = useState(false);
   const [taxes, setTaxes] = useState<JobBillTaxState | null>(null);
@@ -434,8 +436,12 @@ export function BillsPage({ category }: { category: 'job' | 'gas' | 'other' }) {
     }
     if (category === 'job') {
       const driver = drivers.find((d) => d.id === out.driverId);
+      const truck = trucks.find((t) => t.id === out.vehicleId);
+      const supplier = supplierFor({ truck, driverName: driver?.fullName, partners: fleetPartners });
       out = applySuggestions(out, {
-        supplierName: supplierForDriver(driver?.fullName),
+        // SUPPLIER from the dispatched truck/driver; the general Vendor field follows it.
+        supplierName: supplier,
+        vendor: supplier,
         rate: suggestRate({ job, customer: out.customerName, mode: out.jobBillMode, bills: items }),
       }, autoFilled.current);
     }
@@ -744,7 +750,7 @@ export function BillsPage({ category }: { category: 'job' | 'gas' | 'other' }) {
               const vehicle = trucks.find((truck) => truck.id === vehicleId);
               // Gas bills: prefill the truck's saved fuel card; the fields stay editable below.
               const card = category === 'gas' ? parseFuelCardHint(vehicle?.cardHint) : null;
-              setForm({ ...form, vehicleId, ...(card ?? {}) });
+              setForm(withAutofill({ ...form, vehicleId, ...(card ?? {}) }));
             }}>
               <option value="">—</option>
               {trucks.map((t) => <option key={t.id} value={t.id}>{t.unitNumber} ({t.plate})</option>)}
@@ -759,7 +765,7 @@ export function BillsPage({ category }: { category: 'job' | 'gas' | 'other' }) {
             <input className={fieldInput} value={form.billNumber} onChange={(e) => setForm({ ...form, billNumber: e.target.value })} />
           </div>
           <div>
-            <label className={fieldLabel}>{fr ? 'Fournisseur / Client' : 'Vendor / Client'}</label>
+            <label className={fieldLabel}>{fr ? 'Fournisseur / Client' : 'Vendor / Client'}{autoTag('vendor')}</label>
             <input className={fieldInput} value={form.vendor} onChange={(e) => setForm({ ...form, vendor: e.target.value })} />
           </div>
           <div>
@@ -883,9 +889,6 @@ export function BillsPage({ category }: { category: 'job' | 'gas' | 'other' }) {
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div>
             <h2 className="text-sm font-bold">{fr ? 'Feuille de facturation' : 'Billing spreadsheet'}</h2>
-            <p className="text-[11px] text-[var(--text-muted)]">
-              {fr ? 'Vue compacte à l’écran ; « Télécharger Excel » donne les 20 colonnes du classeur (Dulan.xlsx). Les filtres ci-dessus s’appliquent aux deux.' : 'Compact on-screen view; “Download Excel” gives all 20 workbook columns (Dulan.xlsx). The filters above apply to both.'}
-            </p>
           </div>
           <div className="flex items-center gap-2">
             <div className="inline-flex rounded-lg border border-[var(--border)] p-0.5 text-xs" role="group" aria-label={fr ? 'Affichage' : 'View'}>

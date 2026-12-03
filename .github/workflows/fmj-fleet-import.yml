@@ -5,9 +5,17 @@ name: FMJ fleet import (manual)
 # - "apply" writes, and only with confirm_company_id = the id the preview printed.
 #   The script itself also refuses unless that id is the single company where
 #   pro@fmjtransport.ca is an ACTIVE owner/admin.
+#
+# task "enable-partners" runs backend/scripts/enable-fmj-partners.ts instead: switches fleet
+# partners (Abdul red / Elie purple) on for FMJ only. Same preview → apply + confirm rule.
 on:
   workflow_dispatch:
     inputs:
+      task:
+        description: fleet-import (trucks) or enable-partners (FMJ fleet-partner setting)
+        type: choice
+        options: [fleet-import, enable-partners]
+        default: fleet-import
       mode:
         description: preview (read-only) or apply (writes)
         type: choice
@@ -36,17 +44,24 @@ env:
 
 jobs:
   import:
-    name: FMJ fleet ${{ inputs.mode }}
+    name: FMJ ${{ inputs.task }} ${{ inputs.mode }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
       - name: Validate inputs
         env:
+          TASK: ${{ inputs.task }}
           MODE: ${{ inputs.mode }}
           CONFIRM: ${{ inputs.confirm_company_id }}
           CREATE_DRIVERS: ${{ inputs.create_missing_drivers }}
         run: |
           set -euo pipefail
+          case "$TASK" in
+            fleet-import) script="scripts/import-fmj-fleet.ts" ;;
+            enable-partners) script="scripts/enable-fmj-partners.ts" ;;
+            *) echo "::error::unknown task"; exit 1 ;;
+          esac
+          echo "IMPORT_SCRIPT=$script" >> "$GITHUB_ENV"
           args=""
           if [ "$MODE" = "apply" ]; then
             if ! printf '%s' "$CONFIRM" | grep -Eq '^[0-9A-Z]{26}$'; then
@@ -57,7 +72,7 @@ jobs:
           elif [ "$MODE" != "preview" ]; then
             echo "::error::unknown mode"; exit 1
           fi
-          if [ "$CREATE_DRIVERS" = "true" ]; then args="$args --create-missing-drivers"; fi
+          if [ "$CREATE_DRIVERS" = "true" ] && [ "$TASK" = "fleet-import" ]; then args="$args --create-missing-drivers"; fi
           echo "IMPORT_ARGS=$args" >> "$GITHUB_ENV"
           echo "Script arguments: ${args:-(none — preview)}"
 
@@ -76,6 +91,7 @@ jobs:
         run: |
           {
             printf 'export IMPORT_ARGS=%q\n' "$IMPORT_ARGS"
+            printf 'export IMPORT_SCRIPT=%q\n' "$IMPORT_SCRIPT"
             printf 'export EXPECTED_SHA=%q\n' "$EXPECTED_SHA"
             cat <<'REMOTE'
           set -euo pipefail
@@ -88,7 +104,7 @@ jobs:
           fi
           cd backend
           # shellcheck disable=SC2086
-          ./node_modules/.bin/tsx scripts/import-fmj-fleet.ts $IMPORT_ARGS
+          ./node_modules/.bin/tsx "$IMPORT_SCRIPT" $IMPORT_ARGS
           REMOTE
           } | ssh -i ~/.ssh/deploy_key -o StrictHostKeyChecking=accept-new -o ServerAliveInterval=30 -o ConnectTimeout=30 \
             "dpfleetcore-api@$DEPLOY_HOST" 'bash -s'

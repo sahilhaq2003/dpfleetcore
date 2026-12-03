@@ -1,6 +1,13 @@
 import { useMemo } from 'react';
 import { Eye } from 'lucide-react';
-import { jobBillRowWithTaxes, type JobBillRow, type JobBillSource, type JobBillTaxSettings } from '../../shared/export/jobBillsSheet.ts';
+import {
+  jobBillColumnsFor,
+  jobBillRowWithTaxes,
+  type JobBillCell,
+  type JobBillColumn,
+  type JobBillSource,
+  type JobBillTaxSettings,
+} from '../../shared/export/jobBillsSheet.ts';
 
 export interface JobBillSheetItem extends Omit<JobBillSource, 'jobNumber' | 'truckPlate' | 'truckUnit' | 'driverName' | 'jobTitle' | 'document'> {
   id: string;
@@ -11,27 +18,33 @@ export interface JobBillSheetItem extends Omit<JobBillSource, 'jobNumber' | 'tru
   originalName?: string | null;
 }
 
+/** Columns A–O are yellow while a line is not invoiced to the customer, as in docs/Dulan.xlsx. */
+const PENDING_COLUMNS = 15;
+/** Excel width (characters) → pixels, capped so very wide workbook columns (PLACE) stay readable. */
+const px = (column: JobBillColumn) => Math.min(Math.max(Math.round(column.width * 7.5), 72), column.key === 'place' ? 380 : 260);
+const SUM_KEYS = new Set(['quantity', 'lineTotal', 'invoiceTotal', 'amount', 'deduction', 'netTotal', 'gst', 'qst', 'totalWithTax']);
+
 const STATUS_CLASS: Record<string, string> = {
-  approved: 'bg-emerald-100 text-emerald-800 dark:bg-emerald-900/50 dark:text-emerald-200',
-  rejected: 'bg-red-100 text-red-800 dark:bg-red-900/50 dark:text-red-200',
-  submitted: 'bg-blue-100 text-blue-800 dark:bg-blue-900/50 dark:text-blue-200',
+  approved: 'bg-emerald-100 text-emerald-800',
+  rejected: 'bg-red-100 text-red-800',
+  submitted: 'bg-blue-100 text-blue-800',
 };
 
 /**
- * Job Bills as a compact, page-width table. Same data and row mapping as the .xlsx download
- * (docs/Dulan.xlsx layout), but the 20 workbook columns are grouped into 6 so nothing scrolls
- * sideways; the Excel file keeps one column per field.
+ * Job Bills on screen with exactly the columns, order and look of the Excel download
+ * (docs/Dulan.xlsx): blue header, grid lines, yellow not-yet-invoiced lines.
  */
 export function JobBillsSheetTable({ bills, fr, currency, onViewDocument, taxes }: {
   bills: JobBillSheetItem[];
   fr: boolean;
   currency: string;
-  /** Company deduction & taxes; the breakdown shows only when enabled. */
-  taxes?: JobBillTaxSettings | null;
   /** Opens the bill's receipt (same viewer as the "By driver" list). */
   onViewDocument?: (billId: string) => void;
+  /** Company deduction & taxes; their columns appear only when enabled. */
+  taxes?: JobBillTaxSettings | null;
 }) {
   const locale = fr ? 'fr-CA' : 'en-CA';
+  const columns = useMemo(() => jobBillColumnsFor(taxes), [taxes]);
   const money = useMemo(
     () => new Intl.NumberFormat(locale, { style: 'currency', currency: currency || 'CAD', minimumFractionDigits: 2 }),
     [locale, currency],
@@ -53,111 +66,97 @@ export function JobBillsSheetTable({ bills, fr, currency, onViewDocument, taxes 
       })),
     [bills, taxes],
   );
-  const totals = useMemo(() => rows.reduce(
-    (acc, { row }) => ({
-      quantity: acc.quantity + (typeof row.quantity === 'number' ? row.quantity : 0),
-      lineTotal: acc.lineTotal + (typeof row.lineTotal === 'number' ? row.lineTotal : 0),
-      invoiceTotal: acc.invoiceTotal + (typeof row.invoiceTotal === 'number' ? row.invoiceTotal : 0),
-      deduction: acc.deduction + (typeof row.deduction === 'number' ? row.deduction : 0),
-      netTotal: acc.netTotal + (typeof row.netTotal === 'number' ? row.netTotal : 0),
-      gst: acc.gst + (typeof row.gst === 'number' ? row.gst : 0),
-      qst: acc.qst + (typeof row.qst === 'number' ? row.qst : 0),
-      totalWithTax: acc.totalWithTax + (typeof row.totalWithTax === 'number' ? row.totalWithTax : 0),
-    }),
-    { quantity: 0, lineTotal: 0, invoiceTotal: 0, deduction: 0, netTotal: 0, gst: 0, qst: 0, totalWithTax: 0 },
-  ), [rows]);
+  const totals = useMemo(() => {
+    const t: Record<string, number> = {};
+    for (const { row } of rows) {
+      for (const key of SUM_KEYS) {
+        const v = row[key];
+        if (typeof v === 'number') t[key] = (t[key] ?? 0) + v;
+      }
+    }
+    return t;
+  }, [rows]);
 
-  const txt = (v: JobBillRow[string] | undefined) => (v === null || v === undefined || v === '' ? null : String(v));
-  const fmtMoney = (v: JobBillRow[string] | undefined) => (typeof v === 'number' ? money.format(v) : null);
-  const fmtNum = (v: JobBillRow[string] | undefined) => (typeof v === 'number' ? v.toLocaleString(locale, { maximumFractionDigits: 3 }) : null);
-  const muted = 'text-[11px] text-[var(--text-muted)]';
-  const label = (en: string, frl: string) => <span className="text-[10px] uppercase tracking-wide text-[var(--text-muted)]">{fr ? frl : en} </span>;
-  const th = 'sticky top-0 z-10 border-b border-emerald-300 bg-emerald-100 p-2 text-left font-bold text-zinc-900 dark:border-emerald-900 dark:bg-emerald-950 dark:text-emerald-100';
-  const tf = 'sticky bottom-0 z-10 border-t-2 border-emerald-400 bg-emerald-100 p-2 font-bold dark:bg-emerald-950';
+  const format = (column: JobBillColumn, value: JobBillCell | undefined): string => {
+    if (value === null || value === undefined || value === '') return '';
+    if (column.kind === 'money' && typeof value === 'number') return money.format(value);
+    if (column.kind === 'number' && typeof value === 'number') return value.toLocaleString(locale, { maximumFractionDigits: 3 });
+    return String(value);
+  };
+
+  const headCell = 'border-2 border-[#CCCCCC] bg-[#6D9EEB] px-2 py-1.5 text-left align-bottom font-bold text-black whitespace-normal leading-tight';
+  const bodyCell = 'border border-[#D9D9D9] px-2 py-1 text-left whitespace-nowrap overflow-hidden text-ellipsis';
+  const rowNumCell = 'sticky left-0 z-10 w-10 min-w-10 border border-[#D9D9D9] bg-[#F3F3F3] px-1 text-center text-[10px] text-zinc-500';
 
   return (
-    <div className="rounded-xl border border-emerald-300 dark:border-emerald-900 bg-[var(--surface)] shadow-inner">
-      <div className="max-h-[70vh] overflow-y-auto overflow-x-hidden overscroll-contain" role="region" aria-label={fr ? 'Feuille des factures de travail' : 'Job bills spreadsheet'} tabIndex={0}>
-        <table className="w-full table-fixed border-separate border-spacing-0 text-xs tabular-nums">
+    <div className="rounded-lg border border-[#BFBFBF] bg-white text-black shadow-sm">
+      <div className="max-h-[72vh] overflow-auto overscroll-contain" role="region" aria-label={fr ? 'Feuille des factures de travail' : 'Job bills spreadsheet'} tabIndex={0}>
+        <table className="border-separate border-spacing-0 text-[12px] tabular-nums" style={{ fontFamily: 'Calibri, Carlito, "Segoe UI", Arial, sans-serif' }}>
           <thead>
             <tr>
-              <th className={`${th} w-[12%]`}>{fr ? 'Date' : 'Date'}</th>
-              <th className={`${th} w-[19%]`}>{fr ? 'Fournisseur / client' : 'Supplier / Client'}</th>
-              <th className={`${th} w-[21%]`}>{fr ? 'Travail / lieu' : 'Job / Place'}</th>
-              <th className={`${th} w-[14%]`}>{fr ? 'Camion / bon' : 'Truck / Bill'}</th>
-              <th className={`${th} w-[15%] text-right`}>{fr ? 'Qté × taux = total' : 'Qty × Rate = Total'}</th>
-              <th className={`${th} w-[19%] text-right`}>{fr ? 'Facture client' : 'Customer invoice'}</th>
+              <th className={`${rowNumCell} top-0 z-30 border-2 border-[#CCCCCC] bg-[#E7E6E6]`} aria-label="#" />
+              {columns.map((column, i) => (
+                <th
+                  key={column.key}
+                  scope="col"
+                  style={{ width: px(column), minWidth: px(column), maxWidth: px(column) }}
+                  className={`${headCell} sticky top-0 ${i === 0 ? 'left-10 z-30' : 'z-20'}`}
+                >
+                  {column.header}
+                </th>
+              ))}
             </tr>
           </thead>
           <tbody>
             {rows.map(({ id, row }, index) => {
-              const supplierInvoice = [txt(row.supplierInvoiceNumber), txt(row.supplierInvoiceDate)].filter(Boolean).join(' · ');
+              const pending = !row.customerInvoiceNumber;
               return (
-                <tr key={id} className="align-top odd:bg-[var(--surface)] even:bg-emerald-50/50 dark:even:bg-emerald-950/20 hover:bg-amber-50 dark:hover:bg-amber-950/20">
-                  <td className="border-b border-emerald-100 p-2 dark:border-emerald-950">
-                    <div className="font-semibold">{txt(row.workDate) ?? '—'}</div>
-                    <div className={muted}>#{index + 1}{row.entryDate ? <> · {fr ? 'saisie' : 'entered'} {row.entryDate}</> : null}</div>
-                    {row.status && (
-                      <span className={`mt-1 inline-block rounded px-1.5 py-0.5 text-[10px] font-semibold uppercase ${STATUS_CLASS[String(row.status)] ?? 'bg-zinc-100 text-zinc-700'}`}>{row.status}</span>
-                    )}
-                  </td>
-                  <td className="border-b border-emerald-100 p-2 break-words dark:border-emerald-950">
-                    <div className="font-medium">{txt(row.supplier) ?? '—'}</div>
-                    {supplierInvoice && <div className={muted}>{label('Inv.', 'Fact.')}{supplierInvoice}</div>}
-                    <div className="mt-0.5">{txt(row.customer) ?? <span className={muted}>—</span>}</div>
-                  </td>
-                  <td className="border-b border-emerald-100 p-2 break-words dark:border-emerald-950">
-                    <div className="flex flex-wrap items-center gap-1">
-                      <span className="rounded bg-emerald-100 px-1.5 py-0.5 text-[10px] font-semibold text-emerald-900 dark:bg-emerald-900/50 dark:text-emerald-100">{txt(row.jobDescription)}</span>
-                      {row.jobNumber && <span className="font-mono text-[11px]">{row.jobNumber}</span>}
-                    </div>
-                    {row.jobTitle && <div className="text-[11px] font-medium">{row.jobTitle}</div>}
-                    {row.time && <div className={muted}>{row.time}</div>}
-                    {row.place && <div className="line-clamp-2 text-[11px]" title={String(row.place)}>{row.place}</div>}
-                  </td>
-                  <td className="border-b border-emerald-100 p-2 break-words dark:border-emerald-950">
-                    <div className="font-mono font-semibold">{txt(row.truck) ?? '—'}{row.truckUnit ? <span className="ml-1 font-sans font-normal text-[var(--text-muted)]">· {row.truckUnit}</span> : null}</div>
-                    {row.driver && <div className="text-[11px]">{label('Driver', 'Chauffeur')}{row.driver}</div>}
-                    {row.billNumber && <div className={muted}>{label('Bill', 'Bon')}{row.billNumber}</div>}
-                    {row.productComment && <div className="text-[11px]">{row.productComment}</div>}
-                  </td>
-                  <td className="border-b border-emerald-100 p-2 text-right dark:border-emerald-950">
-                    <div className={muted}>{fmtNum(row.quantity) ?? '—'}{row.quantityUnit ? ` ${row.quantityUnit}` : ''} × {fmtMoney(row.rate) ?? '—'}</div>
-                    <div className="font-semibold">{fmtMoney(row.lineTotal) ?? '—'}</div>
-                  </td>
-                  <td className="border-b border-emerald-100 p-2 text-right break-words dark:border-emerald-950">
-                    <div className="font-bold">{fmtMoney(row.invoiceTotal) ?? '—'}</div>
-                    {taxes?.enabled && typeof row.totalWithTax === 'number' && (
-                      <dl className="mt-1 grid grid-cols-[1fr_auto] gap-x-2 rounded-md bg-amber-50/80 px-1.5 py-1 text-[10.5px] leading-tight dark:bg-amber-950/30">
-                        <dt className="text-left text-[var(--text-muted)] truncate">− {taxes.deductionLabel} {taxes.deductionPct}%</dt><dd>{fmtMoney(row.deduction)}</dd>
-                        <dt className="text-left text-[var(--text-muted)]">{fr ? 'Net' : 'Net'}</dt><dd>{fmtMoney(row.netTotal)}</dd>
-                        <dt className="text-left text-[var(--text-muted)]">+ TPS {taxes.gstPct}%</dt><dd>{fmtMoney(row.gst)}</dd>
-                        <dt className="text-left text-[var(--text-muted)]">+ TVQ {taxes.qstPct}%</dt><dd>{fmtMoney(row.qst)}</dd>
-                        <dt className="text-left font-semibold">{fr ? 'Total taxes incl.' : 'Total w/ tax'}</dt><dd className="font-bold">{fmtMoney(row.totalWithTax)}</dd>
-                      </dl>
-                    )}
-                    {(row.customerInvoiceNumber || row.customerInvoiceDate) && (
-                      <div className={muted}>{[txt(row.customerInvoiceNumber), txt(row.customerInvoiceDate)].filter(Boolean).join(' · ')}</div>
-                    )}
-                    {row.vendor && row.vendor !== row.supplier && <div className={muted}>{label('Vendor', 'Fourn.')}{row.vendor}</div>}
-                    {typeof row.amount === 'number' && row.amount !== row.invoiceTotal && <div className={muted}>{label('Amount', 'Montant')}{fmtMoney(row.amount)}</div>}
-                    {row.comment && <div className="line-clamp-2 text-left text-[11px] italic text-[var(--text-muted)]" title={String(row.comment)}>{row.comment}</div>}
-                    {row.document && (
-                      onViewDocument ? (
-                        <button type="button" onClick={() => onViewDocument(id)} className="mt-1 inline-flex items-center gap-1 rounded-md bg-[#2563EB] px-2 py-1 text-[11px] font-semibold text-white hover:bg-[#1D4ED8] cursor-pointer" title={String(row.document)}>
-                          <Eye className="h-3 w-3" /> {fr ? 'Document' : 'Document'}
-                        </button>
-                      ) : (
-                        <div className={muted}>{label('Doc', 'Doc')}{row.document}</div>
-                      )
-                    )}
-                  </td>
+                <tr key={id} className="hover:[&>td]:brightness-95">
+                  <td className={rowNumCell}>{index + 2}</td>
+                  {columns.map((column, i) => {
+                    const value = row[column.key];
+                    const bg = pending && i < PENDING_COLUMNS ? 'bg-[#FFFF00]' : 'bg-white';
+                    // DATE OF ENTRY stays visible while scrolling sideways.
+                    const cellBase = `${bodyCell} ${bg} ${i === 0 ? 'sticky left-10 z-10' : ''}`;
+                    if (column.key === 'document') {
+                      return (
+                        <td key={column.key} className={cellBase} style={{ maxWidth: px(column) }}>
+                          {value ? (
+                            onViewDocument ? (
+                              <button type="button" onClick={() => onViewDocument(id)} title={String(value)} className="inline-flex items-center gap-1 rounded bg-[#2563EB] px-1.5 py-0.5 text-[11px] font-semibold text-white hover:bg-[#1D4ED8] cursor-pointer">
+                                <Eye className="h-3 w-3" /> {fr ? 'Voir' : 'View'}
+                              </button>
+                            ) : String(value)
+                          ) : ''}
+                        </td>
+                      );
+                    }
+                    if (column.key === 'status' && value) {
+                      return (
+                        <td key={column.key} className={cellBase}>
+                          <span className={`rounded px-1.5 py-0.5 text-[10px] font-semibold uppercase ${STATUS_CLASS[String(value)] ?? 'bg-zinc-100 text-zinc-700'}`}>{String(value)}</span>
+                        </td>
+                      );
+                    }
+                    const text = format(column, value);
+                    return (
+                      <td
+                        key={column.key}
+                        className={`${cellBase} ${column.kind === 'money' ? 'font-medium' : ''}`}
+                        style={{ maxWidth: px(column) }}
+                        title={text.length > 24 ? text : undefined}
+                      >
+                        {text}
+                      </td>
+                    );
+                  })}
                 </tr>
               );
             })}
             {rows.length === 0 && (
               <tr>
-                <td colSpan={6} className="p-8 text-center text-[var(--text-muted)]">
+                <td className={rowNumCell} />
+                <td colSpan={columns.length} className="border border-[#D9D9D9] p-8 text-center text-zinc-500">
                   {fr ? 'Aucune facture pour ces filtres.' : 'No bills match these filters.'}
                 </td>
               </tr>
@@ -166,21 +165,20 @@ export function JobBillsSheetTable({ bills, fr, currency, onViewDocument, taxes 
           {rows.length > 0 && (
             <tfoot>
               <tr>
-                <td className={tf} colSpan={4}>{rows.length} {fr ? 'ligne(s)' : 'row(s)'}</td>
-                <td className={`${tf} text-right`}>
-                  <div className="text-[11px] font-normal text-[var(--text-muted)]">{fmtNum(totals.quantity)} {fr ? 'h/voy.' : 'h/trips'}</div>
-                  {money.format(totals.lineTotal)}
-                </td>
-                <td className={`${tf} text-right`}>
-                  {money.format(totals.invoiceTotal)}
-                  {taxes?.enabled && (
-                    <div className="mt-0.5 text-[10.5px] font-normal leading-tight text-[var(--text-muted)]">
-                      <div>− {money.format(totals.deduction)} · {fr ? 'net' : 'net'} {money.format(totals.netTotal)}</div>
-                      <div>+ TPS {money.format(totals.gst)} · TVQ {money.format(totals.qst)}</div>
-                      <div className="font-bold text-[var(--text)]">{fr ? 'Total taxes incl.' : 'Total w/ tax'} {money.format(totals.totalWithTax)}</div>
-                    </div>
-                  )}
-                </td>
+                <td className={`${rowNumCell} bottom-0 z-30 bg-[#E7E6E6] font-bold`}>Σ</td>
+                {columns.map((column, i) => {
+                  const total = totals[column.key];
+                  return (
+                    <td
+                      key={column.key}
+                      className={`sticky bottom-0 ${i === 0 ? 'left-10 z-30' : 'z-20'} border-t-2 border-[#6D9EEB] bg-[#DDE8FB] px-2 py-1.5 font-bold whitespace-nowrap`}
+                    >
+                      {i === 0
+                        ? `${rows.length} ${fr ? 'ligne(s)' : 'row(s)'}`
+                        : total !== undefined ? format(column, total) : ''}
+                    </td>
+                  );
+                })}
               </tr>
             </tfoot>
           )}

@@ -5,6 +5,7 @@ import { apiFetch } from '../services/api/client.ts';
 import { useAuthStore } from '../stores/authStore.ts';
 import { StatusBadge } from '../components/ui/StatusBadge.tsx';
 import { OWNERSHIP_BADGE_CLASS, OWNERSHIP_ROW_CLASS, ownershipTone } from '../features/fleet/fleetHelpers.ts';
+import { useFleetPartners } from '../features/fleet/useFleetPartners.ts';
 import { TruckDocuments, uploadTruckDocument, type PendingTruckDocument } from '../features/fleet/TruckDocuments.tsx';
 import { normalizeVin, vinIssues, vinModelYear } from '../shared/fleet/vin.ts';
 import { ApiClientError } from '../services/api/client.ts';
@@ -72,6 +73,7 @@ export function TrucksPage() {
   const [cardHint, setCardHint] = useState('');
   const [ownershipType, setOwnershipType] = useState<'COMPANY' | 'PARTNER'>('COMPANY');
   const [businessPartnerName, setBusinessPartnerName] = useState('');
+  const fleetPartners = useFleetPartners(accessToken);
   const [vin, setVin] = useState('');
   const [registrationExpiry, setRegistrationExpiry] = useState('');
   const [insuranceExpiry, setInsuranceExpiry] = useState('');
@@ -153,8 +155,10 @@ export function TrucksPage() {
       year: year ? Number(year) : null,
       assignedDriverId: assignedDriverId || null,
       cardHint: cardHint.trim() || null,
-      ownershipType,
-      businessPartnerName: ownershipType === 'PARTNER' ? businessPartnerName.trim() || null : null,
+      // Ownership is only sent by companies with fleet partners (FMJ); others never touch it.
+      ...(fleetPartners.enabled
+        ? { ownershipType, businessPartnerName: ownershipType === 'PARTNER' ? businessPartnerName.trim() || null : null }
+        : {}),
       vin: cleanVin || null,
       registrationExpiry: registrationExpiry || null,
       insuranceExpiry: insuranceExpiry || null,
@@ -276,17 +280,28 @@ export function TrucksPage() {
             <label className={fieldLabel}>{isFr ? 'Année' : 'Year'}</label>
             <input type="number" min={1985} max={2035} value={year} onChange={(e) => setYear(e.target.value)} className={fieldInput} />
           </div>
-          <div>
-            <label className={fieldLabel}>{isFr ? 'Propriétaire' : 'Ownership'}</label>
-            <select value={ownershipType} onChange={(e) => { const value = e.target.value as 'COMPANY' | 'PARTNER'; setOwnershipType(value); if (value === 'COMPANY') setBusinessPartnerName(''); }} className={fieldSelect}>
-              <option value="COMPANY">{isFr ? 'Propriétaire (entreprise)' : 'Owner (company)'}</option>
-              <option value="PARTNER">{isFr ? 'Partenaire commercial' : 'Business partner'}</option>
-            </select>
-          </div>
-          {ownershipType === 'PARTNER' && (
+          {/* Ownership only for companies with fleet partners switched on (FMJ). */}
+          {fleetPartners.enabled && (
             <div>
-              <label className={fieldLabel}>{isFr ? 'Nom du partenaire *' : 'Partner name *'}</label>
-              <input required value={businessPartnerName} onChange={(e) => setBusinessPartnerName(e.target.value)} placeholder="Abdul / Elie" className={fieldInput} />
+              <label className={fieldLabel}>{isFr ? 'Propriétaire' : 'Ownership'}</label>
+              <select
+                value={ownershipType === 'PARTNER' ? `partner:${businessPartnerName}` : 'COMPANY'}
+                onChange={(e) => {
+                  const value = e.target.value;
+                  if (value === 'COMPANY') { setOwnershipType('COMPANY'); setBusinessPartnerName(''); }
+                  else { setOwnershipType('PARTNER'); setBusinessPartnerName(value.slice('partner:'.length)); }
+                }}
+                className={fieldSelect}
+              >
+                <option value="COMPANY">{isFr ? 'Propriétaire (entreprise)' : 'Owner (company)'}</option>
+                {fleetPartners.partners.map((p) => (
+                  <option key={p.name} value={`partner:${p.name}`}>{isFr ? `Partenaire — ${p.name}` : `Partner — ${p.name}`}</option>
+                ))}
+                {/* A truck saved with a partner no longer in the list stays visible until changed. */}
+                {ownershipType === 'PARTNER' && businessPartnerName && !fleetPartners.partners.some((p) => p.name === businessPartnerName) && (
+                  <option value={`partner:${businessPartnerName}`}>{businessPartnerName}</option>
+                )}
+              </select>
             </div>
           )}
           <div>
@@ -376,13 +391,15 @@ export function TrucksPage() {
           </div>
         ) : (
         <div>
-          <div className="flex flex-wrap items-center gap-3 px-3 pt-3 text-[11px] text-[var(--text-muted)]">
-            <span className="font-semibold">{isFr ? 'Propriété :' : 'Ownership:'}</span>
-            <span className={`inline-flex rounded-full border px-2 py-0.5 font-semibold ${OWNERSHIP_BADGE_CLASS.company}`}>{isFr ? 'Propriétaire' : 'Owner'}</span>
-            <span className={`inline-flex rounded-full border px-2 py-0.5 font-semibold ${OWNERSHIP_BADGE_CLASS.abdul}`}>Abdul</span>
-            <span className={`inline-flex rounded-full border px-2 py-0.5 font-semibold ${OWNERSHIP_BADGE_CLASS.elie}`}>Elie</span>
-            <span className={`inline-flex rounded-full border px-2 py-0.5 font-semibold ${OWNERSHIP_BADGE_CLASS.partner}`}>{isFr ? 'Autre partenaire' : 'Other partner'}</span>
-          </div>
+          {fleetPartners.enabled && (
+            <div className="flex flex-wrap items-center gap-3 px-3 pt-3 text-[11px] text-[var(--text-muted)]">
+              <span className="font-semibold">{isFr ? 'Propriété :' : 'Ownership:'}</span>
+              <span className={`inline-flex rounded-full border px-2 py-0.5 font-semibold ${OWNERSHIP_BADGE_CLASS.company}`}>{isFr ? 'Propriétaire' : 'Owner'}</span>
+              {fleetPartners.partners.map((p) => (
+                <span key={p.name} className={`inline-flex rounded-full border px-2 py-0.5 font-semibold ${OWNERSHIP_BADGE_CLASS[p.color]}`}>{p.name}</span>
+              ))}
+            </div>
+          )}
           {/* Fixed layout: columns share the page width and content wraps, so the table never scrolls sideways. */}
           <table className="w-full table-fixed text-xs">
             <thead>
@@ -397,7 +414,7 @@ export function TrucksPage() {
             </thead>
             <tbody className="divide-y divide-[var(--border)]">
               {items.map((t) => {
-                const tone = ownershipTone(t);
+                const tone = ownershipTone(t, fleetPartners);
                 const driverName = t.assignedDriverId
                   ? drivers.find((driver) => driver.id === t.assignedDriverId)?.fullName ?? (isFr ? 'Chauffeur inactif' : 'Inactive driver')
                   : null;
@@ -425,9 +442,11 @@ export function TrucksPage() {
                     <td className="p-2.5">
                       <div className="flex flex-wrap items-center gap-1.5">
                         <span className="text-sm font-bold">{t.unitNumber}</span>
-                        <span className={`inline-flex max-w-full truncate rounded-full border px-1.5 py-0.5 text-[10px] font-semibold ${OWNERSHIP_BADGE_CLASS[tone]}`}>
-                          {t.ownershipType === 'PARTNER' ? t.businessPartnerName || (isFr ? 'Partenaire' : 'Partner') : (isFr ? 'Propriétaire' : 'Owner')}
-                        </span>
+                        {fleetPartners.enabled && (
+                          <span className={`inline-flex max-w-full truncate rounded-full border px-1.5 py-0.5 text-[10px] font-semibold ${OWNERSHIP_BADGE_CLASS[tone]}`}>
+                            {t.ownershipType === 'PARTNER' ? t.businessPartnerName || (isFr ? 'Partenaire' : 'Partner') : (isFr ? 'Propriétaire' : 'Owner')}
+                          </span>
+                        )}
                       </div>
                       <div className="mt-0.5 font-mono text-[var(--text-muted)]">{t.plate}</div>
                       <div className="mt-1 lg:hidden"><StatusBadge status={t.status} locale={locale} /></div>

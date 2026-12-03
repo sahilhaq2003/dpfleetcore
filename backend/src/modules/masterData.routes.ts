@@ -6,6 +6,7 @@ import { z } from 'zod';
 import { prisma } from '../config/prisma.ts';
 import { truckStep, type TruckAction } from '../domain/status/workflows.ts';
 import { isVinFormatValid, normalizeVin } from '../domain/fleet/vin.ts';
+import { FLEET_PARTNERS_KEY, findPartner, normalizeFleetPartners } from '../domain/fleet/partners.ts';
 import { requireAuth, requirePermission, requireTenant } from '../middleware/auth.ts';
 import { AppError } from '../middleware/errorHandler.ts';
 import { writeAudit } from '../services/audit.ts';
@@ -460,6 +461,34 @@ async function assertTruckUnique(companyId: string, fields: { unitNumber?: strin
 const dateOrNull = (value: string | null | undefined) => (value ? new Date(`${value}T00:00:00.000Z`) : null);
 
 /** A truck's default driver must be an active driver of the same company (never another tenant's). */
+async function companyFleetPartners(companyId: string) {
+  const row = await prisma.appSetting.findUnique({ where: { companyId_key: { companyId, key: FLEET_PARTNERS_KEY } } });
+  return normalizeFleetPartners(row?.value);
+}
+
+/**
+ * Partner ownership is only for companies that switched fleet partners on (FMJ). Returns the
+ * partner's name as configured, or null for a company-owned truck.
+ */
+async function resolvePartnerName(companyId: string, ownership: 'COMPANY' | 'PARTNER', name: string | null | undefined): Promise<string | null> {
+  if (ownership !== 'PARTNER') return null;
+  const setting = await companyFleetPartners(companyId);
+  if (!setting.enabled) throw new AppError(400, 'PARTNERS_DISABLED', 'truck.partnersDisabled');
+  if (!name?.trim()) throw new AppError(400, 'PARTNER_NAME_REQUIRED', 'truck.partnerNameRequired');
+  const partner = findPartner(setting, name);
+  if (!partner) throw new AppError(400, 'PARTNER_UNKNOWN', 'truck.partnerUnknown', { partners: setting.partners.map((p) => p.name) });
+  return partner.name;
+}
+
+/** Fleet partners (owner colours, partner ownership). Off unless the company switched it on. */
+masterDataRouter.get('/fleet/partners', requireAuth, requireTenant, async (req, res, next) => {
+  try {
+    res.json(await companyFleetPartners(req.tenant!.companyId));
+  } catch (err) {
+    next(err);
+  }
+});
+
 async function assertTenantDriver(companyId: string, driverId: string | null | undefined): Promise<void> {
   if (!driverId) return;
   const driver = await prisma.driver.findFirst({ where: { id: driverId, companyId, active: true }, select: { id: true } });
@@ -573,9 +602,7 @@ masterDataRouter.post('/trucks', requireAuth, requireTenant, requirePermission('
   try {
     const companyId = req.tenant!.companyId;
     const data = truckCreateSchema.parse(req.body);
-    if (data.ownershipType === 'PARTNER' && !data.businessPartnerName) {
-      throw new AppError(400, 'PARTNER_NAME_REQUIRED', 'truck.partnerNameRequired');
-    }
+    const partnerName = await resolvePartnerName(companyId, data.ownershipType, data.businessPartnerName);
     await assertTenantDriver(companyId, data.assignedDriverId);
     const unitNumber = data.unitNumber.trim();
     const plate = data.plate.trim().toUpperCase();
@@ -596,7 +623,7 @@ masterDataRouter.post('/trucks', requireAuth, requireTenant, requirePermission('
             assignedDriverId: data.assignedDriverId ?? null, cardHint: data.cardHint || null,
             vin: data.vin ?? null, registrationExpiry: dateOrNull(data.registrationExpiry), insuranceExpiry: dateOrNull(data.insuranceExpiry),
             ownershipType: data.ownershipType,
-            businessPartnerName: data.ownershipType === 'PARTNER' ? data.businessPartnerName || null : null,
+            businessPartnerName: partnerName,
             odometerKm: data.odometerKm ?? null, notes: data.notes || null,
             active: true, status: TruckStatus.AVAILABLE, version: { increment: 1 },
           },
@@ -628,7 +655,7 @@ masterDataRouter.post('/trucks', requireAuth, requireTenant, requirePermission('
           registrationExpiry: dateOrNull(data.registrationExpiry),
           insuranceExpiry: dateOrNull(data.insuranceExpiry),
           ownershipType: data.ownershipType,
-          businessPartnerName: data.ownershipType === 'PARTNER' ? data.businessPartnerName || null : null,
+          businessPartnerName: partnerName,
           odometerKm: data.odometerKm ?? null,
           notes: data.notes || null,
           status: TruckStatus.AVAILABLE,
@@ -664,12 +691,13 @@ masterDataRouter.patch('/trucks/:id', requireAuth, requireTenant, requirePermiss
     await assertTruckUnique(req.tenant!.companyId, { unitNumber: data.unitNumber?.trim(), plate: data.plate?.trim().toUpperCase(), vin: data.vin }, id);
     // Ownership after this update: a company truck never keeps a partner name; a partner truck needs one.
     const nextOwnership = data.ownershipType ?? (prev.ownershipType === 'PARTNER' ? 'PARTNER' : 'COMPANY');
+    // Changing ownership/partner is checked against the company's partner list; untouched stays as is.
+    const ownershipTouched = data.ownershipType !== undefined || data.businessPartnerName !== undefined;
     const nextPartnerName = nextOwnership === 'COMPANY'
       ? null
-      : (data.businessPartnerName !== undefined ? data.businessPartnerName || null : prev.businessPartnerName);
-    if (nextOwnership === 'PARTNER' && !nextPartnerName) {
-      throw new AppError(400, 'PARTNER_NAME_REQUIRED', 'truck.partnerNameRequired');
-    }
+      : ownershipTouched
+        ? await resolvePartnerName(req.tenant!.companyId, 'PARTNER', data.businessPartnerName !== undefined ? data.businessPartnerName : prev.businessPartnerName)
+        : prev.businessPartnerName;
     const updated = await prisma.truck.update({
       where: { id },
       data: {
