@@ -58,22 +58,38 @@ export function CollapsibleFormPanel({
   subtitle,
   onClose,
   children,
+  focusKey,
 }: {
   open: boolean;
   title: string;
   subtitle?: string;
   onClose: () => void;
   children: ReactNode;
+  /** Changes when a different row is opened for editing (e.g. the truck id) → scroll to the form again. */
+  focusKey?: string | null;
 }) {
+  const panelRef = useRef<HTMLDivElement>(null);
+  // Opening the form (Add or a row’s Edit button far down the list) brings it into view and focuses it.
+  useEffect(() => {
+    if (!open) return;
+    const t = window.setTimeout(() => {
+      const el = panelRef.current;
+      if (!el) return;
+      el.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      el.querySelector<HTMLElement>('input:not([type=hidden]):not([disabled]), select:not([disabled]), textarea:not([disabled])')?.focus({ preventScroll: true });
+    }, 60);
+    return () => window.clearTimeout(t);
+  }, [open, focusKey]);
   return (
     <AnimatePresence initial={false}>
       {open && (
         <motion.div
+          ref={panelRef}
           initial={{ opacity: 0 }}
           animate={{ opacity: 1 }}
           exit={{ opacity: 0 }}
           transition={{ duration: 0.15, ease: 'easeOut' }}
-          className="rounded-2xl border border-[var(--border)] bg-[var(--surface)] shadow-md overflow-hidden"
+          className="scroll-mt-24 rounded-2xl border border-[var(--border)] bg-[var(--surface)] shadow-md overflow-hidden"
         >
           <div className="px-4 py-3 sm:px-5 sm:py-3.5 border-b border-[var(--border)] bg-[var(--bg)]/50 flex items-center justify-between gap-2">
             <div>

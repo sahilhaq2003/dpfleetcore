@@ -210,6 +210,13 @@ export function DriverPwaPage({ standalone = false }: { standalone?: boolean }) 
   const [confirmDeleteBillId, setConfirmDeleteBillId] = useState<string | null>(null);
   const [deletingBillId, setDeletingBillId] = useState<string | null>(null);
   const [editLine, setEditLine] = useState<{ sheetId: string; lineId: string; label: string; startTime: string; endTime: string; breakMinutes: string; travelHours: string; observations: string } | null>(null);
+  const editLineFormRef = useRef<HTMLFormElement>(null);
+  // Tapping “Edit” on a day scrolls the edit form into view (it opens below the week’s day list).
+  useEffect(() => {
+    if (!editLine) return;
+    const t = window.setTimeout(() => editLineFormRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' }), 60);
+    return () => window.clearTimeout(t);
+  }, [editLine?.sheetId, editLine?.lineId]);
   const [timesheetProofs, setTimesheetProofs] = useState<Record<string, File | null>>({});
   const [toast, setToast] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -1757,7 +1764,7 @@ export function DriverPwaPage({ standalone = false }: { standalone?: boolean }) 
                   </div>
 
                   {editLine && editLine.sheetId === s.id && (
-                    <form onSubmit={saveDayLine} className="rounded-2xl border border-[#2563EB]/30 bg-slate-50/90 p-4 space-y-3 overflow-hidden">
+                    <form ref={editLineFormRef} onSubmit={saveDayLine} className="scroll-mt-24 scroll-mb-28 rounded-2xl border border-[#2563EB]/30 bg-slate-50/90 p-4 space-y-3 overflow-hidden">
                       <div className="flex items-center justify-between border-b border-slate-200 pb-2">
                         <div className="font-bold text-xs text-[#0F172A]">{isFr ? 'Modifier' : 'Edit'} · {editLine.label}</div>
                         <span className="text-[10px] font-medium text-slate-500">

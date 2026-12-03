@@ -247,7 +247,8 @@ export function TrucksPage() {
 
       <CollapsibleFormPanel
         open={formOpen}
-        title={isFr ? 'Enregistrer un nouveau véhicule' : 'Register New Vehicle'}
+        focusKey={editTruckId}
+        title={editTruckId ? (isFr ? `Modifier le véhicule ${unitNumber}` : `Edit Vehicle ${unitNumber}`) : isFr ? 'Enregistrer un nouveau véhicule' : 'Register New Vehicle'}
         subtitle={isFr ? 'Sélectionnez la catégorie et la marque dans les menus déroulants.' : 'Select vehicle category and make from the dropdowns.'}
         onClose={() => setFormOpen(false)}
       >
@@ -768,6 +769,7 @@ export function DriversPage() {
 
       <CollapsibleFormPanel
         open={formOpen}
+        focusKey={editDriverId}
         title={editDriverId ? (isFr ? 'Modifier le chauffeur' : 'Edit Driver') : isFr ? 'Nouveau chauffeur' : 'Add New Driver'}
         subtitle={isFr ? 'Ajoutez courriel + mot de passe pour un accès immédiat au Portail Chauffeur.' : 'Include email + password for instant Driver Portal access.'}
         onClose={() => setFormOpen(false)}
@@ -830,6 +832,7 @@ export function DriversPage() {
 
       <CollapsibleFormPanel
         open={Boolean(credDriverId)}
+        focusKey={credDriverId}
         title={isFr ? 'Définir / Réinitialiser accès chauffeur' : 'Set / Reset Driver Portal Login'}
         onClose={() => setCredDriverId(null)}
       >
@@ -1043,6 +1046,7 @@ export function ClientsPage() {
 
       <CollapsibleFormPanel
         open={formOpen}
+        focusKey={editClientId}
         title={editClientId ? (isFr ? 'Modifier le client' : 'Edit Client') : isFr ? 'Nouveau client' : 'Add New Client'}
         onClose={() => { setFormOpen(false); setEditClientId(null); }}
       >
