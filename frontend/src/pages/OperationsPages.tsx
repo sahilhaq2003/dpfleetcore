@@ -14,6 +14,7 @@ import { NotificationPreferencesCard } from '../components/ui/NotificationPrefer
 import { loadGoogleMaps } from '../utils/googleMaps.ts';
 import { mapViewForCountry, useCompanyRegion } from '../features/settings/companyRegion.ts';
 import { RegionSettingsCard } from '../features/settings/RegionSettingsCard.tsx';
+import { SampleDataCard } from '../features/settings/SampleDataCard.tsx';
 import { JobBillsSheetTable } from '../features/bills/JobBillsSheetTable.tsx';
 import { JobBillTaxSettingsDialog, type JobBillTaxState } from '../features/bills/JobBillTaxSettingsDialog.tsx';
 import { parseFuelCardHint } from '../features/fleet/fleetHelpers.ts';
@@ -2850,6 +2851,8 @@ export function AppSettingsBrandingPage() {
       </CollapsibleFormPanel>
 
       {accessToken && <RegionSettingsCard token={accessToken} isFr={fr} />}
+
+      {accessToken && <SampleDataCard token={accessToken} isFr={fr} />}
 
       <NotificationPreferencesCard variant="admin" />
 

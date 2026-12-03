@@ -16,6 +16,7 @@ import { masterDataRouter } from './modules/masterData.routes.ts';
 import { adminRouter } from './modules/admin.routes.ts';
 import { officeRouter } from './modules/office.routes.ts';
 import { garageReportsRouter } from './modules/garageReports.routes.ts';
+import { sampleDataRouter } from './modules/sampleData.routes.ts';
 import { operationsRouter } from './modules/operations.routes.ts';
 
 function isAllowedOrigin(origin: string): boolean {
@@ -75,6 +76,7 @@ export function createApp() {
   app.use('/api/v1', operationsRouter);
   app.use('/api/v1', officeRouter);
   app.use('/api/v1', garageReportsRouter);
+  app.use('/api/v1', sampleDataRouter);
 
   app.use(errorHandler);
   return app;
