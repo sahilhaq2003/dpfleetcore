@@ -31,6 +31,7 @@ import {
   PageHeader,
   primaryBtn,
   SearchFilterBar,
+  SearchableSelect,
   secondaryBtn,
 } from '../components/ui/WorkspacePrimitives.tsx';
 
@@ -223,17 +224,17 @@ export function ClientRequestsPage({ portal = false }: { portal?: boolean }) {
           {staff && clients.length > 0 && (
             <div>
               <label className={fieldLabel}>{fr ? 'Remplissage rapide client' : 'Quick-fill from Client'}</label>
-              <select
-                className={fieldSelect}
+              <SearchableSelect
                 value=""
-                onChange={(e) => {
-                  const cl = clients.find((c) => c.id === e.target.value);
+                allowClear={false}
+                onChange={(id) => {
+                  const cl = clients.find((c) => c.id === id);
                   if (cl) setForm({ ...form, companyName: cl.name });
                 }}
-              >
-                <option value="">{fr ? '— Sélectionner client existant —' : '— Select existing client —'}</option>
-                {clients.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
-              </select>
+                placeholder={fr ? '— Sélectionner client existant —' : '— Select existing client —'}
+                searchPlaceholder={fr ? 'Rechercher…' : 'Search…'} emptyLabel={fr ? 'Aucun résultat' : 'No matches found'}
+                options={clients.map((c) => ({ value: c.id, label: c.name }))}
+              />
             </div>
           )}
           <div>
@@ -728,34 +729,26 @@ export function BillsPage({ category }: { category: 'job' | 'gas' | 'other' }) {
         <form onSubmit={submit} className="grid gap-3.5 sm:grid-cols-4">
           <div>
             <label className={fieldLabel}>{fr ? 'Travail' : 'Job'}</label>
-            <select className={fieldSelect} value={form.jobId} onChange={(e) => {
-              const jobId = e.target.value;
+            <SearchableSelect value={form.jobId} placeholder="—" searchPlaceholder={fr ? 'Rechercher…' : 'Search…'} emptyLabel={fr ? 'Aucun résultat' : 'No matches found'} onChange={(jobId) => {
               const job = jobs.find((item) => item.id === jobId);
               setForm(withAutofill({ ...form, jobId: job ? jobId : '' }));
-            }}>
-              <option value="">—</option>
-              {jobs.map((j) => <option key={j.id} value={j.id}>{j.jobNumber} · {j.title}</option>)}
-            </select>
+            }}
+              options={jobs.map((j) => ({ value: j.id, label: j.jobNumber, sublabel: j.title ?? undefined }))} />
           </div>
           <div>
             <label className={fieldLabel}>{fr ? 'Chauffeur' : 'Driver'}{autoTag('driverId')}</label>
-            <select className={fieldSelect} value={form.driverId} onChange={(e) => setForm(withAutofill({ ...form, driverId: e.target.value }))}>
-              <option value="">—</option>
-              {drivers.map((d) => <option key={d.id} value={d.id}>{d.fullName}</option>)}
-            </select>
+            <SearchableSelect value={form.driverId} placeholder="—" searchPlaceholder={fr ? 'Rechercher…' : 'Search…'} emptyLabel={fr ? 'Aucun résultat' : 'No matches found'} onChange={(driverId) => setForm(withAutofill({ ...form, driverId }))}
+              options={drivers.map((d) => ({ value: d.id, label: d.fullName }))} />
           </div>
           <div>
             <label className={fieldLabel}>{fr ? 'Véhicule' : 'Vehicle'}{autoTag('vehicleId')}</label>
-            <select className={fieldSelect} value={form.vehicleId} onChange={(e) => {
-              const vehicleId = e.target.value;
+            <SearchableSelect value={form.vehicleId} placeholder="—" searchPlaceholder={fr ? 'Rechercher…' : 'Search…'} emptyLabel={fr ? 'Aucun résultat' : 'No matches found'} onChange={(vehicleId) => {
               const vehicle = trucks.find((truck) => truck.id === vehicleId);
               // Gas bills: prefill the truck's saved fuel card; the fields stay editable below.
               const card = category === 'gas' ? parseFuelCardHint(vehicle?.cardHint) : null;
               setForm(withAutofill({ ...form, vehicleId, ...(card ?? {}) }));
-            }}>
-              <option value="">—</option>
-              {trucks.map((t) => <option key={t.id} value={t.id}>{t.unitNumber} ({t.plate})</option>)}
-            </select>
+            }}
+              options={trucks.map((t) => ({ value: t.id, label: t.unitNumber, sublabel: t.plate }))} />
           </div>
           <div>
             <label className={fieldLabel}>{fr ? 'Date *' : 'Bill Date *'}</label>
@@ -870,14 +863,10 @@ export function BillsPage({ category }: { category: 'job' | 'gas' | 'other' }) {
         countLabel={`${filtered.length} ${fr ? 'dossiers' : 'records'}`}
       />
       <div className="grid sm:grid-cols-5 gap-2 rounded-2xl border border-[var(--border)] bg-[var(--surface)] p-3 text-xs">
-        <select className={fieldSelect} value={billDriverFilter} onChange={(e) => setBillDriverFilter(e.target.value)}>
-          <option value="">{fr ? 'Tous les chauffeurs' : 'All drivers'}</option>
-          {drivers.map((driver) => <option key={driver.id} value={driver.id}>{driver.fullName}</option>)}
-        </select>
-        <select className={fieldSelect} value={billJobFilter} onChange={(e) => setBillJobFilter(e.target.value)}>
-          <option value="">{fr ? 'Tous les travaux' : 'All jobs'}</option>
-          {jobs.map((job) => <option key={job.id} value={job.id}>{job.jobNumber} · {job.title}</option>)}
-        </select>
+        <SearchableSelect value={billDriverFilter} onChange={setBillDriverFilter} placeholder={fr ? 'Tous les chauffeurs' : 'All drivers'} searchPlaceholder={fr ? 'Rechercher…' : 'Search…'} emptyLabel={fr ? 'Aucun résultat' : 'No matches found'}
+          options={drivers.map((driver) => ({ value: driver.id, label: driver.fullName }))} />
+        <SearchableSelect value={billJobFilter} onChange={setBillJobFilter} placeholder={fr ? 'Tous les travaux' : 'All jobs'} searchPlaceholder={fr ? 'Rechercher…' : 'Search…'} emptyLabel={fr ? 'Aucun résultat' : 'No matches found'}
+          options={jobs.map((job) => ({ value: job.id, label: job.jobNumber, sublabel: job.title ?? undefined }))} />
         <select className={fieldSelect} value={billStatusFilter} onChange={(e) => setBillStatusFilter(e.target.value)}>
           <option value="">{fr ? 'Tous les statuts' : 'All statuses'}</option>
           {['submitted', 'approved', 'rejected'].map((status) => <option key={status} value={status}>{status}</option>)}
@@ -1249,9 +1238,8 @@ export function WeeklyTimesheetsPage() {
         <form onSubmit={buildWeek} className="grid sm:grid-cols-3 gap-3 items-end">
           <div>
             <label className={fieldLabel}>{fr ? 'Chauffeur *' : 'Driver *'}</label>
-            <select className={fieldSelect} value={buildDriverId} onChange={(e) => setBuildDriverId(e.target.value)}>
-              {drivers.map((d) => <option key={d.id} value={d.id}>{d.fullName}</option>)}
-            </select>
+            <SearchableSelect value={buildDriverId} onChange={setBuildDriverId} allowClear={false} placeholder={fr ? 'Choisir un chauffeur' : 'Select a driver'} searchPlaceholder={fr ? 'Rechercher…' : 'Search…'} emptyLabel={fr ? 'Aucun résultat' : 'No matches found'}
+              options={drivers.map((d) => ({ value: d.id, label: d.fullName }))} />
           </div>
           <div>
             <label className={fieldLabel}>{fr ? 'Date de référence' : 'Reference date'}</label>
@@ -1283,10 +1271,8 @@ export function WeeklyTimesheetsPage() {
         countLabel={`${visibleSheets.length} ${fr ? 'feuilles' : 'sheets'}`}
       />
       <div className="grid sm:grid-cols-4 gap-2 rounded-2xl border border-[var(--border)] bg-[var(--surface)] p-3 text-xs">
-        <select className="px-2.5 py-1.5 rounded-lg border border-[var(--border)] bg-[var(--surface)]" value={tsDriver} onChange={(e) => setTsDriver(e.target.value)} aria-label={fr ? 'Chauffeur' : 'Driver'}>
-          <option value="">{fr ? 'Tous les chauffeurs' : 'All drivers'}</option>
-          {drivers.map((driver) => <option key={driver.id} value={driver.id}>{driver.fullName}</option>)}
-        </select>
+        <SearchableSelect value={tsDriver} onChange={setTsDriver} placeholder={fr ? 'Tous les chauffeurs' : 'All drivers'} searchPlaceholder={fr ? 'Rechercher…' : 'Search…'} emptyLabel={fr ? 'Aucun résultat' : 'No matches found'}
+          options={drivers.map((driver) => ({ value: driver.id, label: driver.fullName }))} />
         <select className="px-2.5 py-1.5 rounded-lg border border-[var(--border)] bg-[var(--surface)]" value={tsPaid} onChange={(e) => setTsPaid(e.target.value as '' | 'paid' | 'unpaid')} aria-label={fr ? 'Paiement' : 'Payment'}>
           <option value="">{fr ? 'Payées et non payées' : 'Paid & unpaid'}</option>
           <option value="paid">{fr ? 'Payées' : 'Paid'}</option>
@@ -1631,9 +1617,8 @@ export function MaintenancePage() {
         <form onSubmit={submit} className="grid gap-3.5 sm:grid-cols-4">
           <div>
             <label className={fieldLabel}>{fr ? 'Véhicule *' : 'Vehicle *'}</label>
-            <select required className={fieldSelect} value={form.vehicleId} onChange={(e) => setForm({ ...form, vehicleId: e.target.value })}>
-              {trucks.map((t) => <option key={t.id} value={t.id}>{t.unitNumber} ({t.plate})</option>)}
-            </select>
+            <SearchableSelect value={form.vehicleId} onChange={(vehicleId) => setForm({ ...form, vehicleId })} allowClear={false} placeholder={fr ? 'Choisir un véhicule' : 'Select a vehicle'} searchPlaceholder={fr ? 'Rechercher…' : 'Search…'} emptyLabel={fr ? 'Aucun résultat' : 'No matches found'}
+              options={trucks.map((t) => ({ value: t.id, label: t.unitNumber, sublabel: t.plate }))} />
           </div>
           <div>
             <label className={fieldLabel}>{fr ? 'Type d’entretien *' : 'Service type *'}</label>
@@ -2243,15 +2228,15 @@ export function LiveMapPage() {
       <div className="rounded-2xl border border-[var(--border)] bg-[var(--surface)] p-3.5 shadow-2xs flex flex-col lg:flex-row lg:items-center gap-3 text-xs">
         <div className="flex items-center gap-2 lg:w-80 shrink-0">
           <RouteIcon className="h-4 w-4 text-[#2563EB] shrink-0" />
-          <select
-            value={selectedVehicleId}
-            onChange={(e) => setSelectedVehicleId(e.target.value)}
-            className={fieldSelect}
-            aria-label={fr ? 'Choisir un véhicule' : 'Select a vehicle'}
-          >
-            <option value="">{fr ? 'Choisir un véhicule pour voir son trajet…' : 'Select a vehicle to see its route…'}</option>
-            {vehicleOptions.map((v) => <option key={v.id} value={v.id}>{v.label}</option>)}
-          </select>
+          <div className="flex-1 min-w-0">
+            <SearchableSelect
+              value={selectedVehicleId}
+              onChange={setSelectedVehicleId}
+              placeholder={fr ? 'Choisir un véhicule pour voir son trajet…' : 'Select a vehicle to see its route…'}
+              searchPlaceholder={fr ? 'Rechercher…' : 'Search…'} emptyLabel={fr ? 'Aucun résultat' : 'No matches found'}
+              options={vehicleOptions.map((v) => ({ value: v.id, label: v.label }))}
+            />
+          </div>
         </div>
         {selectedVehicleId ? (
           <div className="flex-1 min-w-0 flex flex-wrap items-center gap-x-4 gap-y-1.5">
@@ -2536,14 +2521,19 @@ export function DocumentsPage() {
       />
 
       <div className="rounded-2xl border border-[var(--border)] bg-[var(--surface)] p-3 text-xs">
-        <select className={fieldSelect} value={docOwner} onChange={(e) => setDocOwner(e.target.value)} aria-label={fr ? 'Classé sous' : 'Organized under'}>
-          <option value="">{fr ? 'Tous (chauffeurs, camions, généraux)' : 'All (drivers, trucks, general)'}</option>
-          <option value="general">{fr ? 'Documents généraux' : 'General documents'}</option>
-          <option value="driver">{fr ? 'Tous les chauffeurs' : 'All drivers'}</option>
-          {drivers.map((driver) => <option key={driver.id} value={`driver:${driver.id}`}>{fr ? 'Chauffeur' : 'Driver'} · {driver.fullName}</option>)}
-          <option value="truck">{fr ? 'Tous les camions' : 'All trucks'}</option>
-          {trucks.map((truck) => <option key={truck.id} value={`truck:${truck.id}`}>{fr ? 'Camion' : 'Truck'} · {truck.unitNumber} ({truck.plate})</option>)}
-        </select>
+        <SearchableSelect
+          value={docOwner}
+          onChange={setDocOwner}
+          placeholder={fr ? 'Tous (chauffeurs, camions, généraux)' : 'All (drivers, trucks, general)'}
+          searchPlaceholder={fr ? 'Rechercher…' : 'Search…'} emptyLabel={fr ? 'Aucun résultat' : 'No matches found'}
+          options={[
+            { value: 'general', label: fr ? 'Documents généraux' : 'General documents' },
+            { value: 'driver', label: fr ? 'Tous les chauffeurs' : 'All drivers' },
+            ...drivers.map((driver) => ({ value: `driver:${driver.id}`, label: driver.fullName, badge: fr ? 'Chauffeur' : 'Driver', badgeTone: 'blue' as const })),
+            { value: 'truck', label: fr ? 'Tous les camions' : 'All trucks' },
+            ...trucks.map((truck) => ({ value: `truck:${truck.id}`, label: truck.unitNumber, sublabel: truck.plate, badge: fr ? 'Camion' : 'Truck', badgeTone: 'slate' as const })),
+          ]}
+        />
       </div>
       {initialLoading ? (
         <DataLoadingCard label={fr ? 'Chargement des documents…' : 'Loading documents…'} />

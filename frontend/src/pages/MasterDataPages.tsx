@@ -20,6 +20,7 @@ import {
   PageHeader,
   primaryBtn,
   SearchFilterBar,
+  SearchableSelect,
   secondaryBtn,
 } from '../components/ui/WorkspacePrimitives.tsx';
 
@@ -307,10 +308,8 @@ export function TrucksPage() {
           )}
           <div>
             <label className={fieldLabel}>{isFr ? 'Chauffeur habituel' : 'Default driver'}</label>
-            <select value={assignedDriverId} onChange={(e) => setAssignedDriverId(e.target.value)} className={fieldSelect}>
-              <option value="">— {isFr ? 'Aucun' : 'None'} —</option>
-              {drivers.map((driver) => <option key={driver.id} value={driver.id}>{driver.fullName}</option>)}
-            </select>
+            <SearchableSelect value={assignedDriverId} onChange={setAssignedDriverId} placeholder={`— ${isFr ? 'Aucun' : 'None'} —`} searchPlaceholder={isFr ? 'Rechercher…' : 'Search…'} emptyLabel={isFr ? 'Aucun résultat' : 'No matches found'}
+              options={drivers.map((driver) => ({ value: driver.id, label: driver.fullName }))} />
           </div>
           <div>
             <label className={fieldLabel}>{isFr ? 'Carte carburant / SuperPass' : 'Fuel card / SuperPass'}</label>

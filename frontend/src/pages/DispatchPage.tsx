@@ -856,18 +856,18 @@ export function DispatchPage() {
           ))}
         </select>
         <input type="date" value={dateFilter} onChange={(e) => setDateFilter(e.target.value)} aria-label="Filter by date" className="px-2.5 py-1.5 rounded-lg border border-[var(--border)] bg-[var(--surface)]" />
-        <select value={clientFilter} onChange={(e) => setClientFilter(e.target.value)} className="px-2.5 py-1.5 rounded-lg border border-[var(--border)] bg-[var(--surface)]">
-          <option value="">{isFr ? 'Tous les clients' : 'All clients'}</option>
-          {clients.map((client) => <option key={client.id} value={client.id}>{client.name}</option>)}
-        </select>
-        <select value={driverFilter} onChange={(e) => setDriverFilter(e.target.value)} className="px-2.5 py-1.5 rounded-lg border border-[var(--border)] bg-[var(--surface)]">
-          <option value="">{isFr ? 'Tous les chauffeurs' : 'All drivers'}</option>
-          {drivers.map((driver) => <option key={driver.id} value={driver.id}>{driver.fullName}</option>)}
-        </select>
-        <select value={vehicleFilter} onChange={(e) => setVehicleFilter(e.target.value)} className="px-2.5 py-1.5 rounded-lg border border-[var(--border)] bg-[var(--surface)]">
-          <option value="">{isFr ? 'Tous les camions' : 'All trucks'}</option>
-          {trucks.map((truck) => <option key={truck.id} value={truck.id}>{truck.unitNumber} ({truck.plate})</option>)}
-        </select>
+        <div className="w-full sm:w-52">
+          <SearchableSelect value={clientFilter} onChange={setClientFilter} placeholder={isFr ? 'Tous les clients' : 'All clients'} searchPlaceholder={isFr ? 'Rechercher…' : 'Search…'} emptyLabel={isFr ? 'Aucun résultat' : 'No matches found'}
+            options={clients.map((client) => ({ value: client.id, label: client.name }))} />
+        </div>
+        <div className="w-full sm:w-52">
+          <SearchableSelect value={driverFilter} onChange={setDriverFilter} placeholder={isFr ? 'Tous les chauffeurs' : 'All drivers'} searchPlaceholder={isFr ? 'Rechercher…' : 'Search…'} emptyLabel={isFr ? 'Aucun résultat' : 'No matches found'}
+            options={drivers.map((driver) => ({ value: driver.id, label: driver.fullName }))} />
+        </div>
+        <div className="w-full sm:w-52">
+          <SearchableSelect value={vehicleFilter} onChange={setVehicleFilter} placeholder={isFr ? 'Tous les camions' : 'All trucks'} searchPlaceholder={isFr ? 'Rechercher…' : 'Search…'} emptyLabel={isFr ? 'Aucun résultat' : 'No matches found'}
+            options={trucks.map((truck) => ({ value: truck.id, label: truck.unitNumber, sublabel: truck.plate }))} />
+        </div>
         <span className="text-[var(--text-muted)] ml-auto">{filtered.length} {isFr ? 'travaux' : 'jobs'}</span>
         {canDeleteJobs && (
           <button
