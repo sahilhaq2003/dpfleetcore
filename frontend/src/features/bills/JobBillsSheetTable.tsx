@@ -1,5 +1,5 @@
 import { useMemo } from 'react';
-import { JOB_BILL_COLUMNS, jobBillRow, type JobBillSource } from '../../shared/export/jobBillsSheet.ts';
+import { jobBillRow, type JobBillRow, type JobBillSource } from '../../shared/export/jobBillsSheet.ts';
 
 export interface JobBillSheetItem extends Omit<JobBillSource, 'jobNumber' | 'truckPlate' | 'truckUnit'> {
   id: string;
@@ -8,13 +8,15 @@ export interface JobBillSheetItem extends Omit<JobBillSource, 'jobNumber' | 'tru
 }
 
 /**
- * Excel-like view of Job Bills in the manual workbook's column order (docs/Dulan.xlsx).
- * Rows come from the same mapping the .xlsx download uses, so screen and file always agree.
+ * Job Bills as a compact, page-width table. Same data and row mapping as the .xlsx download
+ * (docs/Dulan.xlsx layout), but the 20 workbook columns are grouped into 6 so nothing scrolls
+ * sideways; the Excel file keeps one column per field.
  */
 export function JobBillsSheetTable({ bills, fr, currency }: { bills: JobBillSheetItem[]; fr: boolean; currency: string }) {
+  const locale = fr ? 'fr-CA' : 'en-CA';
   const money = useMemo(
-    () => new Intl.NumberFormat(fr ? 'fr-CA' : 'en-CA', { style: 'currency', currency: currency || 'CAD', minimumFractionDigits: 2 }),
-    [fr, currency],
+    () => new Intl.NumberFormat(locale, { style: 'currency', currency: currency || 'CAD', minimumFractionDigits: 2 }),
+    [locale, currency],
   );
   const rows = useMemo(
     () => [...bills]
@@ -39,50 +41,72 @@ export function JobBillsSheetTable({ bills, fr, currency }: { bills: JobBillShee
     { quantity: 0, lineTotal: 0, invoiceTotal: 0 },
   ), [rows]);
 
-  const cell = (kind: string, value: string | number | null) => {
-    if (value === null || value === '') return '';
-    if (kind === 'money' && typeof value === 'number') return money.format(value);
-    if (kind === 'number' && typeof value === 'number') return value.toLocaleString(fr ? 'fr-CA' : 'en-CA', { maximumFractionDigits: 3 });
-    return String(value);
-  };
+  const txt = (v: JobBillRow[string] | undefined) => (v === null || v === undefined || v === '' ? null : String(v));
+  const fmtMoney = (v: JobBillRow[string] | undefined) => (typeof v === 'number' ? money.format(v) : null);
+  const fmtNum = (v: JobBillRow[string] | undefined) => (typeof v === 'number' ? v.toLocaleString(locale, { maximumFractionDigits: 3 }) : null);
+  const muted = 'text-[11px] text-[var(--text-muted)]';
+  const label = (en: string, frl: string) => <span className="text-[10px] uppercase tracking-wide text-[var(--text-muted)]">{fr ? frl : en} </span>;
+  const th = 'sticky top-0 z-10 border-b border-emerald-300 bg-emerald-100 p-2 text-left font-bold text-zinc-900 dark:border-emerald-900 dark:bg-emerald-950 dark:text-emerald-100';
+  const tf = 'sticky bottom-0 z-10 border-t-2 border-emerald-400 bg-emerald-100 p-2 font-bold dark:bg-emerald-950';
 
   return (
     <div className="rounded-xl border border-emerald-300 dark:border-emerald-900 bg-[var(--surface)] shadow-inner">
-      <div className="max-h-[70vh] overflow-auto overscroll-contain" role="region" aria-label={fr ? 'Feuille des factures de travail' : 'Job bills spreadsheet'} tabIndex={0}>
-        <table className="min-w-max w-full border-separate border-spacing-0 text-[11px] tabular-nums">
+      <div className="max-h-[70vh] overflow-y-auto overflow-x-hidden overscroll-contain" role="region" aria-label={fr ? 'Feuille des factures de travail' : 'Job bills spreadsheet'} tabIndex={0}>
+        <table className="w-full table-fixed border-separate border-spacing-0 text-xs tabular-nums">
           <thead>
             <tr>
-              <th className="sticky top-0 left-0 z-30 border-b border-r border-emerald-300 bg-emerald-200 px-2 py-2 text-right font-semibold text-zinc-600 dark:border-emerald-900 dark:bg-emerald-950 dark:text-zinc-300">#</th>
-              {JOB_BILL_COLUMNS.map((column) => (
-                <th
-                  key={column.key}
-                  scope="col"
-                  style={{ minWidth: `${Math.max(column.width, 8) * 0.55}rem` }}
-                  className={`sticky top-0 z-20 border-b border-r border-emerald-300 bg-emerald-100 px-2 py-2 font-bold text-zinc-900 whitespace-nowrap dark:border-emerald-900 dark:bg-emerald-950 dark:text-emerald-100 ${column.kind === 'money' || column.kind === 'number' ? 'text-right' : 'text-left'}`}
-                >
-                  {column.header}
-                </th>
-              ))}
+              <th className={`${th} w-[12%]`}>{fr ? 'Date' : 'Date'}</th>
+              <th className={`${th} w-[19%]`}>{fr ? 'Fournisseur / client' : 'Supplier / Client'}</th>
+              <th className={`${th} w-[21%]`}>{fr ? 'Travail / lieu' : 'Job / Place'}</th>
+              <th className={`${th} w-[14%]`}>{fr ? 'Camion / bon' : 'Truck / Bill'}</th>
+              <th className={`${th} w-[15%] text-right`}>{fr ? 'Qté × taux = total' : 'Qty × Rate = Total'}</th>
+              <th className={`${th} w-[19%] text-right`}>{fr ? 'Facture client' : 'Customer invoice'}</th>
             </tr>
           </thead>
           <tbody>
-            {rows.map(({ id, row }, index) => (
-              <tr key={id} className="odd:bg-[var(--surface)] even:bg-emerald-50/50 dark:even:bg-emerald-950/20 hover:bg-amber-50 dark:hover:bg-amber-950/20">
-                <td className="sticky left-0 z-10 border-b border-r border-emerald-200 bg-emerald-50 px-2 py-1.5 text-right text-zinc-500 dark:border-emerald-900 dark:bg-emerald-950/60">{index + 1}</td>
-                {JOB_BILL_COLUMNS.map((column) => (
-                  <td
-                    key={column.key}
-                    className={`border-b border-r border-emerald-100 px-2 py-1.5 whitespace-nowrap dark:border-emerald-950 ${column.kind === 'money' || column.kind === 'number' ? 'text-right' : ''} ${column.key === 'place' ? 'max-w-[28rem] truncate' : ''}`}
-                    title={column.key === 'place' && typeof row.place === 'string' ? row.place : undefined}
-                  >
-                    {cell(column.kind, row[column.key] ?? null)}
+            {rows.map(({ id, row }, index) => {
+              const supplierInvoice = [txt(row.supplierInvoiceNumber), txt(row.supplierInvoiceDate)].filter(Boolean).join(' · ');
+              return (
+                <tr key={id} className="align-top odd:bg-[var(--surface)] even:bg-emerald-50/50 dark:even:bg-emerald-950/20 hover:bg-amber-50 dark:hover:bg-amber-950/20">
+                  <td className="border-b border-emerald-100 p-2 dark:border-emerald-950">
+                    <div className="font-semibold">{txt(row.workDate) ?? '—'}</div>
+                    <div className={muted}>#{index + 1}{row.entryDate ? <> · {fr ? 'saisie' : 'entered'} {row.entryDate}</> : null}</div>
                   </td>
-                ))}
-              </tr>
-            ))}
+                  <td className="border-b border-emerald-100 p-2 break-words dark:border-emerald-950">
+                    <div className="font-medium">{txt(row.supplier) ?? '—'}</div>
+                    {supplierInvoice && <div className={muted}>{label('Inv.', 'Fact.')}{supplierInvoice}</div>}
+                    <div className="mt-0.5">{txt(row.customer) ?? <span className={muted}>—</span>}</div>
+                  </td>
+                  <td className="border-b border-emerald-100 p-2 break-words dark:border-emerald-950">
+                    <div className="flex flex-wrap items-center gap-1">
+                      <span className="rounded bg-emerald-100 px-1.5 py-0.5 text-[10px] font-semibold text-emerald-900 dark:bg-emerald-900/50 dark:text-emerald-100">{txt(row.jobDescription)}</span>
+                      {row.jobNumber && <span className="font-mono text-[11px]">{row.jobNumber}</span>}
+                    </div>
+                    {row.time && <div className={muted}>{row.time}</div>}
+                    {row.place && <div className="line-clamp-2 text-[11px]" title={String(row.place)}>{row.place}</div>}
+                  </td>
+                  <td className="border-b border-emerald-100 p-2 break-words dark:border-emerald-950">
+                    <div className="font-mono font-semibold">{txt(row.truck) ?? '—'}</div>
+                    {row.billNumber && <div className={muted}>{label('Bill', 'Bon')}{row.billNumber}</div>}
+                    {row.productComment && <div className="text-[11px]">{row.productComment}</div>}
+                  </td>
+                  <td className="border-b border-emerald-100 p-2 text-right dark:border-emerald-950">
+                    <div className={muted}>{fmtNum(row.quantity) ?? '—'} × {fmtMoney(row.rate) ?? '—'}</div>
+                    <div className="font-semibold">{fmtMoney(row.lineTotal) ?? '—'}</div>
+                  </td>
+                  <td className="border-b border-emerald-100 p-2 text-right break-words dark:border-emerald-950">
+                    <div className="font-bold">{fmtMoney(row.invoiceTotal) ?? '—'}</div>
+                    {(row.customerInvoiceNumber || row.customerInvoiceDate) && (
+                      <div className={muted}>{[txt(row.customerInvoiceNumber), txt(row.customerInvoiceDate)].filter(Boolean).join(' · ')}</div>
+                    )}
+                    {row.comment && <div className="line-clamp-2 text-left text-[11px] italic text-[var(--text-muted)]" title={String(row.comment)}>{row.comment}</div>}
+                  </td>
+                </tr>
+              );
+            })}
             {rows.length === 0 && (
               <tr>
-                <td colSpan={JOB_BILL_COLUMNS.length + 1} className="p-8 text-center text-[var(--text-muted)]">
+                <td colSpan={6} className="p-8 text-center text-[var(--text-muted)]">
                   {fr ? 'Aucune facture pour ces filtres.' : 'No bills match these filters.'}
                 </td>
               </tr>
@@ -90,16 +114,13 @@ export function JobBillsSheetTable({ bills, fr, currency }: { bills: JobBillShee
           </tbody>
           {rows.length > 0 && (
             <tfoot>
-              <tr className="font-bold">
-                <td className="sticky bottom-0 left-0 z-20 border-t-2 border-emerald-400 bg-emerald-100 px-2 py-2 dark:bg-emerald-950" />
-                {JOB_BILL_COLUMNS.map((column, i) => {
-                  const total = column.key === 'quantity' ? totals.quantity : column.key === 'lineTotal' ? totals.lineTotal : column.key === 'invoiceTotal' ? totals.invoiceTotal : null;
-                  return (
-                    <td key={column.key} className={`sticky bottom-0 z-10 border-t-2 border-emerald-400 bg-emerald-100 px-2 py-2 whitespace-nowrap dark:bg-emerald-950 ${total !== null ? 'text-right' : ''}`}>
-                      {i === 0 ? `${rows.length} ${fr ? 'ligne(s)' : 'row(s)'}` : total !== null ? cell(column.kind, total) : ''}
-                    </td>
-                  );
-                })}
+              <tr>
+                <td className={tf} colSpan={4}>{rows.length} {fr ? 'ligne(s)' : 'row(s)'}</td>
+                <td className={`${tf} text-right`}>
+                  <div className="text-[11px] font-normal text-[var(--text-muted)]">{fmtNum(totals.quantity)} {fr ? 'h/voy.' : 'h/trips'}</div>
+                  {money.format(totals.lineTotal)}
+                </td>
+                <td className={`${tf} text-right`}>{money.format(totals.invoiceTotal)}</td>
               </tr>
             </tfoot>
           )}

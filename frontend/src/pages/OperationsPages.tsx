@@ -16,6 +16,7 @@ import { mapViewForCountry, useCompanyRegion } from '../features/settings/compan
 import { RegionSettingsCard } from '../features/settings/RegionSettingsCard.tsx';
 import { JobBillsSheetTable } from '../features/bills/JobBillsSheetTable.tsx';
 import { parseFuelCardHint } from '../features/fleet/fleetHelpers.ts';
+import { applySuggestions, suggestFromJob, suggestRate, supplierForDriver } from '../features/bills/jobBillAutofill.ts';
 import {
   CollapsibleFormPanel,
   DataLoadingCard,
@@ -396,7 +397,7 @@ export function BillsPage({ category }: { category: 'job' | 'gas' | 'other' }) {
   const fr = locale === 'fr-CA';
   const [items, setItems] = useState<BillItem[]>([]);
   const [initialLoading, setInitialLoading] = useState(true);
-  const [jobs, setJobs] = useState<Array<{ id: string; jobNumber: string; title: string | null; clientNameSnapshot?: string | null; startTime?: string | null; endTime?: string | null; location?: string | null; jobType?: string | null }>>([]);
+  const [jobs, setJobs] = useState<Array<{ id: string; jobNumber: string; title: string | null; clientNameSnapshot?: string | null; client?: { name?: string | null } | null; startTime?: string | null; endTime?: string | null; location?: string | null; jobType?: string | null; assignedDriverId?: string | null; assignedVehicleId?: string | null; agreedRate?: string | number | null; workHours?: string | number | null }>>([]);
   const [drivers, setDrivers] = useState<Array<{ id: string; fullName: string }>>([]);
   const [trucks, setTrucks] = useState<Array<{ id: string; unitNumber: string; plate: string; cardHint?: string | null }>>([]);
   const [formOpen, setFormOpen] = useState(false);
@@ -410,6 +411,36 @@ export function BillsPage({ category }: { category: 'job' | 'gas' | 'other' }) {
   const companySlug = useAuthStore((s) => s.user?.activeCompany?.slug ?? 'company');
   const [jobView, setJobView] = useState<'sheet' | 'list'>('sheet');
   const [downloading, setDownloading] = useState(false);
+  /** Values the form filled in automatically; a field still equal to its entry here is "auto". */
+  const autoFilled = useRef<Record<string, string>>({});
+
+  /**
+   * Re-run the auto-fill after a change: job → client/time/place/job #/product/driver/truck/hours,
+   * driver → SUPPLIER ("DRIVER - NAME"), job/client/mode → Taux/H. Only empty or still-auto fields change.
+   */
+  function withAutofill(next: typeof form): typeof form {
+    let out = next;
+    const job = jobs.find((j) => j.id === out.jobId) ?? null;
+    if (job) {
+      const fromJob = suggestFromJob(job, out.jobBillMode);
+      out = applySuggestions(out, category === 'job' ? fromJob : { driverId: fromJob.driverId ?? null, vehicleId: fromJob.vehicleId ?? null }, autoFilled.current);
+    }
+    if (category === 'job') {
+      const driver = drivers.find((d) => d.id === out.driverId);
+      out = applySuggestions(out, {
+        supplierName: supplierForDriver(driver?.fullName),
+        rate: suggestRate({ job, customer: out.customerName, mode: out.jobBillMode, bills: items }),
+      }, autoFilled.current);
+    }
+    return out;
+  }
+  const isAuto = (key: string) => {
+    const value = String((form as Record<string, unknown>)[key] ?? '');
+    return value !== '' && autoFilled.current[key] === value;
+  };
+  const autoTag = (key: string) => isAuto(key)
+    ? <span className="ml-1 rounded bg-emerald-100 px-1 py-px text-[9px] font-semibold uppercase tracking-wide text-emerald-800 dark:bg-emerald-900/50 dark:text-emerald-200" title={fr ? 'Rempli automatiquement — modifiable' : 'Filled automatically — you can change it'}>auto</span>
+    : null;
 
   /** Download the .xlsx with exactly the filters shown on screen (server-side, not capped at the 500 rows listed). */
   async function downloadSpreadsheet() {
@@ -686,21 +717,21 @@ export function BillsPage({ category }: { category: 'job' | 'gas' | 'other' }) {
             <select className={fieldSelect} value={form.jobId} onChange={(e) => {
               const jobId = e.target.value;
               const job = jobs.find((item) => item.id === jobId);
-              setForm({ ...form, jobId, customerName: job?.clientNameSnapshot ?? form.customerName, workTime: job?.startTime && job?.endTime ? `${job.startTime} - ${job.endTime}` : form.workTime, workPlace: job?.location ?? form.workPlace, jobNumberRef: job?.jobNumber ?? form.jobNumberRef, productComment: job?.jobType ?? form.productComment });
+              setForm(withAutofill({ ...form, jobId: job ? jobId : '' }));
             }}>
               <option value="">—</option>
               {jobs.map((j) => <option key={j.id} value={j.id}>{j.jobNumber} · {j.title}</option>)}
             </select>
           </div>
           <div>
-            <label className={fieldLabel}>{fr ? 'Chauffeur' : 'Driver'}</label>
-            <select className={fieldSelect} value={form.driverId} onChange={(e) => setForm({ ...form, driverId: e.target.value })}>
+            <label className={fieldLabel}>{fr ? 'Chauffeur' : 'Driver'}{autoTag('driverId')}</label>
+            <select className={fieldSelect} value={form.driverId} onChange={(e) => setForm(withAutofill({ ...form, driverId: e.target.value }))}>
               <option value="">—</option>
               {drivers.map((d) => <option key={d.id} value={d.id}>{d.fullName}</option>)}
             </select>
           </div>
           <div>
-            <label className={fieldLabel}>{fr ? 'Véhicule' : 'Vehicle'}</label>
+            <label className={fieldLabel}>{fr ? 'Véhicule' : 'Vehicle'}{autoTag('vehicleId')}</label>
             <select className={fieldSelect} value={form.vehicleId} onChange={(e) => {
               const vehicleId = e.target.value;
               const vehicle = trucks.find((truck) => truck.id === vehicleId);
@@ -733,25 +764,25 @@ export function BillsPage({ category }: { category: 'job' | 'gas' | 'other' }) {
               <div><label className={fieldLabel}>{fr ? 'Date d’entrée' : 'Date of Entry'}</label><input type="date" className={fieldInput} value={form.entryDate} onChange={(e) => setForm({ ...form, entryDate: e.target.value })} /></div>
               <div><label className={fieldLabel}>{fr ? 'Date facture fournisseur' : 'Supplier Invoice Date'}</label><input type="date" className={fieldInput} value={form.supplierInvoiceDate} onChange={(e) => setForm({ ...form, supplierInvoiceDate: e.target.value })} /></div>
               <div><label className={fieldLabel}>{fr ? 'No facture fournisseur' : 'Supplier Invoice No.'}</label><input className={fieldInput} value={form.supplierInvoiceNumber} onChange={(e) => setForm({ ...form, supplierInvoiceNumber: e.target.value })} /></div>
-              <div><label className={fieldLabel}>{fr ? 'Fournisseur' : 'Supplier'}</label><input className={fieldInput} value={form.supplierName} onChange={(e) => setForm({ ...form, supplierName: e.target.value })} /></div>
-              <div><label className={fieldLabel}>{fr ? 'Client' : 'Client'}</label><input className={fieldInput} value={form.customerName} onChange={(e) => setForm({ ...form, customerName: e.target.value })} /></div>
-              <div><label className={fieldLabel}>{fr ? 'Heures (de - à)' : 'Time'}</label><input className={fieldInput} placeholder="7:00 - 15:00" value={form.workTime} onChange={(e) => setForm({ ...form, workTime: e.target.value })} /></div>
-              <div><label className={fieldLabel}>{fr ? 'Lieu' : 'Place'}</label><input className={fieldInput} value={form.workPlace} onChange={(e) => setForm({ ...form, workPlace: e.target.value })} /></div>
-              <div><label className={fieldLabel}>{fr ? 'No de travail' : 'Job Num.'}</label><input className={fieldInput} value={form.jobNumberRef} onChange={(e) => setForm({ ...form, jobNumberRef: e.target.value })} /></div>
-              <div><label className={fieldLabel}>{fr ? 'Produit / commentaire' : 'Product / Comment'}</label><input className={fieldInput} value={form.productComment} onChange={(e) => setForm({ ...form, productComment: e.target.value })} /></div>
+              <div><label className={fieldLabel}>{fr ? 'Fournisseur' : 'Supplier'}{autoTag('supplierName')}</label><input className={fieldInput} value={form.supplierName} onChange={(e) => setForm({ ...form, supplierName: e.target.value })} /></div>
+              <div><label className={fieldLabel}>{fr ? 'Client' : 'Client'}{autoTag('customerName')}</label><input className={fieldInput} value={form.customerName} onChange={(e) => setForm({ ...form, customerName: e.target.value })} onBlur={() => setForm((f) => withAutofill(f))} /></div>
+              <div><label className={fieldLabel}>{fr ? 'Heures (de - à)' : 'Time'}{autoTag('workTime')}</label><input className={fieldInput} placeholder="7:00 - 15:00" value={form.workTime} onChange={(e) => setForm({ ...form, workTime: e.target.value })} /></div>
+              <div><label className={fieldLabel}>{fr ? 'Lieu' : 'Place'}{autoTag('workPlace')}</label><input className={fieldInput} value={form.workPlace} onChange={(e) => setForm({ ...form, workPlace: e.target.value })} /></div>
+              <div><label className={fieldLabel}>{fr ? 'No de travail' : 'Job Num.'}{autoTag('jobNumberRef')}</label><input className={fieldInput} value={form.jobNumberRef} onChange={(e) => setForm({ ...form, jobNumberRef: e.target.value })} /></div>
+              <div><label className={fieldLabel}>{fr ? 'Produit / commentaire' : 'Product / Comment'}{autoTag('productComment')}</label><input className={fieldInput} value={form.productComment} onChange={(e) => setForm({ ...form, productComment: e.target.value })} /></div>
               <div>
                 <label className={fieldLabel}>Mode</label>
-                <select className={fieldSelect} value={form.jobBillMode} onChange={(e) => setForm({ ...form, jobBillMode: e.target.value, billType: e.target.value, quantityUnit: e.target.value === 'by_hour' ? 'hours' : e.target.value === 'by_ton' ? 'tons' : 'voyages' })}>
+                <select className={fieldSelect} value={form.jobBillMode} onChange={(e) => setForm(withAutofill({ ...form, jobBillMode: e.target.value, billType: e.target.value, quantityUnit: e.target.value === 'by_hour' ? 'hours' : e.target.value === 'by_ton' ? 'tons' : 'voyages' }))}>
                   <option value="by_hour">By Hour</option>
                   <option value="by_ton">By Ton</option>
                   <option value="voyage">A Voyage</option>
                 </select>
               </div>
               <div>
-                <label className={fieldLabel}>{fr ? 'Quantité' : 'Quantity'}</label>
+                <label className={fieldLabel}>{fr ? 'Quantité' : 'Quantity'}{autoTag('quantityValue')}</label>
                 <input className={fieldInput} value={form.quantityValue} onChange={(e) => setForm({ ...form, quantityValue: e.target.value })} />
               </div>
-              <div><label className={fieldLabel}>{fr ? 'Taux' : 'Rate / Taux'}</label><input className={fieldInput} inputMode="decimal" value={form.rate} onChange={(e) => setForm({ ...form, rate: e.target.value })} /></div>
+              <div><label className={fieldLabel}>{fr ? 'Taux' : 'Rate / Taux'}{autoTag('rate')}</label><input className={fieldInput} inputMode="decimal" value={form.rate} onChange={(e) => setForm({ ...form, rate: e.target.value })} /></div>
               <div><label className={fieldLabel}>{fr ? 'No facture client' : 'Customer Invoice Number'}</label><input className={fieldInput} value={form.customerInvoiceNumber} onChange={(e) => setForm({ ...form, customerInvoiceNumber: e.target.value })} /></div>
               <div><label className={fieldLabel}>{fr ? 'Date facture client' : 'Customer Invoice Date'}</label><input type="date" className={fieldInput} value={form.customerInvoiceDate} onChange={(e) => setForm({ ...form, customerInvoiceDate: e.target.value })} /></div>
             </>
@@ -846,7 +877,7 @@ export function BillsPage({ category }: { category: 'job' | 'gas' | 'other' }) {
           <div>
             <h2 className="text-sm font-bold">{fr ? 'Feuille de facturation' : 'Billing spreadsheet'}</h2>
             <p className="text-[11px] text-[var(--text-muted)]">
-              {fr ? 'Colonnes du classeur de facturation (Dulan.xlsx). Les filtres ci-dessus s’appliquent à l’affichage et au téléchargement.' : 'Billing workbook columns (Dulan.xlsx). The filters above apply to both the view and the download.'}
+              {fr ? 'Vue compacte à l’écran ; « Télécharger Excel » donne les 20 colonnes du classeur (Dulan.xlsx). Les filtres ci-dessus s’appliquent aux deux.' : 'Compact on-screen view; “Download Excel” gives all 20 workbook columns (Dulan.xlsx). The filters above apply to both.'}
             </p>
           </div>
           <div className="flex items-center gap-2">
@@ -926,7 +957,7 @@ export function BillsPage({ category }: { category: 'job' | 'gas' | 'other' }) {
                   <td className="p-3">{item.billType}</td>
                   <td className="p-3">{item.vendor ?? '—'}</td>
                   <td className="p-3 font-mono">{item.billNumber ?? '—'}</td>
-                  <td className="p-3 font-mono whitespace-nowrap">
+                  <td className="p-3 font-mono break-words">
                     {item.amount ? formatMoney(item.amount, currency) : '—'}
                     {item.litres ? ` · ${item.litres} L` : ''}
                     {item.quantityValue ? ` · ${item.quantityValue} ${item.quantityUnit ?? ''}` : ''}
@@ -937,10 +968,12 @@ export function BillsPage({ category }: { category: 'job' | 'gas' | 'other' }) {
                       <button
                         type="button"
                         onClick={() => void viewReceipt(item)}
-                        className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#2563EB] hover:bg-[#1D4ED8] text-white font-semibold cursor-pointer shadow-2xs"
+                        title={fr ? 'Voir document' : 'View Document'}
+                        aria-label={fr ? 'Voir document' : 'View Document'}
+                        className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-[#2563EB] hover:bg-[#1D4ED8] text-white font-semibold cursor-pointer shadow-2xs"
                       >
                         <Eye className="h-3.5 w-3.5" />
-                        <span>{fr ? 'Voir document' : 'View Document'}</span>
+                        <span className="hidden xl:inline">{fr ? 'Voir document' : 'View Document'}</span>
                       </button>
                     ) : (
                       <span className="text-[var(--text-muted)]">—</span>
