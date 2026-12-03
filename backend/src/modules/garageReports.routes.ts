@@ -7,6 +7,8 @@ import { workOrderStep, type WorkOrderAction, type WorkOrderStatus } from '../do
 import { requireAuth, requirePermission, requireTenant } from '../middleware/auth.ts';
 import { AppError } from '../middleware/errorHandler.ts';
 import { writeAudit } from '../services/audit.ts';
+import { buildDashboardTrends, TREND_DAYS, type TrendDays } from '../domain/reports/trends.ts';
+import { isValidTimeZone, localDateKey } from '../domain/time/zone.ts';
 
 export const garageReportsRouter = Router();
 
@@ -140,6 +142,58 @@ garageReportsRouter.get('/maintenance/schedules', requireAuth, requireTenant, as
       orderBy: { nextDueAt: 'asc' },
     });
     res.json({ items });
+  } catch (err) {
+    next(err);
+  }
+});
+
+/** Admin dashboard charts: jobs per day, billing vs expenses per week, top clients, driver hours. */
+garageReportsRouter.get('/reports/dashboard-trends', requireAuth, requireTenant, async (req, res, next) => {
+  try {
+    const companyId = req.tenant!.companyId;
+    const principal = req.principal!;
+    if (principal.veloceRole === 'driver' || (!principal.abilities.has('dispatch') && !principal.abilities.has('view_reports'))) {
+      throw new AppError(403, 'FORBIDDEN', 'auth.forbidden');
+    }
+    const requested = Number(req.query.days);
+    const days: TrendDays = (TREND_DAYS as readonly number[]).includes(requested) ? (requested as TrendDays) : 30;
+    const company = await prisma.company.findUnique({ where: { id: companyId }, select: { timeZone: true } });
+    const tz = company?.timeZone && isValidTimeZone(company.timeZone) ? company.timeZone : 'America/Toronto';
+    const today = localDateKey(Date.now(), tz);
+    const fromDate = new Date(`${today}T00:00:00.000Z`);
+    fromDate.setUTCDate(fromDate.getUTCDate() - (days - 1) - 7); // margin: the first Monday-week may start earlier
+    const toDate = new Date(`${today}T00:00:00.000Z`);
+
+    const [jobs, bills, drivers] = await Promise.all([
+      prisma.job.findMany({
+        where: { companyId, deletedAt: null, serviceDate: { gte: fromDate, lte: toDate } },
+        select: { serviceDate: true, status: true, clientNameSnapshot: true, assignedDriverId: true, workHours: true },
+      }),
+      prisma.billReceipt.findMany({
+        where: { companyId, billDate: { gte: fromDate, lte: toDate } },
+        select: { billDate: true, receiptCategory: true, amount: true, status: true },
+      }),
+      prisma.driver.findMany({ where: { companyId }, select: { id: true, fullName: true } }),
+    ]);
+
+    res.json(buildDashboardTrends({
+      days,
+      today,
+      driverNames: Object.fromEntries(drivers.map((d) => [d.id, d.fullName])),
+      jobs: jobs.map((j) => ({
+        serviceDate: j.serviceDate.toISOString().slice(0, 10),
+        status: String(j.status),
+        clientName: j.clientNameSnapshot,
+        driverId: j.assignedDriverId,
+        workHours: j.workHours == null ? null : Number(j.workHours),
+      })),
+      bills: bills.map((b) => ({
+        billDate: b.billDate.toISOString().slice(0, 10),
+        category: b.receiptCategory,
+        amount: b.amount == null ? null : Number(b.amount),
+        status: b.status,
+      })),
+    }));
   } catch (err) {
     next(err);
   }

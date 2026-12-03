@@ -7,6 +7,7 @@ import { useLiveRefresh } from '../hooks/useLiveRefresh.ts';
 import { useAuthStore } from '../stores/authStore.ts';
 import { formatMoney } from '../utils/currency.ts';
 import { StatusBadge } from '../components/ui/StatusBadge.tsx';
+import { DashboardTrendCharts } from '../features/dashboard/TrendCharts.tsx';
 
 interface ReportOverview {
   jobsByStatus: Record<string, number>;
@@ -243,6 +244,9 @@ export function DashboardPage() {
           </div>
         </div>
       </div>
+
+      {/* Trends: jobs per day, billing vs expenses, top clients, driver hours */}
+      <DashboardTrendCharts />
 
       {/* Main Grid */}
       <div className="grid lg:grid-cols-3 gap-4 sm:gap-6">
