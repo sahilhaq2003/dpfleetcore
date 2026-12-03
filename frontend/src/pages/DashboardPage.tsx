@@ -44,11 +44,12 @@ interface ActiveMapJob {
 }
 
 type Severity = 'critical' | 'warning' | 'good' | 'info';
-const SEVERITY: Record<Severity, { icon: string; chip: string }> = {
-  critical: { icon: 'text-[#dc3c3d] bg-[#dc3c3d]/10', chip: 'bg-[#dc3c3d]/10 text-[#b42324] dark:text-[#f08a8a]' },
-  warning: { icon: 'text-[#b7790a] bg-[#fbb315]/15 dark:text-[#fbb315]', chip: 'bg-[#fbb315]/15 text-[#8a5a00] dark:text-[#fbb315]' },
-  good: { icon: 'text-[#08841b] bg-[#0aac23]/10 dark:text-[#3ccf55]', chip: 'bg-[#0aac23]/10 text-[#08741a] dark:text-[#3ccf55]' },
-  info: { icon: 'text-[#2563EB] bg-[#2563EB]/10', chip: 'bg-[#2563EB]/10 text-[#1d4ed8] dark:text-[#7aa7ff]' },
+const SEVERITY: Record<Severity, { card: string; icon: string; chip: string }> = {
+  // Whole-card tint: light wash of the status colour + matching soft border (stronger for problems, quiet for OK).
+  critical: { card: 'bg-[#dc3c3d]/[0.06] border-[#dc3c3d]/30 dark:bg-[#dc3c3d]/[0.10] dark:border-[#dc3c3d]/35', icon: 'text-[#dc3c3d] bg-[#dc3c3d]/10', chip: 'bg-[#dc3c3d]/10 text-[#b42324] dark:text-[#f08a8a]' },
+  warning: { card: 'bg-[#fbb315]/[0.09] border-[#fbb315]/40 dark:bg-[#fbb315]/[0.08] dark:border-[#fbb315]/30', icon: 'text-[#b7790a] bg-[#fbb315]/15 dark:text-[#fbb315]', chip: 'bg-[#fbb315]/15 text-[#8a5a00] dark:text-[#fbb315]' },
+  good: { card: 'bg-[#0aac23]/[0.04] border-[#0aac23]/20 dark:bg-[#0aac23]/[0.06] dark:border-[#0aac23]/25', icon: 'text-[#08841b] bg-[#0aac23]/10 dark:text-[#3ccf55]', chip: 'bg-[#0aac23]/10 text-[#08741a] dark:text-[#3ccf55]' },
+  info: { card: 'bg-[#2563EB]/[0.05] border-[#2563EB]/25 dark:bg-[#2563EB]/[0.10] dark:border-[#2563EB]/35', icon: 'text-[#2563EB] bg-[#2563EB]/10', chip: 'bg-[#2563EB]/10 text-[#1d4ed8] dark:text-[#7aa7ff]' },
 };
 
 function AttentionCard({ severity, icon, label, value, detail, action, onAction, status }: {
@@ -59,7 +60,7 @@ function AttentionCard({ severity, icon, label, value, detail, action, onAction,
     <button
       type="button"
       onClick={onAction}
-      className={`group text-left rounded-xl border border-[var(--border)] bg-[var(--surface)] p-3.5 flex flex-col gap-2 hover:shadow-md hover:-translate-y-0.5 transition cursor-pointer`}
+      className={`group text-left rounded-xl border ${s.card} p-3.5 flex flex-col gap-2 hover:shadow-md hover:-translate-y-0.5 transition cursor-pointer`}
     >
       <div className="flex items-center justify-between gap-2">
         <span className={`h-8 w-8 rounded-lg flex items-center justify-center ${s.icon}`}>{icon}</span>
