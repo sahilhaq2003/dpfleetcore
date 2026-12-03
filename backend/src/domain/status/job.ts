@@ -74,6 +74,22 @@ export function driverPrevStatus(status: JobStatus): JobStatus | null {
   return prev[status] ?? null;
 }
 
+/**
+ * Status that follows from giving a job a driver (no separate "Assign" click): a requested or
+ * scheduled job with a driver becomes assigned; an assigned job left without one goes back to
+ * scheduled. null = no change.
+ */
+export function autoAssignStatus(status: JobStatus, driverId: string | null | undefined): JobStatus | null {
+  if ((status === 'requested' || status === 'scheduled') && driverId) return 'assigned';
+  if (status === 'assigned' && !driverId) return 'scheduled';
+  return null;
+}
+
+/** A job can be handed to another driver until that driver starts driving (e.g. they said they can't do it). */
+export function canReassign(status: JobStatus): boolean {
+  return ['scheduled', 'assigned', 'accepted'].includes(status);
+}
+
 export function assignmentsLocked(status: JobStatus): boolean {
   return ['accepted', 'en_route', 'arrived', 'working', 'on_break', 'completed', 'approved', 'closed', 'cancelled'].includes(status);
 }

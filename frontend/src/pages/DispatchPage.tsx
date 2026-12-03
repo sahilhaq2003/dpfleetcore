@@ -124,6 +124,12 @@ export function DispatchPage() {
   const [createOpen, setCreateOpen] = useState(false);
   const [editJob, setEditJob] = useState<JobItem | null>(null);
   const [detailJob, setDetailJob] = useState<JobItem | null>(null);
+  const [reassignJob, setReassignJob] = useState<JobItem | null>(null);
+  const [reassignDriverId, setReassignDriverId] = useState('');
+  const [reassignVehicleId, setReassignVehicleId] = useState('');
+  const [reassignReason, setReassignReason] = useState('');
+  const [reassignError, setReassignError] = useState<string | null>(null);
+  const [reassignBusy, setReassignBusy] = useState(false);
   const [timelineJob, setTimelineJob] = useState<JobItem | null>(null);
   const [timeline, setTimeline] = useState<TimelineEntry[]>([]);
   const [overrideTarget, setOverrideTarget] = useState<JobItem | null>(null);
@@ -546,6 +552,50 @@ export function DispatchPage() {
     }
   }
 
+  /** Hand the job to another driver (the first one said they can't do it) — allowed until driving starts. */
+  const canReassignJob = (job: JobItem) => ['scheduled', 'assigned', 'accepted'].includes(job.status) && Boolean(job.assignedDriverId);
+  function openReassign(job: JobItem) {
+    setReassignJob(job);
+    setReassignDriverId('');
+    setReassignVehicleId(job.assignedVehicleId ?? '');
+    setReassignReason('');
+    setReassignError(null);
+  }
+  async function submitReassign(e: FormEvent) {
+    e.preventDefault();
+    if (!accessToken || !reassignJob) return;
+    if (!reassignDriverId) {
+      setReassignError(isFr ? 'Choisissez le nouveau chauffeur.' : 'Choose the new driver.');
+      return;
+    }
+    setReassignBusy(true);
+    setReassignError(null);
+    try {
+      const result = await apiFetch<{ driverEmail?: DriverEmailResult | null }>(`/api/v1/jobs/${reassignJob.id}/reassign`, {
+        method: 'POST',
+        token: accessToken,
+        body: JSON.stringify({
+          driverId: reassignDriverId,
+          vehicleId: reassignVehicleId || null,
+          reason: reassignReason.trim() || null,
+          lockVersion: reassignJob.lockVersion,
+        }),
+      });
+      const name = drivers.find((d) => d.id === reassignDriverId)?.fullName ?? '';
+      notify(`${reassignJob.jobNumber} → ${name}.` + driverEmailNote(result.driverEmail), 6000);
+      setReassignJob(null);
+      await load();
+    } catch (err) {
+      setReassignError(err instanceof ApiClientError
+        ? err.code === 'REASSIGN_NOT_ALLOWED'
+          ? (isFr ? 'Le chauffeur a déjà commencé ce travail — utilisez Éditer.' : 'The driver has already started this job — use Edit instead.')
+          : describeJobError(err, isFr)
+        : (isFr ? 'Réassignation impossible.' : 'Could not reassign the job.'));
+    } finally {
+      setReassignBusy(false);
+    }
+  }
+
   async function openTimeline(job: JobItem) {
     setTimelineJob(job);
     if (!accessToken) return;
@@ -791,7 +841,9 @@ export function DispatchPage() {
   function staffActionsFor(job: JobItem): Array<{ label: string; to: string; tone?: string }> {
     const out: Array<{ label: string; to: string; tone?: string }> = [];
     if (job.status === 'requested') out.push({ label: isFr ? 'Planifier' : 'Schedule', to: 'scheduled' });
-    if (job.status === 'scheduled' && job.assignedDriverId && job.assignedVehicleId) {
+    // New and edited jobs are assigned automatically once they have a driver; this only catches
+    // older jobs still left "scheduled" with a driver.
+    if (job.status === 'scheduled' && job.assignedDriverId) {
       out.push({ label: isFr ? 'Assigner' : 'Assign', to: 'assigned' });
     }
     if (['requested', 'scheduled', 'assigned'].includes(job.status)) {
@@ -1011,6 +1063,15 @@ export function DispatchPage() {
                     {a.label}
                   </button>
                 ))}
+                {canReassignJob(job) && (
+                  <button
+                    type="button"
+                    onClick={() => openReassign(job)}
+                    className="px-2.5 py-1.5 rounded-lg border border-amber-400 text-amber-700 font-medium cursor-pointer inline-flex items-center gap-1"
+                  >
+                    <UserCheck className="h-3.5 w-3.5" /> {isFr ? 'Réassigner' : 'Reassign'}
+                  </button>
+                )}
                 <div className="ml-auto flex items-center gap-1">
                   <button
                     type="button"
@@ -1141,6 +1202,15 @@ export function DispatchPage() {
                         {a.label}
                       </button>
                     ))}
+                    {canReassignJob(job) && (
+                      <button
+                        type="button"
+                        onClick={() => openReassign(job)}
+                        className="px-2 py-1 rounded border border-amber-400 text-amber-700 font-medium cursor-pointer"
+                      >
+                        {isFr ? 'Réassigner' : 'Reassign'}
+                      </button>
+                    )}
                     <button
                       type="button"
                       onClick={() => void openTimeline(job)}
@@ -1650,6 +1720,62 @@ export function DispatchPage() {
               {timeline.length === 0 && <p className="text-[var(--text-muted)]">{isFr ? 'Aucune entrée.' : 'No entries.'}</p>}
             </div>
           </div>
+        </div>
+      )}
+
+      {/* Reassign: the driver said they can't do the job */}
+      {reassignJob && (
+        <div className="fixed inset-0 z-50 bg-black/50 flex items-center justify-center p-4">
+          <form onSubmit={submitReassign} className="w-full max-w-md rounded-2xl border border-[var(--border)] bg-[var(--surface)] p-5 space-y-3 text-xs">
+            <div className="flex items-center justify-between">
+              <h3 className="font-bold text-sm">{isFr ? 'Réassigner' : 'Reassign'} · {reassignJob.jobNumber}</h3>
+              <button type="button" onClick={() => setReassignJob(null)} className="p-1 cursor-pointer" aria-label={isFr ? 'Fermer' : 'Close'}><X className="h-4 w-4" /></button>
+            </div>
+            <p className="text-[var(--text-muted)]">
+              {isFr ? 'Chauffeur actuel : ' : 'Current driver: '}
+              <strong className="text-[var(--text)]">{reassignJob.assignedDriver?.fullName ?? '—'}</strong>
+            </p>
+            <div>
+              <label className="block mb-1 font-medium">{isFr ? 'Nouveau chauffeur *' : 'New driver *'}</label>
+              <SearchableSelect
+                value={reassignDriverId}
+                onChange={(v) => { setReassignDriverId(v); setReassignError(null); }}
+                placeholder={isFr ? 'Choisir un chauffeur…' : 'Choose a driver…'}
+                searchPlaceholder={isFr ? 'Rechercher…' : 'Search…'}
+                emptyLabel={isFr ? 'Aucun résultat' : 'No matches found'}
+                options={drivers.filter((d) => d.id !== reassignJob.assignedDriverId).map((d) => ({ value: d.id, label: d.fullName }))}
+              />
+            </div>
+            <div>
+              <label className="block mb-1 font-medium">{isFr ? 'Camion' : 'Truck'}</label>
+              <SearchableSelect
+                value={reassignVehicleId}
+                onChange={(v) => { setReassignVehicleId(v); setReassignError(null); }}
+                placeholder={isFr ? 'Aucun camion' : 'No truck'}
+                searchPlaceholder={isFr ? 'Rechercher…' : 'Search…'}
+                emptyLabel={isFr ? 'Aucun résultat' : 'No matches found'}
+                options={trucks.map((t) => ({ value: t.id, label: `${t.unitNumber} (${t.plate})` }))}
+              />
+            </div>
+            <div>
+              <label className="block mb-1 font-medium">{isFr ? 'Raison (optionnel)' : 'Reason (optional)'}</label>
+              <input
+                value={reassignReason}
+                maxLength={500}
+                onChange={(e) => setReassignReason(e.target.value)}
+                placeholder={isFr ? 'Ex. : le chauffeur ne peut pas faire ce travail' : "e.g. driver can't do this job"}
+                className="w-full px-2.5 py-1.5 rounded border border-[var(--border)] bg-transparent"
+              />
+            </div>
+            {reassignError && <p className="rounded-lg border border-red-300 bg-red-50 px-3 py-2 font-medium text-red-700">{reassignError}</p>}
+            <div className="flex justify-end gap-2">
+              <button type="button" onClick={() => setReassignJob(null)} className="px-3 py-1.5 rounded border border-[var(--border)] cursor-pointer">{isFr ? 'Annuler' : 'Cancel'}</button>
+              <button type="submit" disabled={reassignBusy} className="px-3 py-1.5 rounded bg-[var(--primary)] text-white font-semibold cursor-pointer disabled:opacity-60 inline-flex items-center gap-1.5">
+                {reassignBusy && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
+                {isFr ? 'Réassigner' : 'Reassign'}
+              </button>
+            </div>
+          </form>
         </div>
       )}
 

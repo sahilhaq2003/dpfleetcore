@@ -17,7 +17,7 @@ import { createNotification, writeAudit } from '../services/audit.ts';
 import { sendTestEmail } from '../services/email.ts';
 import { broadcastLiveLocation, notifyCompanyStaff, notifyDriverById } from '../services/notifications.ts';
 import { emailJobToDriver, type JobEmailResult } from '../services/jobEmail.ts';
-import { assignmentsLocked, driverNextStatus, driverPrevStatus, transitionJob, type JobActor, type JobStatus } from '../domain/status/job.ts';
+import { assignmentsLocked, autoAssignStatus, canReassign, driverNextStatus, driverPrevStatus, transitionJob, type JobActor, type JobStatus } from '../domain/status/job.ts';
 import { canTransitionWeek, financialPeriodLocked, weeklyEditableByDriver, type WeeklyTimesheetStatus } from '../domain/status/business.ts';
 import { weekStartFor } from '../domain/timesheet/weekly.ts';
 import { jobBillColumnsFor, jobBillRowWithTaxes, normalizeJobBillTaxes, type JobBillTaxSettings } from '../domain/export/jobBillsSheet.ts';
@@ -199,6 +199,22 @@ async function assertResourcesAvailable(companyId: string, input: { jobId?: stri
   }
 }
 
+const ACTIVE_JOB_DB_STATUSES = (['assigned', 'accepted', 'en_route', 'arrived', 'working', 'on_break'] as const).map((s) => JOB_STATUS_DB[s]);
+/** The bits of a transaction client the release helpers use (prisma here is an extended client). */
+type ReleaseTx = { job: Pick<typeof prisma.job, 'findFirst'>; driver: Pick<typeof prisma.driver, 'updateMany'>; truck: Pick<typeof prisma.truck, 'updateMany'> };
+
+/** A driver taken off a job goes back to "available" unless another active job still holds them. */
+async function releaseDriverIfIdle(tx: ReleaseTx, driverId: string, exceptJobId: string) {
+  const other = await tx.job.findFirst({ where: { assignedDriverId: driverId, id: { not: exceptJobId }, status: { in: ACTIVE_JOB_DB_STATUSES }, deletedAt: null }, select: { id: true } });
+  if (!other) await tx.driver.updateMany({ where: { id: driverId, status: 'assigned' }, data: { status: 'available' } });
+}
+
+/** Same for a truck taken off a job. */
+async function releaseVehicleIfIdle(tx: ReleaseTx, vehicleId: string, exceptJobId: string) {
+  const other = await tx.job.findFirst({ where: { assignedVehicleId: vehicleId, id: { not: exceptJobId }, status: { in: ACTIVE_JOB_DB_STATUSES }, deletedAt: null }, select: { id: true } });
+  if (!other) await tx.truck.updateMany({ where: { id: vehicleId, status: 'ASSIGNED' }, data: { status: 'AVAILABLE' } });
+}
+
 operationsRouter.get('/jobs', requireAuth, requireTenant, async (req, res, next) => {
   try {
     const companyId = req.tenant!.companyId;
@@ -291,7 +307,8 @@ operationsRouter.post('/jobs', requireAuth, requireTenant, requireAbility('dispa
     const created = await prisma.$transaction(async (tx) => {
       const stamp = body.jobDate.replaceAll('-', '');
       const jobNumber = `VF-${stamp}-${Math.floor(Math.random() * 1_000_000).toString().padStart(6, '0')}`;
-      const initialStatus = body.assignedDriverId && body.assignedVehicleId ? AssignmentStatus.ASSIGNED : AssignmentStatus.SCHEDULED;
+      // A driver chosen at creation = assigned straight away (no separate "Assign" click; truck optional).
+      const initialStatus = body.assignedDriverId ? AssignmentStatus.ASSIGNED : AssignmentStatus.SCHEDULED;
       const resolvedTitle = body.title?.trim() || `${body.jobType} — ${client.name}`;
       const job = await tx.job.create({ data: {
         id: ulid(), companyId, jobNumber, title: resolvedTitle, projectName: resolvedTitle, clientId: body.clientId,
@@ -377,12 +394,32 @@ operationsRouter.patch('/jobs/:id', requireAuth, requireTenant, requireAbility('
           return { title: resolved, projectName: resolved };
         })()
       : {};
-    const updated = await prisma.job.updateMany({
-      where: { id: jobId, companyId, lockVersion: body.lockVersion },
-      data: { ...patch, truckType, ...titlePatch, ...(body.jobDate ? { serviceDate: new Date(`${body.jobDate}T00:00:00.000Z`) } : {}), lockVersion: { increment: 1 } },
+    const effectiveDriverId = body.assignedDriverId === undefined ? current.assignedDriverId : body.assignedDriverId;
+    const nextStatus = autoAssignStatus(currentStatus, effectiveDriverId);
+    const result = await prisma.$transaction(async (tx) => {
+      const updated = await tx.job.updateMany({
+        where: { id: jobId, companyId, lockVersion: body.lockVersion },
+        data: {
+          ...patch, truckType, ...titlePatch, ...(body.jobDate ? { serviceDate: new Date(`${body.jobDate}T00:00:00.000Z`) } : {}),
+          ...(nextStatus ? { status: JOB_STATUS_DB[nextStatus] } : {}),
+          lockVersion: { increment: 1 },
+        },
+      });
+      if (updated.count !== 1) throw new AppError(409, 'STALE_JOB', 'job.staleVersion');
+      if (nextStatus) {
+        await tx.jobStatusLog.create({ data: { id: ulid(), jobId, userId: req.principal!.userId, oldStatus: currentStatus, newStatus: nextStatus, notes: nextStatus === 'assigned' ? 'Assigned automatically (driver set)' : 'Driver removed' } });
+      }
+      if (effectiveDriverId && effectiveDriverId !== current.assignedDriverId) {
+        await tx.driver.update({ where: { id: effectiveDriverId }, data: { status: 'assigned' } });
+      }
+      const effectiveVehicle = body.assignedVehicleId === undefined ? current.assignedVehicleId : body.assignedVehicleId;
+      if (effectiveVehicle && effectiveVehicle !== current.assignedVehicleId) {
+        await tx.truck.update({ where: { id: effectiveVehicle }, data: { status: 'ASSIGNED' } });
+      }
+      if (current.assignedDriverId && current.assignedDriverId !== effectiveDriverId) await releaseDriverIfIdle(tx, current.assignedDriverId, jobId);
+      if (current.assignedVehicleId && current.assignedVehicleId !== effectiveVehicle) await releaseVehicleIfIdle(tx, current.assignedVehicleId, jobId);
+      return tx.job.findUniqueOrThrow({ where: { id: jobId } });
     });
-    if (updated.count !== 1) throw new AppError(409, 'STALE_JOB', 'job.staleVersion');
-    const result = await prisma.job.findUniqueOrThrow({ where: { id: jobId } });
     await writeAudit({ req, action: overrideReason ? 'JOB_OVERRIDE_UPDATED' : 'JOB_UPDATED', entityType: 'Job', entityId: jobId, previousValue: current, newValue: result, reason: overrideReason });
     // A different driver now has the job: email it to them (with the client's message).
     const driverEmail: JobEmailResult | null = result.assignedDriverId && result.assignedDriverId !== current.assignedDriverId
@@ -411,6 +448,74 @@ operationsRouter.post('/jobs/:id/email-driver', requireAuth, requireTenant, requ
     if (!result.sent && result.reason === 'NOT_FOUND') throw new AppError(404, 'JOB_NOT_FOUND', 'job.notFound');
     await writeAudit({ req, action: 'JOB_EMAILED_TO_DRIVER', entityType: 'Job', entityId: jobId, newValue: result });
     res.json(result);
+  } catch (error) { next(error); }
+});
+
+/**
+ * Give the job to another driver (e.g. the first one said they can't do it). Allowed until the
+ * driver starts driving (scheduled / assigned / accepted). The job is assigned to the new driver,
+ * the previous driver (and truck, if changed) is freed, and the new driver is notified and emailed.
+ */
+operationsRouter.post('/jobs/:id/reassign', requireAuth, requireTenant, requireAbility('dispatch'), async (req, res, next) => {
+  try {
+    const jobId = id.parse(req.params.id);
+    const body = z.object({
+      driverId: id,
+      vehicleId: id.nullable().optional(),
+      reason: z.string().trim().max(500).nullable().optional(),
+      lockVersion: z.number().int().min(0),
+    }).parse(req.body);
+    const companyId = req.tenant!.companyId;
+    const current = await prisma.job.findFirst({ where: { id: jobId, companyId, deletedAt: null } });
+    if (!current) throw new AppError(404, 'JOB_NOT_FOUND', 'job.notFound');
+    if (current.lockVersion !== body.lockVersion) throw new AppError(409, 'STALE_JOB', 'job.staleVersion');
+    const from = toPublicJobStatus(current.status);
+    if (!canReassign(from)) throw new AppError(409, 'REASSIGN_NOT_ALLOWED', 'job.reassignNotAllowed', { status: from });
+    if (body.driverId === current.assignedDriverId) throw new AppError(400, 'SAME_DRIVER', 'job.sameDriver');
+    if (!current.startTime || !current.endTime) throw new AppError(400, 'JOB_TIME_REQUIRED', 'job.timeRequired');
+    const vehicleId = body.vehicleId === undefined ? current.assignedVehicleId : body.vehicleId;
+    const jobDate = current.serviceDate.toISOString().slice(0, 10);
+    await assertResourcesAvailable(companyId, { jobId, jobDate, startTime: current.startTime, endTime: current.endTime, assignedDriverId: body.driverId, assignedVehicleId: vehicleId });
+    const truckType = vehicleId !== current.assignedVehicleId ? await resolvedTruckType(companyId, vehicleId, current.truckType) : current.truckType;
+    const drivers = await prisma.driver.findMany({ where: { companyId, id: { in: [body.driverId, ...(current.assignedDriverId ? [current.assignedDriverId] : [])] } }, select: { id: true, fullName: true } });
+    const nameOf = (driverId: string | null) => drivers.find((d) => d.id === driverId)?.fullName ?? '—';
+    const note = `Reassigned from ${nameOf(current.assignedDriverId)} to ${nameOf(body.driverId)}${body.reason ? `: ${body.reason}` : ''}`;
+
+    const result = await prisma.$transaction(async (tx) => {
+      const count = await tx.job.updateMany({
+        where: { id: jobId, companyId, lockVersion: body.lockVersion },
+        data: {
+          assignedDriverId: body.driverId, assignedVehicleId: vehicleId, truckType, status: JOB_STATUS_DB.assigned,
+          enRouteAt: null, arrivedAt: null, workStartedAt: null, travelHours: null, workHours: null, breakHours: null,
+          lockVersion: { increment: 1 },
+        },
+      });
+      if (count.count !== 1) throw new AppError(409, 'STALE_JOB', 'job.staleVersion');
+      await tx.jobStatusLog.create({ data: { id: ulid(), jobId, userId: req.principal!.userId, oldStatus: from, newStatus: 'assigned', notes: note } });
+      await tx.driver.update({ where: { id: body.driverId }, data: { status: 'assigned' } });
+      if (vehicleId) await tx.truck.update({ where: { id: vehicleId }, data: { status: 'ASSIGNED' } });
+      if (current.assignedDriverId) await releaseDriverIfIdle(tx, current.assignedDriverId, jobId);
+      if (current.assignedVehicleId && current.assignedVehicleId !== vehicleId) await releaseVehicleIfIdle(tx, current.assignedVehicleId, jobId);
+      return tx.job.findUniqueOrThrow({ where: { id: jobId } });
+    });
+    await writeAudit({ req, action: 'JOB_REASSIGNED', entityType: 'Job', entityId: jobId, previousValue: { assignedDriverId: current.assignedDriverId, assignedVehicleId: current.assignedVehicleId, status: from }, newValue: { assignedDriverId: result.assignedDriverId, assignedVehicleId: result.assignedVehicleId, status: 'assigned' }, reason: body.reason ?? undefined });
+
+    const driverEmail: JobEmailResult = await emailJobToDriver(companyId, jobId, { reassigned: true }).catch(() => ({ sent: false as const, reason: 'SEND_FAILED' as const }));
+    void notifyDriverById(companyId, body.driverId, {
+      eventType: 'JOB_ASSIGNED', entityType: 'Job', entityId: jobId,
+      title: `New Trip Assigned · ${result.jobNumber}`,
+      body: `${result.title ?? result.jobType ?? 'Trip'} on ${jobDate} (${result.startTime}–${result.endTime}) at ${result.location ?? ''}.`,
+      priority: 'high', category: 'dispatch',
+    });
+    if (current.assignedDriverId) {
+      void notifyDriverById(companyId, current.assignedDriverId, {
+        eventType: 'JOB_UPDATED', entityType: 'Job', entityId: jobId,
+        title: `Trip Reassigned · ${result.jobNumber}`,
+        body: `${result.title ?? result.jobNumber} (${jobDate}) has been given to another driver.`,
+        priority: 'normal', category: 'dispatch',
+      });
+    }
+    res.json({ ...result, status: toPublicJobStatus(result.status), driverEmail });
   } catch (error) { next(error); }
 });
 
