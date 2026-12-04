@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { compactJobNumberPrefix, nextFmjJobNumber } from '../../src/services/jobNumber.ts';
+import { compactJobNumberPrefix, fmjJobNumberFromMessage, nextFmjJobNumber } from '../../src/services/jobNumber.ts';
 
 test('dispatch number uses a compact YYMMDD prefix', () => {
   assert.equal(compactJobNumberPrefix('2026-11-30'), 'VF-261130-');
@@ -17,4 +17,15 @@ test('FMJ continues its 2026 register at 26106', () => {
 
 test('FMJ starts a new yearly register at 001', () => {
   assert.equal(nextFmjJobNumber('2027-01-02', ['26199']), '27001');
+});
+
+test('FMJ job number comes from the pasted dispatch message', () => {
+  const message = 'Lundi 30 nov 2026\n26106\n\n1040 boul des érables Valleyfield\n\nLOISELLE';
+  assert.equal(fmjJobNumberFromMessage('2026-11-30', '26106', message), '26106');
+});
+
+test('typed or wrong-year references do not replace the generated job number', () => {
+  assert.equal(fmjJobNumberFromMessage('2026-11-30', '26106', 'Message without a number'), null);
+  assert.equal(fmjJobNumberFromMessage('2026-11-30', '25106', '25106'), null);
+  assert.equal(fmjJobNumberFromMessage('2026-11-30', '26106', null), null);
 });

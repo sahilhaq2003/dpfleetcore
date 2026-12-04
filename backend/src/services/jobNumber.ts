@@ -25,10 +25,27 @@ export function nextFmjJobNumber(serviceDate: string, existingNumbers: readonly 
 }
 
 /**
+ * A five-digit FMJ reference pasted on its own line is the actual job number. It must agree with
+ * the service year (26106 for 2026) and occur verbatim in the original dispatch message.
+ */
+export function fmjJobNumberFromMessage(serviceDate: string, parsedReference: string | null | undefined, originalMessage: string | null | undefined): string | null {
+  const year = /^(\d{4})-\d{2}-\d{2}$/.exec(serviceDate)?.[1]?.slice(2);
+  const reference = parsedReference?.trim() ?? '';
+  if (!year || !new RegExp(`^${year}\\d{3}$`).test(reference) || !originalMessage) return null;
+  const escaped = reference.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  return new RegExp(`(^|[^\\d])${escaped}([^\\d]|$)`).test(originalMessage) ? reference : null;
+}
+
+/**
  * Generate a short, human-readable number such as VF-261130-001.
  * Existing long-format numbers remain unchanged so links and audit history stay valid.
  */
-export async function nextCompactJobNumber(companyId: string, serviceDate: string): Promise<string> {
+export async function nextCompactJobNumber(
+  companyId: string,
+  serviceDate: string,
+  parsedReference?: string | null,
+  originalMessage?: string | null,
+): Promise<string> {
   const fmjMembership = await prisma.companyMembership.findFirst({
     where: {
       companyId,
@@ -39,6 +56,11 @@ export async function nextCompactJobNumber(companyId: string, serviceDate: strin
     select: { id: true },
   });
   if (fmjMembership) {
+    const fromMessage = fmjJobNumberFromMessage(serviceDate, parsedReference, originalMessage);
+    if (fromMessage) {
+      const duplicate = await prisma.job.findFirst({ where: { companyId, jobNumber: fromMessage }, select: { id: true } });
+      if (!duplicate) return fromMessage;
+    }
     const year = serviceDate.slice(2, 4);
     const existing = await prisma.job.findMany({
       where: { companyId, jobNumber: { startsWith: year } },

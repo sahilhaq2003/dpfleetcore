@@ -307,7 +307,7 @@ operationsRouter.post('/jobs', requireAuth, requireTenant, requireAbility('dispa
     const client = await prisma.client.findFirst({ where: { id: body.clientId, companyId } });
     if (!client) throw new AppError(404, 'CLIENT_NOT_FOUND', 'client.notFound');
     const truckType = await resolvedTruckType(companyId, body.assignedVehicleId, body.truckType);
-    const jobNumber = await nextCompactJobNumber(companyId, body.jobDate);
+    const jobNumber = await nextCompactJobNumber(companyId, body.jobDate, body.clientReference, body.originalSms);
     const created = await prisma.$transaction(async (tx) => {
       // A driver chosen at creation = assigned straight away (no separate "Assign" click; truck optional).
       const initialStatus = body.assignedDriverId ? AssignmentStatus.ASSIGNED : AssignmentStatus.SCHEDULED;
