@@ -6,6 +6,8 @@ import { useAuthStore } from '../stores/authStore.ts';
 import { StatusBadge } from '../components/ui/StatusBadge.tsx';
 import { OWNERSHIP_BADGE_CLASS, OWNERSHIP_ROW_CLASS, ownershipTone } from '../features/fleet/fleetHelpers.ts';
 import { useFleetPartners } from '../features/fleet/useFleetPartners.ts';
+import { FleetPartnersManager } from '../features/fleet/FleetPartnersManager.tsx';
+import { partnerKey } from '../shared/fleet/partners.ts';
 import { TruckDocuments, type PendingTruckDocument } from '../features/fleet/TruckDocuments.tsx';
 import { EntityDocuments, uploadEntityDocuments, type PendingDocument } from '../features/documents/EntityDocuments.tsx';
 import { normalizeVin, vinIssues, vinModelYear } from '../shared/fleet/vin.ts';
@@ -39,6 +41,9 @@ export function TrucksPage() {
   const isFr = locale === 'fr-CA';
   /** Track-on-map only for users with the live map (not fleet & maintenance supervisors). */
   const canTrack = useAuthStore((s) => Boolean(s.user?.abilities?.includes('live_map')));
+  /** Company admins can add / rename / remove vehicle partners. */
+  const canManagePartners = useAuthStore((s) => Boolean(s.user?.abilities?.includes('settings')));
+  const [partnersOpen, setPartnersOpen] = useState(false);
   const [items, setItems] = useState<
     Array<{
       id: string;
@@ -418,7 +423,27 @@ export function TrucksPage() {
               {fleetPartners.partners.map((p) => (
                 <span key={p.name} className={`inline-flex rounded-full border px-2 py-0.5 font-semibold ${OWNERSHIP_BADGE_CLASS[p.color]}`}>{p.name}</span>
               ))}
+              {canManagePartners && (
+                <button type="button" onClick={() => setPartnersOpen(true)}
+                  className="ml-auto inline-flex items-center gap-1 rounded-lg border border-[var(--border)] bg-[var(--surface)] px-2.5 py-1 text-[11px] font-semibold text-[var(--text)] hover:bg-[var(--bg)] cursor-pointer">
+                  <Pencil className="h-3 w-3" /> {isFr ? 'Gérer les partenaires' : 'Manage partners'}
+                </button>
+              )}
             </div>
+          )}
+          {fleetPartners.enabled && (
+            <FleetPartnersManager
+              open={partnersOpen}
+              onClose={() => setPartnersOpen(false)}
+              setting={fleetPartners}
+              truckCounts={items.reduce<Record<string, number>>((acc, t) => {
+                if (t.ownershipType === 'PARTNER' && t.businessPartnerName) {
+                  const k = partnerKey(t.businessPartnerName);
+                  acc[k] = (acc[k] ?? 0) + 1;
+                }
+                return acc;
+              }, {})}
+            />
           )}
           {/* Phones & tablets: one card per truck with large touch actions (desktop keeps the table below). */}
           <div className="lg:hidden p-3 space-y-3 dp-stagger">

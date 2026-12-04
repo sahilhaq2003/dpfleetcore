@@ -6,8 +6,8 @@ import { z } from 'zod';
 import { prisma } from '../config/prisma.ts';
 import { truckStep, type TruckAction } from '../domain/status/workflows.ts';
 import { isVinFormatValid, normalizeVin } from '../domain/fleet/vin.ts';
-import { FLEET_PARTNERS_KEY, findPartner, normalizeFleetPartners } from '../domain/fleet/partners.ts';
-import { requireAuth, requirePermission, requireTenant } from '../middleware/auth.ts';
+import { FLEET_PARTNERS_KEY, PARTNER_COLORS, findPartner, normalizeFleetPartners, partnerKey } from '../domain/fleet/partners.ts';
+import { requireAbility, requireAuth, requirePermission, requireTenant } from '../middleware/auth.ts';
 import { AppError } from '../middleware/errorHandler.ts';
 import { writeAudit } from '../services/audit.ts';
 import { sendDriverWelcomeEmail, sendLoginEmailChangedNoticeEmail } from '../services/email.ts';
@@ -484,6 +484,63 @@ async function resolvePartnerName(companyId: string, ownership: 'COMPANY' | 'PAR
 masterDataRouter.get('/fleet/partners', requireAuth, requireTenant, async (req, res, next) => {
   try {
     res.json(await companyFleetPartners(req.tenant!.companyId));
+  } catch (err) {
+    next(err);
+  }
+});
+
+/**
+ * Edit the company's vehicle partners (add / rename / recolour / remove). Only for companies that
+ * already have partners switched on (FMJ) — nothing changes for anyone else. Company admins only.
+ * - Rename: the partner's trucks and partner bills follow the new name.
+ * - Remove: refused while active trucks are still owned by that partner (move them first).
+ * - At least one partner must remain (an empty list would switch partner features off).
+ */
+masterDataRouter.put('/fleet/partners', requireAuth, requireTenant, requireAbility('settings'), async (req, res, next) => {
+  try {
+    const companyId = req.tenant!.companyId;
+    const current = await companyFleetPartners(companyId);
+    if (!current.enabled) throw new AppError(403, 'PARTNERS_DISABLED', 'truck.partnersDisabled');
+    const body = z.object({
+      partners: z.array(z.object({
+        name: z.string().trim().min(1).max(120),
+        color: z.enum(PARTNER_COLORS),
+        /** The partner's name before this edit (absent for a new partner). */
+        previousName: z.string().trim().max(120).nullable().optional(),
+      })).min(1).max(30),
+    }).parse(req.body);
+
+    const keys = body.partners.map((p) => partnerKey(p.name));
+    if (new Set(keys).size !== keys.length) throw new AppError(400, 'PARTNER_DUPLICATE', 'partner.duplicate');
+
+    // Renames (previousName → name) and removals (configured before, not kept now).
+    const renames = body.partners
+      .filter((p) => p.previousName && findPartner(current, p.previousName) && partnerKey(p.previousName) !== partnerKey(p.name))
+      .map((p) => ({ from: findPartner(current, p.previousName)!.name, to: p.name }));
+    const kept = new Set(body.partners.map((p) => partnerKey(p.previousName || p.name)));
+    const removed = current.partners.filter((p) => !kept.has(partnerKey(p.name)));
+    if (removed.length) {
+      const trucks = await prisma.truck.findMany({
+        where: { companyId, active: true, ownershipType: 'PARTNER', businessPartnerName: { in: removed.map((p) => p.name) } },
+        select: { unitNumber: true, businessPartnerName: true },
+      });
+      if (trucks.length) {
+        throw new AppError(409, 'PARTNER_IN_USE', 'partner.inUse', { trucks: trucks.map((t) => `${t.unitNumber} (${t.businessPartnerName})`) });
+      }
+    }
+
+    const value = normalizeFleetPartners({ enabled: true, partners: body.partners.map(({ name, color }) => ({ name, color })) });
+    await prisma.$transaction(async (tx) => {
+      await tx.appSetting.update({ where: { companyId_key: { companyId, key: FLEET_PARTNERS_KEY } }, data: { value: value as object } });
+      for (const r of renames) {
+        await tx.truck.updateMany({ where: { companyId, ownershipType: 'PARTNER', businessPartnerName: r.from }, data: { businessPartnerName: r.to } });
+        await tx.billReceipt.updateMany({ where: { companyId, partnerName: r.from }, data: { partnerName: r.to } });
+        await tx.billReceipt.updateMany({ where: { companyId, supplierName: r.from }, data: { supplierName: r.to } });
+        await tx.billReceipt.updateMany({ where: { companyId, vendor: r.from }, data: { vendor: r.to } });
+      }
+    });
+    await writeAudit({ req, action: 'FLEET_PARTNERS_UPDATED', entityType: 'AppSetting', entityId: FLEET_PARTNERS_KEY, previousValue: current, newValue: { ...value, renames, removed: removed.map((p) => p.name) } });
+    res.json(value);
   } catch (err) {
     next(err);
   }
