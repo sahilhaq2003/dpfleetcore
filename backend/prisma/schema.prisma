@@ -1696,7 +1696,9 @@ model BillReceipt {
   /// Partner work record: the business partner who did the job (fleet partners setting on).
   /// The partner's vehicles and drivers are not registered or tracked in the system.
   partnerName       String?  @db.VarChar(120)
-  amount            Decimal? @db.Decimal(12, 2)
+  /// The original dispatch message for the partner job, stored as pasted.
+  partnerMessage    String?  @db.Text
+  amount           Decimal? @db.Decimal(12, 2)
   quantityValue     Decimal? @db.Decimal(12, 3)
   quantityUnit      String?  @db.VarChar(24)
   litres            Decimal? @db.Decimal(12, 3)

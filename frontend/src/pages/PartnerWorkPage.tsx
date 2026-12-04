@@ -4,9 +4,10 @@
  * a record only names the partner plus the job and billing details. Each record is a job bill,
  * so it also appears in the Job Bills billing spreadsheet and its Excel download.
  */
-import { useEffect, useMemo, useState, type FormEvent } from 'react';
+import { Fragment, useEffect, useMemo, useState, type FormEvent } from 'react';
 import { useNavigate } from 'react-router';
-import { FileSpreadsheet, Handshake, Loader2, Pencil, Plus, Search, Trash2, X } from 'lucide-react';
+import { FileSpreadsheet, Handshake, Loader2, MessageSquare, Pencil, Plus, Search, Trash2, Wand2, X } from 'lucide-react';
+import { parseDispatchMessage } from '../shared/dispatch-message/parse.ts';
 import { apiFetch, ApiClientError } from '../services/api/client.ts';
 import { appConfirm } from '../components/ui/AppDialog';
 import { useAuthStore } from '../stores/authStore.ts';
@@ -40,6 +41,7 @@ interface PartnerBill {
   customerInvoiceNumber: string | null;
   customerInvoiceDate: string | null;
   notes: string | null;
+  partnerMessage: string | null;
   status: string;
 }
 
@@ -54,7 +56,13 @@ const emptyForm = (partner = '') => ({
   partnerName: partner, billDate: today(), customerName: '', workPlace: '', workTime: '', jobNumberRef: '', billNumber: '',
   jobBillMode: 'by_hour', quantityValue: '', rate: '', productComment: '',
   supplierInvoiceNumber: '', supplierInvoiceDate: '', customerInvoiceNumber: '', customerInvoiceDate: '', notes: '',
+  partnerMessage: '',
 });
+
+const localToday = () => {
+  const d = new Date();
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+};
 
 const ACCENTS: CardAccent[] = ['violet', 'rose', 'amber', 'sky', 'teal', 'indigo'];
 
@@ -84,6 +92,48 @@ export function PartnerWorkPage() {
   const [from, setFrom] = useState('');
   const [to, setTo] = useState('');
   const [q, setQ] = useState('');
+  const [clients, setClients] = useState<Array<{ id: string; name: string; aliases?: unknown }>>([]);
+  const [fillNote, setFillNote] = useState('');
+  const [openMessageId, setOpenMessageId] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!accessToken) return;
+    apiFetch<{ items: typeof clients }>('/api/v1/clients', { token: accessToken }).then((r) => setClients(r.items)).catch(() => setClients([]));
+  }, [accessToken]);
+
+  /** Read the pasted dispatch message and fill the job fields that are still empty (nothing typed is overwritten). */
+  function fillFromMessage() {
+    const raw = form.partnerMessage.trim();
+    if (!raw) return;
+    const r = parseDispatchMessage(raw, {
+      today: localToday(),
+      timezone: user?.timeZone || 'America/Toronto',
+      clients: clients.map((c) => ({ id: c.id, name: c.name, aliases: Array.isArray(c.aliases) ? c.aliases.filter((a): a is string => typeof a === 'string') : [] })),
+    });
+    const f = r.fields;
+    const clientName = f.clientId.value ? clients.find((c) => c.id === f.clientId.value)?.name ?? null : r.detectedClientName;
+    const place = f.siteLocation.value
+      ?? ([f.pickupLocation.value, f.dumpLocation.value].filter(Boolean).join(' → ') || null);
+    const filled: string[] = [];
+    const next = { ...form };
+    // A field is filled only if empty (the date also when it is still the default "today").
+    const put = (key: keyof typeof form, value: string | null | undefined, label: string) => {
+      if (!value || (form[key] && !(key === 'billDate' && form.billDate === today()))) return;
+      next[key] = value;
+      filled.push(label);
+    };
+    put('billDate', f.jobDate.value, 'date');
+    put('customerName', clientName, 'client');
+    put('workPlace', place, fr ? 'lieu' : 'place');
+    put('workTime', f.startTime.value, fr ? 'heure' : 'time');
+    put('jobNumberRef', f.clientJobRef.value, fr ? 'no de travail' : 'job no.');
+    put('productComment', f.material.value, fr ? 'produit' : 'product');
+    if (f.billingMethod.value && form.jobBillMode === 'by_hour' && f.billingMethod.value !== 'by_hour') { next.jobBillMode = f.billingMethod.value; filled.push('mode'); }
+    setForm(next);
+    setFillNote(filled.length
+      ? (fr ? `Rempli depuis le message : ${filled.join(', ')}. Vérifiez avant d’enregistrer.` : `Filled from the message: ${filled.join(', ')}. Check before saving.`)
+      : (fr ? 'Rien de nouveau trouvé dans le message (les champs déjà remplis ne sont pas modifiés).' : 'Nothing new found in the message (fields you already filled are kept).'));
+  }
 
   async function load() {
     if (!accessToken) return;
@@ -105,7 +155,7 @@ export function PartnerWorkPage() {
     if (to && d > to) return false;
     const s = q.trim().toLowerCase();
     if (!s) return true;
-    return [b.partnerName, b.customerName, b.workPlace, b.jobNumberRef, b.billNumber, b.productComment, b.notes, b.supplierInvoiceNumber, b.customerInvoiceNumber, d]
+    return [b.partnerName, b.customerName, b.workPlace, b.jobNumberRef, b.billNumber, b.productComment, b.notes, b.supplierInvoiceNumber, b.customerInvoiceNumber, b.partnerMessage, d]
       .some((v) => (v ?? '').toLowerCase().includes(s));
   }).sort((a, b) => b.billDate.localeCompare(a.billDate)), [items, partnerFilter, from, to, q]);
 
@@ -124,6 +174,7 @@ export function PartnerWorkPage() {
   function openNew() {
     setEditId(null);
     setForm(emptyForm(partnerFilter || partners.partners[0]?.name || ''));
+    setFillNote('');
     setError('');
     setFormOpen(true);
   }
@@ -147,7 +198,9 @@ export function PartnerWorkPage() {
       customerInvoiceNumber: b.customerInvoiceNumber ?? '',
       customerInvoiceDate: b.customerInvoiceDate?.slice(0, 10) ?? '',
       notes: b.notes ?? '',
+      partnerMessage: b.partnerMessage ?? '',
     });
+    setFillNote('');
     setError('');
     setFormOpen(true);
   }
@@ -184,6 +237,8 @@ export function PartnerWorkPage() {
       customerInvoiceNumber: t(form.customerInvoiceNumber),
       customerInvoiceDate: form.customerInvoiceDate || null,
       notes: t(form.notes),
+      // Kept exactly as pasted (only surrounding blank space trimmed).
+      partnerMessage: form.partnerMessage.trim() ? form.partnerMessage.replace(/^\s+|\s+$/g, '') : null,
     };
     setSaving(true);
     setError('');
@@ -289,6 +344,27 @@ export function PartnerWorkPage() {
         onClose={() => setFormOpen(false)}
       >
         <form onSubmit={save} className="grid gap-3.5 sm:grid-cols-4">
+          <div className="sm:col-span-4 rounded-xl border border-blue-200 bg-blue-50/60 dark:border-blue-900/50 dark:bg-blue-950/20 p-3 space-y-2">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <label htmlFor="partner-message" className="text-xs font-bold text-blue-900 dark:text-blue-200 flex items-center gap-1.5">
+                <MessageSquare className="h-3.5 w-3.5" /> {fr ? 'Message de répartition du partenaire' : 'Partner dispatch message'}
+              </label>
+              <button type="button" onClick={fillFromMessage} disabled={!form.partnerMessage.trim()} className={`${secondaryBtn} !py-1.5 disabled:opacity-50`}>
+                <Wand2 className="h-3.5 w-3.5" /> {fr ? 'Remplir depuis le message' : 'Fill from message'}
+              </button>
+            </div>
+            <textarea
+              id="partner-message"
+              rows={4}
+              value={form.partnerMessage}
+              onChange={(e) => { setForm((f) => ({ ...f, partnerMessage: e.target.value })); setFillNote(''); }}
+              placeholder={fr ? 'Collez ici le message envoyé au partenaire ou reçu (SMS, WhatsApp, courriel)…' : 'Paste the message sent to or received from the partner (SMS, WhatsApp, email)…'}
+              className={`${fieldInput} font-mono text-[12px] leading-relaxed`}
+            />
+            <p className="text-[11px] text-[var(--text-muted)]">
+              {fillNote || (fr ? 'Le message est conservé tel quel avec l’enregistrement.' : 'The message is saved exactly as pasted with the record.')}
+            </p>
+          </div>
           <div>
             <label className={fieldLabel}>{fr ? 'Partenaire *' : 'Partner *'}</label>
             <select required className={fieldSelect} value={form.partnerName} onChange={set('partnerName')}>
@@ -372,7 +448,8 @@ export function PartnerWorkPage() {
               </thead>
               <tbody className="divide-y divide-[var(--border)]">
                 {filtered.map((b) => (
-                  <tr key={b.id} className="hover:bg-[var(--bg)]/40">
+                  <Fragment key={b.id}>
+                  <tr className="hover:bg-[var(--bg)]/40">
                     <td className="p-3 font-mono whitespace-nowrap">{b.billDate.slice(0, 10)}</td>
                     <td className="p-3"><span className={`rounded-md border px-1.5 py-0.5 text-[11px] font-bold ${OWNERSHIP_BADGE_CLASS[partnerTone(b.partnerName)]}`}>{b.partnerName}</span></td>
                     <td className="p-3">{b.customerName ?? '—'}</td>
@@ -382,10 +459,32 @@ export function PartnerWorkPage() {
                     <td className="p-3 text-right tabular-nums">{b.rate ? formatMoney(b.rate, currency) : '—'}</td>
                     <td className="p-3 text-right tabular-nums font-semibold">{formatMoney(totalOf(b).toFixed(2), currency)}</td>
                     <td className="p-3 text-right whitespace-nowrap">
+                      {b.partnerMessage && (
+                        <button
+                          type="button"
+                          onClick={() => setOpenMessageId((id) => (id === b.id ? null : b.id))}
+                          aria-expanded={openMessageId === b.id}
+                          title={fr ? 'Voir le message de répartition' : 'Show dispatch message'}
+                          className={`rounded p-1 cursor-pointer ${openMessageId === b.id ? 'bg-blue-100 text-blue-700 dark:bg-blue-900/40 dark:text-blue-200' : 'text-blue-600 hover:bg-[var(--bg)]'}`}
+                        >
+                          <MessageSquare className="h-3.5 w-3.5" />
+                        </button>
+                      )}
                       <button type="button" onClick={() => openEdit(b)} title={fr ? 'Modifier' : 'Edit'} className="rounded p-1 text-[var(--text-muted)] hover:bg-[var(--bg)] hover:text-[var(--text)] cursor-pointer"><Pencil className="h-3.5 w-3.5" /></button>
                       <button type="button" onClick={() => void remove(b)} title={fr ? 'Supprimer' : 'Delete'} className="rounded p-1 text-red-600 hover:bg-red-50 dark:hover:bg-red-950/30 cursor-pointer"><Trash2 className="h-3.5 w-3.5" /></button>
                     </td>
                   </tr>
+                  {openMessageId === b.id && b.partnerMessage && (
+                    <tr className="bg-blue-50/50 dark:bg-blue-950/20">
+                      <td colSpan={9} className="px-3 pb-3 pt-1">
+                        <div className="text-[11px] font-bold text-blue-900 dark:text-blue-200 mb-1 flex items-center gap-1.5">
+                          <MessageSquare className="h-3.5 w-3.5" /> {fr ? 'Message de répartition' : 'Dispatch message'}
+                        </div>
+                        <pre className="max-h-56 overflow-y-auto whitespace-pre-wrap break-words rounded-lg border border-blue-100 dark:border-blue-900/50 bg-[var(--surface)] p-2.5 font-sans text-[12px] leading-relaxed text-[var(--text)]">{b.partnerMessage}</pre>
+                      </td>
+                    </tr>
+                  )}
+                  </Fragment>
                 ))}
                 {filtered.length === 0 && (
                   <tr>

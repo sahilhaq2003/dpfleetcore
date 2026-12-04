@@ -1089,6 +1089,8 @@ const billInput = z.object({
   litres: z.string().regex(/^\d{1,9}(?:\.\d{1,3})?$/).nullable().optional(), cardType: z.string().max(32).nullable().optional(),
   cardNumber: z.string().max(64).nullable().optional(), paidBridge: z.boolean().default(false), notes: z.string().max(10000).nullable().optional(),
   partnerName: z.string().trim().max(120).nullable().optional(),
+  /** Partner work: the dispatch message as pasted (kept verbatim). */
+  partnerMessage: z.string().max(10000).nullable().optional(),
   originalName: z.string().max(255).nullable().optional(), filePath: z.string().max(500).nullable().optional(),
   mimeType: z.enum(['image/jpeg', 'image/png', 'image/webp', 'application/pdf']).nullable().optional(), fileSize: z.number().int().max(12 * 1024 * 1024).nullable().optional(),
 });
@@ -1929,7 +1931,7 @@ operationsRouter.get('/bills/export.xlsx', requireAuth, requireTenant, requireAb
         ? { billDate: { ...(query.from ? { gte: new Date(`${query.from}T00:00:00.000Z`) } : {}), ...(query.to ? { lte: new Date(`${query.to}T00:00:00.000Z`) } : {}) } }
         : {}),
       ...(query.q
-        ? { OR: ['vendor', 'billNumber', 'supplierName', 'customerName', 'workPlace', 'jobNumberRef', 'productComment', 'supplierInvoiceNumber', 'customerInvoiceNumber', 'notes', 'partnerName']
+        ? { OR: ['vendor', 'billNumber', 'supplierName', 'customerName', 'workPlace', 'jobNumberRef', 'productComment', 'supplierInvoiceNumber', 'customerInvoiceNumber', 'notes', 'partnerName', 'partnerMessage']
             .map((field) => ({ [field]: { contains: query.q } })) }
         : {}),
     };
