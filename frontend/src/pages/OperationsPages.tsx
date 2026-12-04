@@ -15,7 +15,7 @@ import { loadGoogleMaps } from '../utils/googleMaps.ts';
 import { mapViewForCountry, useCompanyRegion } from '../features/settings/companyRegion.ts';
 import { RegionSettingsCard } from '../features/settings/RegionSettingsCard.tsx';
 import { SampleDataCard } from '../features/settings/SampleDataCard.tsx';
-import { JobBillsSheetTable } from '../features/bills/JobBillsSheetTable.tsx';
+import { JobBillsSheetTable, type JobBillPatch } from '../features/bills/JobBillsSheetTable.tsx';
 import { JobBillTaxSettingsDialog, type JobBillTaxState } from '../features/bills/JobBillTaxSettingsDialog.tsx';
 import { parseFuelCardHint } from '../features/fleet/fleetHelpers.ts';
 import { useFleetPartners } from '../features/fleet/useFleetPartners.ts';
@@ -462,6 +462,23 @@ export function BillsPage({ category }: { category: 'job' | 'gas' | 'other' }) {
   const autoTag = (key: string) => isAuto(key)
     ? <span className="ml-1 rounded bg-emerald-100 px-1 py-px text-[9px] font-semibold uppercase tracking-wide text-emerald-800 dark:bg-emerald-900/50 dark:text-emerald-200" title={fr ? 'Rempli automatiquement — modifiable' : 'Filled automatically — you can change it'}>auto</span>
     : null;
+
+  /** Save one edited spreadsheet cell; the row updates in place (keeps filters, search and scroll). */
+  async function updateBillCell(billId: string, patch: JobBillPatch) {
+    if (!accessToken) throw new Error(fr ? 'Session expirée' : 'Session expired');
+    try {
+      const updated = await apiFetch<Partial<BillItem>>(`/api/v1/bills/${billId}`, {
+        method: 'PATCH',
+        token: accessToken,
+        body: JSON.stringify(patch),
+      });
+      setItems((prev) => prev.map((b) => (b.id === billId
+        ? { ...b, ...updated, driver: b.driver, job: b.job, vehicle: b.vehicle, wasEdited: true }
+        : b)));
+    } catch (x) {
+      throw new Error(x instanceof ApiClientError ? `${x.code}: ${x.messageKey}` : (fr ? 'Non enregistré' : 'Not saved'));
+    }
+  }
 
   /** Download the .xlsx with exactly the filters shown on screen (server-side, not capped at the 500 rows listed). */
   async function downloadSpreadsheet() {
@@ -934,6 +951,7 @@ export function BillsPage({ category }: { category: 'job' | 'gas' | 'other' }) {
           currency={currency}
           onViewDocument={(billId) => { const bill = filtered.find((b) => b.id === billId); if (bill) void viewReceipt(bill); }}
           taxes={taxes}
+          onUpdateBill={updateBillCell}
         />
       ) : (
       <div className="rounded-2xl border border-[var(--border)] bg-[var(--surface)] overflow-hidden shadow-2xs">
