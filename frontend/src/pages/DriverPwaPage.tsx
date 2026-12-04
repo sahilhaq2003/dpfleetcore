@@ -35,6 +35,7 @@ import {
   PlayCircle,
   MessageSquare,
   Package,
+  Lock,
 } from 'lucide-react';
 import { apiFetch, ApiClientError } from '../services/api/client.ts';
 import { useLiveRefresh } from '../hooks/useLiveRefresh.ts';
@@ -670,6 +671,28 @@ export function DriverPwaPage({ standalone = false }: { standalone?: boolean }) 
     setTimeout(() => setToast((cur) => (cur === msg ? null : cur)), 3500);
   }
 
+  /** Google Maps opens only after the driver taps "Start driving" (job is en route or later). */
+  async function promptStartDriveForMaps(job: DriverJob) {
+    if (job.nextDriverStatus === 'en_route') {
+      const ok = await appConfirm({
+        title: isFr ? 'Commencez le trajet d’abord' : 'Start the drive first',
+        message: isFr
+          ? 'Appuyez sur « Commencer à conduire » avant d’ouvrir Google Maps. Votre temps de trajet commencera et le répartiteur verra que vous êtes en route.'
+          : 'Tap "Start Driving" before opening Google Maps. Your travel time will start and dispatch will see that you are on the way.',
+        tone: 'primary',
+        confirmLabel: isFr ? 'Commencer à conduire' : 'Start driving',
+        cancelLabel: isFr ? 'Pas encore' : 'Not yet',
+      });
+      if (ok) await advanceJob(job, true);
+      return;
+    }
+    showToast(
+      isFr
+        ? 'Acceptez le travail puis commencez le trajet pour ouvrir Google Maps.'
+        : 'Accept the job, then start the drive to open Google Maps.',
+    );
+  }
+
   async function loadAll(silent = false) {
     if (!accessToken) return;
     if (!silent) setLoading(true);
@@ -697,9 +720,9 @@ export function DriverPwaPage({ standalone = false }: { standalone?: boolean }) 
 
   useLiveRefresh(() => loadAll(true), 10_000, Boolean(accessToken));
 
-  async function advanceJob(job: DriverJob) {
+  async function advanceJob(job: DriverJob, alreadyConfirmed = false) {
     if (!accessToken || !job.nextDriverStatus) return;
-    if (job.nextDriverStatus === 'en_route') {
+    if (job.nextDriverStatus === 'en_route' && !alreadyConfirmed) {
       const jobName = job.title ?? job.clientNameSnapshot ?? job.jobNumber;
       const startsAt = `${job.serviceDate.slice(0, 10)}${job.startTime ? ` · ${job.startTime}` : ''}`;
       const ok = await appConfirm({
@@ -1287,6 +1310,7 @@ export function DriverPwaPage({ standalone = false }: { standalone?: boolean }) 
                 const stepIdx = simpleStepIndex(job.status);
                 const canBill = ['accepted', 'en_route', 'arrived', 'working', 'on_break', 'completed'].includes(job.status);
                 const mapsAppUrl = buildGoogleMapsDirectionsUrl(job.location, job.googleMapsUrl, job.navigationUrl);
+                const mapsLocked = !['en_route', 'arrived', 'working', 'on_break', 'completed', 'approved', 'closed'].includes(job.status);
                 return (
                   <div
                     key={job.id}
@@ -1346,6 +1370,8 @@ export function DriverPwaPage({ standalone = false }: { standalone?: boolean }) 
                           googleMapsUrl={job.googleMapsUrl}
                           navigationUrl={job.navigationUrl}
                           isFr={isFr}
+                          locked={mapsLocked}
+                          onLockedClick={() => void promptStartDriveForMaps(job)}
                         />
                         {job.location && (
                           <div className="flex items-start gap-2 text-xs text-zinc-700">
@@ -1354,7 +1380,17 @@ export function DriverPwaPage({ standalone = false }: { standalone?: boolean }) 
                           </div>
                         )}
                         <div className={`grid gap-2 ${mapsAppUrl && canBill ? 'grid-cols-2' : 'grid-cols-1'}`}>
-                          {mapsAppUrl && (
+                          {mapsAppUrl && mapsLocked && (
+                            <button
+                              type="button"
+                              onClick={() => void promptStartDriveForMaps(job)}
+                              className="py-2.5 px-3 rounded-xl bg-zinc-200 text-zinc-600 text-xs font-bold flex items-center justify-center gap-1.5 cursor-pointer active:scale-[0.98]"
+                            >
+                              <Lock className="h-3.5 w-3.5" />
+                              <span>{isFr ? 'Google Maps' : 'Open Google Maps'}</span>
+                            </button>
+                          )}
+                          {mapsAppUrl && !mapsLocked && (
                             <a
                               href={mapsAppUrl}
                               target="_blank"
