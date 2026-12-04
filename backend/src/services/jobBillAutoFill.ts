@@ -120,6 +120,40 @@ export async function syncJobBillOnCompletion(companyId: string, jobId: string, 
   return { created: false, filled };
 }
 
+/**
+ * The driver (or dispatch) undid "completed": the job's existing billing row stays the same record —
+ * no new row. The worked hours that auto-fill wrote are cleared (the job's hours were reset); when
+ * the job is completed again the same row is refilled with the new hours. Values a person typed are kept.
+ */
+export async function syncJobBillOnReopen(companyId: string, jobId: string, userId: string): Promise<{ updated: number }> {
+  const bills = await prisma.billReceipt.findMany({ where: { companyId, jobId, receiptCategory: 'job' } });
+  let updated = 0;
+  for (const bill of bills) {
+    const lastAutoLog = await prisma.billAuditLog.findFirst({
+      where: { billReceiptId: bill.id, action: { in: AUTO_ACTIONS } },
+      orderBy: { createdAt: 'desc' },
+      select: { newValues: true },
+    });
+    const lastAuto = (lastAutoLog?.newValues ?? {}) as Record<string, string | null>;
+    const current = currentOf(bill);
+    // Only the hours depend on completing the job; clear them if they're still the auto-filled value.
+    if (!lastAuto.quantityValue || current.quantityValue !== lastAuto.quantityValue) continue;
+    await prisma.$transaction([
+      prisma.billReceipt.update({ where: { id: bill.id }, data: { quantityValue: null } }),
+      prisma.billAuditLog.create({
+        data: {
+          id: ulid(), billReceiptId: bill.id, userId, action: 'auto_filled',
+          oldValues: current as Prisma.InputJsonValue,
+          newValues: { ...lastAuto, quantityValue: null } as Prisma.InputJsonValue,
+          reason: 'Job completion undone — hours cleared until the job is completed again',
+        },
+      }),
+    ]);
+    updated++;
+  }
+  return { updated };
+}
+
 /** "Fill from dispatch": fill the missing details of job bills linked to a job (optionally only some). */
 export async function fillJobBillsFromDispatch(
   companyId: string,

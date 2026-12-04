@@ -35,10 +35,11 @@ export function transitionJob(from: JobStatus, to: JobStatus, actor: JobActor, o
       : { ok: false, code: 'OVERRIDE_REASON_REQUIRED', nextAllowed: NORMAL_TRANSITIONS[from] };
     return { ok: false, code: 'INVALID_TRANSITION', nextAllowed: NORMAL_TRANSITIONS[from] };
   }
+  // Undo of "completed": the driver (for 30 minutes, checked by the route) or the office at any time.
+  if (from === 'completed' && to === 'working' && actor !== 'staff') return { ok: true, override: false };
   const isDriverStep =
     DRIVER_ONLY_FROM.includes(from) ||
-    (from === 'assigned' && (to === 'accepted' || to === 'en_route')) ||
-    (from === 'completed' && to === 'working');
+    (from === 'assigned' && (to === 'accepted' || to === 'en_route'));
   const allowedActor = isDriverStep
     ? actor === 'driver'
     : MANAGEMENT_FROM.includes(from)

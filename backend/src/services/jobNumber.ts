@@ -58,12 +58,12 @@ export async function nextCompactJobNumber(
   if (fmjMembership) {
     const fromMessage = fmjJobNumberFromMessage(serviceDate, parsedReference, originalMessage);
     if (fromMessage) {
-      const duplicate = await prisma.job.findFirst({ where: { companyId, jobNumber: fromMessage }, select: { id: true } });
+      const duplicate = await prisma.job.findFirst({ where: { companyId, jobNumber: fromMessage, deletedAt: undefined }, select: { id: true } });
       if (!duplicate) return fromMessage;
     }
     const year = serviceDate.slice(2, 4);
     const existing = await prisma.job.findMany({
-      where: { companyId, jobNumber: { startsWith: year } },
+      where: { companyId, jobNumber: { startsWith: year }, deletedAt: undefined }, // recycle-bin jobs keep their numbers
       select: { jobNumber: true },
       take: 2000,
     });
@@ -72,7 +72,7 @@ export async function nextCompactJobNumber(
 
   const prefix = compactJobNumberPrefix(serviceDate);
   const existing = await prisma.job.findMany({
-    where: { companyId, jobNumber: { startsWith: prefix } },
+    where: { companyId, jobNumber: { startsWith: prefix }, deletedAt: undefined }, // recycle-bin jobs keep their numbers
     select: { jobNumber: true },
     take: 2000,
   });

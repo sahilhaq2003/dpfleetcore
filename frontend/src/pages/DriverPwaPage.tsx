@@ -97,6 +97,10 @@ interface DriverJob {
   status: string;
   nextDriverStatus: string | null;
   prevDriverStatus?: string | null;
+  /** Completed job: minutes left for the driver to undo (server time); null when not applicable. */
+  driverUndoMinutesLeft?: number | null;
+  /** Completed more than 30 minutes ago: only the office can undo now. */
+  driverUndoExpired?: boolean;
   location: string | null;
   googleMapsUrl?: string | null;
   navigationUrl?: string;
@@ -810,6 +814,11 @@ export function DriverPwaPage({ standalone = false }: { standalone?: boolean }) 
       showToast(`${job.jobNumber} ← ${label}`);
       await loadAll();
     } catch (err) {
+      if (err instanceof ApiClientError && err.code === 'UNDO_WINDOW_EXPIRED') {
+        setError(isFr ? 'Les 30 minutes pour annuler sont écoulées. Contactez le bureau pour revenir en arrière.' : 'The 30 minutes to undo have passed. Contact the office to go back.');
+        await loadAll();
+        return;
+      }
       setError(err instanceof ApiClientError ? `${err.code}: ${err.messageKey}` : 'Step back failed');
     }
   }
@@ -1496,8 +1505,18 @@ export function DriverPwaPage({ standalone = false }: { standalone?: boolean }) 
                             <Undo2 className="h-3.5 w-3.5" />
                             <span>
                               {isFr ? `Annuler · Revenir à « ${prevLabel(job.prevDriverStatus)} »` : `Undo · Go Back to ${prevLabel(job.prevDriverStatus)}`}
+                              {job.status === 'completed' && job.driverUndoMinutesLeft
+                                ? (isFr ? ` (encore ${job.driverUndoMinutesLeft} min)` : ` (${job.driverUndoMinutesLeft} min left)`)
+                                : ''}
                             </span>
                           </button>
+                        )}
+                        {job.status === 'completed' && job.driverUndoExpired && (
+                          <p className="w-full rounded-xl border border-amber-200 bg-amber-50 px-3 py-2 text-[11px] font-medium text-amber-800 text-center">
+                            {isFr
+                              ? 'Annulation possible pendant 30 minutes seulement. Contactez le bureau pour revenir en arrière.'
+                              : 'Undo is only possible for 30 minutes. Contact the office to go back.'}
+                          </p>
                         )}
                       </div>
                     )}

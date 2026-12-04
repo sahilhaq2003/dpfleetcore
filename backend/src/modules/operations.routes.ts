@@ -23,7 +23,7 @@ import { weekStartFor } from '../domain/timesheet/weekly.ts';
 import { jobBillColumnsFor, jobBillRowWithTaxes, normalizeJobBillTaxes, type JobBillTaxSettings } from '../domain/export/jobBillsSheet.ts';
 import { parseDispatchMessage } from '../domain/dispatch-message/parse.ts';
 import { FLEET_PARTNERS_KEY, findPartner, normalizeFleetPartners } from '../domain/fleet/partners.ts';
-import { autoBillToMerge, fillJobBillsFromDispatch, syncJobBillOnCompletion } from '../services/jobBillAutoFill.ts';
+import { autoBillToMerge, fillJobBillsFromDispatch, syncJobBillOnCompletion, syncJobBillOnReopen } from '../services/jobBillAutoFill.ts';
 import { nextCompactJobNumber } from '../services/jobNumber.ts';
 import { libreTranslateClient, myMemoryClient, translateParsedMessage } from '../services/translation.ts';
 import { env } from '../config/env.ts';
@@ -68,6 +68,8 @@ function formatCsv(headers: readonly string[], rows: ReadonlyArray<ReadonlyArray
 }
 
 const id = z.string().min(1).max(64);
+/** How long a driver may undo "completed" (afterwards only an admin / dispatcher can). */
+const DRIVER_UNDO_WINDOW_MS = 30 * 60_000;
 const dateOnly = z.string().regex(/^\d{4}-\d{2}-\d{2}$/);
 const timeOnly = z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/);
 const JOB_STATUS_DB: Readonly<Record<JobStatus, AssignmentStatus>> = {
@@ -258,11 +260,16 @@ operationsRouter.get('/jobs', requireAuth, requireTenant, async (req, res, next)
     res.json({
       items: items.map((job) => {
         const pubStatus = toPublicJobStatus(job.status);
+        // Drivers may undo "completed" for 30 minutes (server clock); afterwards only the office can.
+        const undoLeftMs = pubStatus === 'completed' && job.completedAt ? DRIVER_UNDO_WINDOW_MS - (Date.now() - job.completedAt.getTime()) : null;
+        const driverUndoExpired = role === 'driver' && undoLeftMs !== null && undoLeftMs <= 0;
         return {
           ...job,
           status: pubStatus,
           nextDriverStatus: driverNextStatus(pubStatus),
-          prevDriverStatus: driverPrevStatus(pubStatus),
+          prevDriverStatus: driverUndoExpired ? null : driverPrevStatus(pubStatus),
+          driverUndoMinutesLeft: undoLeftMs !== null && undoLeftMs > 0 ? Math.ceil(undoLeftMs / 60_000) : null,
+          driverUndoExpired,
           assignedDriver: job.assignedDriverId ? (driverMap.get(job.assignedDriverId) ?? null) : null,
           assignedVehicle: job.assignedVehicleId ? (truckMap.get(job.assignedVehicleId) ?? null) : null,
           navigationUrl: mapsNavigationUrl(job.location ?? '', job.googleMapsUrl),
@@ -555,6 +562,13 @@ operationsRouter.post('/jobs/:id/status', requireAuth, requireTenant, async (req
     }
     const actor = actorFor(req.principal!.veloceRole, from);
     if (actor === 'driver' && current.assignedDriverId !== req.principal!.driverId) throw new AppError(403, 'JOB_NOT_ASSIGNED', 'job.notAssigned');
+    // A driver can undo "completed" only within 30 minutes; after that only an admin / dispatcher can.
+    if (req.principal!.veloceRole === 'driver' && from === 'completed' && body.status !== 'completed') {
+      const completedAt = current.completedAt?.getTime() ?? 0;
+      if (Date.now() - completedAt > DRIVER_UNDO_WINDOW_MS) {
+        throw new AppError(409, 'UNDO_WINDOW_EXPIRED', 'job.undoWindowExpired', { minutes: DRIVER_UNDO_WINDOW_MS / 60_000 });
+      }
+    }
     const result = transitionJob(from, body.status, actor, body.overrideReason);
     if (!result.ok) throw new AppError(409, result.code, 'job.invalidTransition', { nextAllowed: result.nextAllowed, driverNextStatus: actor === 'driver' ? driverNextStatus(from) : null });
     const now = new Date();
@@ -660,9 +674,13 @@ operationsRouter.post('/jobs/:id/status', requireAuth, requireTenant, async (req
       });
     }
     // Completed: create / fill the job's billing row from the dispatch details (never blocks the status change).
+    // Undo of "completed" (driver Undo, or dispatch reopening): the same billing row is updated, never duplicated.
+    const reopened = from === 'completed' && body.status !== 'completed' && !['approved', 'closed', 'cancelled'].includes(body.status);
     const billSync = body.status === 'completed'
       ? await syncJobBillOnCompletion(req.tenant!.companyId, jobId, req.principal!.userId).catch((e) => { req.log?.warn?.({ err: e }, 'job bill auto-fill failed'); return null; })
-      : null;
+      : reopened
+        ? await syncJobBillOnReopen(req.tenant!.companyId, jobId, req.principal!.userId).catch((e) => { req.log?.warn?.({ err: e }, 'job bill reopen sync failed'); return null; })
+        : null;
     res.json({ ...updated, status: body.status, nextStatus: driverNextStatus(body.status), prevStatus: driverPrevStatus(body.status), billSync });
   } catch (error) { next(error); }
 });

@@ -533,6 +533,15 @@ export function DispatchPage() {
 
   async function transitionStatus(job: JobItem, status: string, note?: string, override?: string) {
     if (!accessToken) return;
+    if (job.status === 'completed' && status === 'working' && !(await appConfirm({
+      title: isFr ? `Rouvrir ${job.jobNumber} ?` : `Reopen ${job.jobNumber}?`,
+      message: isFr
+        ? 'Le travail revient « en cours ». La ligne de facturation de ce travail est mise à jour (pas de nouvelle ligne).'
+        : 'The job goes back to "working". Its billing spreadsheet row is updated (no new row is added).',
+      tone: 'warning',
+      confirmLabel: isFr ? 'Rouvrir' : 'Reopen',
+      cancelLabel: isFr ? 'Annuler' : 'Cancel',
+    }))) return;
     setError(null);
     try {
       await apiFetch(`/api/v1/jobs/${job.id}/status`, {
@@ -849,6 +858,8 @@ export function DispatchPage() {
     if (['requested', 'scheduled', 'assigned'].includes(job.status)) {
       out.push({ label: isFr ? 'Annuler' : 'Cancel', to: 'cancelled', tone: 'danger' });
     }
+    // Drivers can undo "completed" for 30 minutes; after that the office reopens it here.
+    if (job.status === 'completed') out.push({ label: isFr ? 'Rouvrir (en cours)' : 'Reopen (back to working)', to: 'working' });
     return out;
   }
 
