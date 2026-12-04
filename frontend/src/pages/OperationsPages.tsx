@@ -947,6 +947,24 @@ export function BillsPage({ category }: { category: 'job' | 'gas' | 'other' }) {
                 </span>
               </button>
             )}
+            <button
+              type="button"
+              disabled={downloading}
+              onClick={async () => {
+                if (!accessToken) return;
+                try {
+                  const r = await apiFetch<{ checked: number; filled: number; linked: number }>('/api/v1/bills/fill-from-dispatch', { method: 'POST', token: accessToken, body: '{}' });
+                  setError(fr ? `Rempli depuis la répartition : ${r.filled} facture(s) complétée(s), ${r.linked} reliée(s) à un travail.` : `Filled from dispatch: ${r.filled} bill(s) completed, ${r.linked} linked to a job.`);
+                  await load();
+                } catch (x) {
+                  setError(x instanceof ApiClientError ? `${x.code}: ${x.messageKey}` : 'Failed');
+                }
+              }}
+              className={secondaryBtn}
+              title={fr ? 'Relier les factures à leur travail et compléter les champs vides depuis la répartition' : 'Link bills to their job and fill empty fields from dispatch'}
+            >
+              {fr ? 'Remplir depuis la répartition' : 'Fill from dispatch'}
+            </button>
             <button type="button" onClick={() => void downloadSpreadsheet()} disabled={downloading} className={primaryBtn}>
               {downloading ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Download className="h-3.5 w-3.5" />} {fr ? 'Télécharger Excel' : 'Download Excel'}
             </button>

@@ -23,6 +23,7 @@ import { weekStartFor } from '../domain/timesheet/weekly.ts';
 import { jobBillColumnsFor, jobBillRowWithTaxes, normalizeJobBillTaxes, type JobBillTaxSettings } from '../domain/export/jobBillsSheet.ts';
 import { parseDispatchMessage } from '../domain/dispatch-message/parse.ts';
 import { FLEET_PARTNERS_KEY, findPartner, normalizeFleetPartners } from '../domain/fleet/partners.ts';
+import { autoBillToMerge, fillJobBillsFromDispatch, syncJobBillOnCompletion } from '../services/jobBillAutoFill.ts';
 import { libreTranslateClient, myMemoryClient, translateParsedMessage } from '../services/translation.ts';
 import { env } from '../config/env.ts';
 
@@ -637,7 +638,11 @@ operationsRouter.post('/jobs/:id/status', requireAuth, requireTenant, async (req
         category: 'dispatch',
       });
     }
-    res.json({ ...updated, status: body.status, nextStatus: driverNextStatus(body.status), prevStatus: driverPrevStatus(body.status) });
+    // Completed: create / fill the job's billing row from the dispatch details (never blocks the status change).
+    const billSync = body.status === 'completed'
+      ? await syncJobBillOnCompletion(req.tenant!.companyId, jobId, req.principal!.userId).catch((e) => { req.log?.warn?.({ err: e }, 'job bill auto-fill failed'); return null; })
+      : null;
+    res.json({ ...updated, status: body.status, nextStatus: driverNextStatus(body.status), prevStatus: driverPrevStatus(body.status), billSync });
   } catch (error) { next(error); }
 });
 
@@ -1176,6 +1181,34 @@ operationsRouter.post('/bills', requireAuth, requireTenant, async (req, res, nex
       if (coveringWeek && financialPeriodLocked(coveringWeek.status.toLowerCase() as WeeklyTimesheetStatus)) throw new AppError(409, 'FINANCIAL_PERIOD_LOCKED', 'bill.financialPeriodLocked');
     } else if (!req.principal!.abilities.has('dispatch')) throw new AppError(403, 'FORBIDDEN', 'auth.forbidden');
     const partner = await resolveBillPartner(req, body);
+    // The job's bill was already created from dispatch when the job was completed: merge into it
+    // (fields the person filled in win) instead of adding a duplicate row to the billing spreadsheet.
+    if (body.receiptCategory === 'job' && body.jobId && !partner.partnerName) {
+      const mergeId = await autoBillToMerge(req.tenant!.companyId, body.jobId);
+      if (mergeId) {
+        const given = Object.fromEntries(Object.entries(body).filter(([, v]) => v !== null && v !== undefined && v !== '' && v !== false));
+        const day = (v: unknown) => (typeof v === 'string' && v ? new Date(`${v}T00:00:00.000Z`) : undefined);
+        const merged = await prisma.$transaction(async (tx) => {
+          const before = await tx.billReceipt.findUniqueOrThrow({ where: { id: mergeId } });
+          const bill = await tx.billReceipt.update({
+            where: { id: mergeId },
+            data: {
+              ...given,
+              ...(given.billDate ? { billDate: day(given.billDate) } : {}),
+              ...(given.entryDate ? { entryDate: day(given.entryDate) } : {}),
+              ...(given.supplierInvoiceDate ? { supplierInvoiceDate: day(given.supplierInvoiceDate) } : {}),
+              ...(given.customerInvoiceDate ? { customerInvoiceDate: day(given.customerInvoiceDate) } : {}),
+              ...(driverId ? { driverId } : {}),
+              status: 'submitted',
+            } as Prisma.BillReceiptUncheckedUpdateInput,
+          });
+          await tx.billAuditLog.create({ data: { id: ulid(), billReceiptId: bill.id, userId: req.principal!.userId, action: 'updated', oldValues: before as unknown as Prisma.InputJsonValue, newValues: bill as unknown as Prisma.InputJsonValue, reason: 'Merged into the bill created from dispatch' } });
+          return bill;
+        });
+        res.status(201).json({ ...merged, mergedIntoDispatchBill: true });
+        return;
+      }
+    }
     const created = await prisma.$transaction(async (tx) => {
       const bill = await tx.billReceipt.create({
         data: {
@@ -1198,6 +1231,20 @@ operationsRouter.post('/bills', requireAuth, requireTenant, async (req, res, nex
       return bill;
     });
     res.status(201).json(created);
+  } catch (error) { next(error); }
+});
+
+/**
+ * "Fill from dispatch" (Job Bills): connect job bills to their dispatch job (by job number when not
+ * linked yet) and fill their missing details from it. Only empty / still-auto fields are written.
+ */
+operationsRouter.post('/bills/fill-from-dispatch', requireAuth, requireTenant, requireAbility('dispatch'), async (req, res, next) => {
+  try {
+    if (req.principal!.veloceRole === 'driver') throw new AppError(403, 'FORBIDDEN', 'auth.forbidden');
+    const body = z.object({ billIds: z.array(id).max(2000).optional() }).parse(req.body ?? {});
+    const result = await fillJobBillsFromDispatch(req.tenant!.companyId, req.principal!.userId, body.billIds);
+    await writeAudit({ req, action: 'BILLS_FILLED_FROM_DISPATCH', entityType: 'BillReceipt', newValue: result });
+    res.json(result);
   } catch (error) { next(error); }
 });
 
