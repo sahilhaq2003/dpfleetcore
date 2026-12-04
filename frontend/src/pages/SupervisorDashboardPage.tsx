@@ -14,6 +14,7 @@ import { useLiveRefresh } from '../hooks/useLiveRefresh.ts';
 import { useAuthStore } from '../stores/authStore.ts';
 import { formatMoney } from '../utils/currency.ts';
 import { CARD_ACCENT, type CardAccent } from '../components/ui/WorkspacePrimitives.tsx';
+import { InstallMobileAppBanner } from '../components/ui/InstallMobileApp.tsx';
 import { ChartCard, DataTable, ShareDonut, STATUS, useChartTheme, type ShareSlice } from '../features/dashboard/TrendCharts.tsx';
 
 interface FleetDashboard {
@@ -167,6 +168,8 @@ export function SupervisorDashboardPage() {
           </button>
         </div>
       </div>
+
+      <InstallMobileAppBanner />
 
       {/* KPI tiles */}
       <div className="grid grid-cols-2 md:grid-cols-3 xl:grid-cols-6 gap-3">

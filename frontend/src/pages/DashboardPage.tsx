@@ -17,6 +17,7 @@ import { useAuthStore } from '../stores/authStore.ts';
 import { formatMoney } from '../utils/currency.ts';
 import { StatusBadge } from '../components/ui/StatusBadge.tsx';
 import { CARD_ACCENT, type CardAccent } from '../components/ui/WorkspacePrimitives.tsx';
+import { InstallMobileAppBanner } from '../components/ui/InstallMobileApp.tsx';
 import { kpiDelta, type Delta } from '../features/dashboard/kpi.ts';
 import {
   ChartCard, DataTable, DriverHoursBars, EmptyChart, JobsLineChart, MoneyLineChart, ShareDonut, STATUS, Swatch, shortDate, useChartTheme,
@@ -258,6 +259,8 @@ export function DashboardPage() {
           </button>
         </div>
       </div>
+
+      <InstallMobileAppBanner />
 
       {/* 1. Needs attention */}
       <section className="space-y-2.5">

@@ -37,6 +37,7 @@ import { FONT_SCALE_META, FONT_SCALE_ORDER, useAuthStore } from '../stores/authS
 import { NotificationCenter } from '../components/ui/NotificationCenter.tsx';
 import { useFleetPartners } from '../features/fleet/useFleetPartners.ts';
 import { signOut } from '../components/ui/LoadingDots.tsx';
+import { InstallMobileAppButton } from '../components/ui/InstallMobileApp.tsx';
 import type { Ability } from '../shared/rbac/abilities.ts';
 
 interface SearchResults {
@@ -306,6 +307,7 @@ export function AppShell({ children }: { children: ReactNode }) {
                 </button>
                 )}
               </div>
+              <InstallMobileAppButton className="w-full py-1.5 px-2.5 rounded-xl border border-dashed border-[#2563EB]/40 bg-blue-50/50 dark:bg-blue-950/20 hover:bg-blue-50 text-[11px] text-[#2563EB] font-semibold flex items-center justify-center gap-1.5 cursor-pointer" />
             </div>
           </div>
         )}
@@ -652,6 +654,10 @@ export function AppShell({ children }: { children: ReactNode }) {
                   <span className="truncate">Export CSV</span>
                 </button>
                 )}
+                <InstallMobileAppButton className="col-span-2 py-2 px-2.5 rounded-xl border border-dashed border-[#2563EB]/40 bg-blue-50/60 dark:bg-blue-950/20 text-[#2563EB] font-semibold flex items-center justify-center gap-1.5 cursor-pointer">
+                  <Smartphone className="h-3.5 w-3.5" />
+                  <span>{isFr ? 'Installer l’app mobile' : 'Install the mobile app'}</span>
+                </InstallMobileAppButton>
               </div>
             </div>
 

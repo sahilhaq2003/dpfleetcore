@@ -11,10 +11,16 @@ export function LoginPage() {
   const { user, setSession, locale, setLocale } = useAuthStore();
   const navigate = useNavigate();
 
-  // If a driver is already signed in (e.g., launching the installed iOS/Android PWA), go straight to Driver Dashboard
+  // Already signed in (e.g. opening the installed driver, admin or fleet app, which start on /login):
+  // go straight to that user's home screen.
   useEffect(() => {
-    if (user?.role === 'driver' && user.activeCompany?.slug) {
+    if (!user) return;
+    if (user.role === 'driver' && user.activeCompany?.slug) {
       navigate(`/app/${user.activeCompany.slug}/driver`, { replace: true });
+    } else if (user.isPlatformAdmin && !user.activeCompany) {
+      navigate('/platform/dashboard', { replace: true });
+    } else if (user.activeCompany?.slug) {
+      navigate(`/app/${user.activeCompany.slug}/dashboard`, { replace: true });
     }
   }, [user, navigate]);
   const [email, setEmail] = useState('');

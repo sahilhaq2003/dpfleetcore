@@ -8,6 +8,7 @@ import { canManageUser, mayDeactivateSuperAdmin, VELOCE_ROLES, type VeloceRole }
 import { mapCompanyRoleToVeloceRole, requireAbility, requireAuth, requirePermission, requireTenant } from '../middleware/auth.ts';
 import { AppError } from '../middleware/errorHandler.ts';
 import { writeAudit } from '../services/audit.ts';
+import { sendStaffWelcomeEmail } from '../services/email.ts';
 import {
   dispatchNotification,
   getUserPushSubscriptions,
@@ -95,6 +96,8 @@ adminRouter.post('/users', requireAuth, requireTenant, requireAbility('manage_us
           passwordHash,
           displayName: data.displayName.trim(),
           isPlatformAdmin: data.role === 'super_admin',
+          // Admin-issued password: the user is asked to replace it after signing in.
+          mustChangePassword: true,
           active: true,
         },
       });
@@ -117,7 +120,30 @@ adminRouter.post('/users', requireAuth, requireTenant, requireAbility('manage_us
       await writeAudit({ req, action: 'USER_CREATED', entityType: 'User', entityId: user.id, newValue: { email: user.email, role: data.role } }, tx);
       return user;
     });
-    res.status(201).json({ id: created.id, email: created.email, displayName: created.displayName, role: data.role, roleKey, active: created.active });
+    // Email the new user their username + temporary password. The account is already saved, so a
+    // delivery failure must not fail the request — report it so the admin can share them manually.
+    let welcomeEmailSent: boolean | null = null;
+    if (created.email && data.role !== 'driver') {
+      const company = await prisma.company.findUnique({ where: { id: companyId }, select: { tradingName: true, legalName: true } });
+      const roleText: Partial<Record<VeloceRole, { label: string; access: string }>> = {
+        supervisor: { label: 'Fleet & Maintenance Supervisor', access: 'You can use the fleet & maintenance dashboard, the fleet (trucks and their documents) and maintenance — on the web and in the mobile app.' },
+        admin: { label: 'Administrator', access: 'You can manage dispatch, fleet, drivers, billing, reports and company settings.' },
+        dispatcher: { label: 'Dispatcher', access: 'You can manage dispatch, jobs, fleet, drivers and billing.' },
+        report_viewer: { label: 'Report Viewer', access: 'You can view the dashboard, reports and the live map.' },
+        client: { label: 'Client', access: 'You can send and follow your job requests.' },
+        super_admin: { label: 'Super Administrator', access: 'You have full access to the platform.' },
+      };
+      const text = roleText[data.role];
+      welcomeEmailSent = await sendStaffWelcomeEmail({
+        to: created.email,
+        name: created.displayName,
+        companyName: company?.tradingName || company?.legalName || 'DP FleetCore',
+        password: data.password,
+        roleLabel: text?.label ?? data.role,
+        accessSummary: text?.access,
+      }).catch(() => false);
+    }
+    res.status(201).json({ id: created.id, email: created.email, displayName: created.displayName, role: data.role, roleKey, active: created.active, welcomeEmailSent });
   } catch (err) {
     next(err);
   }

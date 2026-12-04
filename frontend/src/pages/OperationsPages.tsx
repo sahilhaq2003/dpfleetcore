@@ -2673,10 +2673,15 @@ export function AppSettingsBrandingPage() {
     e.preventDefault();
     if (!accessToken) return;
     try {
-      await apiFetch('/api/v1/users', { method: 'POST', token: accessToken, body: JSON.stringify(newUser) });
+      const created = await apiFetch<{ welcomeEmailSent?: boolean | null }>('/api/v1/users', { method: 'POST', token: accessToken, body: JSON.stringify(newUser) });
+      const to = newUser.email.trim();
       setNewUser({ displayName: '', email: '', password: '', role: 'dispatcher' });
       setUserFormOpen(false);
-      setMsg(fr ? 'Utilisateur créé.' : 'User created.');
+      setMsg(created.welcomeEmailSent
+        ? (fr ? `Utilisateur créé. Les identifiants ont été envoyés par courriel à ${to}.` : `User created. Login details were emailed to ${to}.`)
+        : created.welcomeEmailSent === false
+          ? (fr ? `Utilisateur créé, mais le courriel n’a pas pu être envoyé à ${to}. Transmettez-lui ses identifiants vous-même.` : `User created, but the email to ${to} could not be sent. Please share the login details yourself.`)
+          : (fr ? 'Utilisateur créé.' : 'User created.'));
       load();
     } catch (x) {
       setMsg(x instanceof ApiClientError ? `${x.code}: ${x.messageKey}` : 'Failed');

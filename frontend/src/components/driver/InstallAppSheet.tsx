@@ -13,6 +13,8 @@ export function InstallAppSheet({
   onInstall,
   onLater,
   onAlreadyInstalled,
+  appName,
+  description,
 }: {
   isFr: boolean;
   canInstall: boolean;
@@ -20,6 +22,9 @@ export function InstallAppSheet({
   onInstall: () => void;
   onLater: () => void;
   onAlreadyInstalled: () => void;
+  /** e.g. "DP FleetCore Admin"; defaults to "DP FleetCore". */
+  appName?: string;
+  description?: string;
 }) {
   const info = detectBrowser();
   const steps = installSteps(info, isFr).steps;
@@ -38,12 +43,12 @@ export function InstallAppSheet({
           </span>
           <div className="space-y-1 min-w-0">
             <h2 id="install-sheet-title" className="text-base font-bold text-zinc-900">
-              {isFr ? 'Installez l’app DP FleetCore' : 'Install the DP FleetCore app'}
+              {isFr ? `Installez l’app ${appName ?? 'DP FleetCore'}` : `Install the ${appName ?? 'DP FleetCore'} app`}
             </h2>
             <p className="text-xs text-zinc-600 leading-relaxed">
-              {isFr
+              {description ?? (isFr
                 ? 'Ouvrez l’app d’un seul geste depuis votre écran d’accueil, en plein écran, et recevez les nouveaux travaux.'
-                : 'Open it in one tap from your home screen, full-screen, and get new-job notifications.'}
+                : 'Open it in one tap from your home screen, full-screen, and get new-job notifications.')}
             </p>
           </div>
         </div>

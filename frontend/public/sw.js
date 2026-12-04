@@ -1,6 +1,6 @@
 // DP FleetCore Resilient PWA Service Worker (v6 — Android WebAPK Installable + Zero White-Screen + Web Push)
 const SHELL_CACHE = 'dpfleetcore-shell-v6';
-const PRECACHE_URLS = ['/', '/login', '/manifest.webmanifest', '/icons/icon-192.png', '/icons/icon-512.png'];
+const PRECACHE_URLS = ['/', '/login', '/manifest.webmanifest', '/manifest-admin.webmanifest', '/manifest-fleet.webmanifest', '/icons/icon-192.png', '/icons/icon-512.png'];
 
 self.addEventListener('install', (event) => {
   event.waitUntil(

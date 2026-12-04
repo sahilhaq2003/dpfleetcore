@@ -1,4 +1,7 @@
 import { AppDialogHost } from '../components/ui/AppDialog';
+import { useEffect, useState } from 'react';
+import { SupervisorAccountPage, SupervisorMobileShell } from '../layouts/SupervisorMobileShell.tsx';
+import { useAppManifest } from '../utils/appManifest.ts';
 import { BrowserRouter, Navigate, Route, Routes } from 'react-router';
 import { AppSplashScreen } from '../components/ui/AppSplashScreen.tsx';
 import { AppUpdatePrompt } from '../components/ui/AppUpdatePrompt.tsx';
@@ -41,8 +44,23 @@ import {
   PlatformShell,
 } from '../pages/platform/PlatformPages.tsx';
 
+/** Phone-sized screen, or the app opened from the home screen. */
+function useIsMobile(): boolean {
+  const query = '(max-width: 1023px), (display-mode: standalone) and (max-width: 1279px)';
+  const [mobile, setMobile] = useState(() => typeof window !== 'undefined' && window.matchMedia(query).matches);
+  useEffect(() => {
+    const mq = window.matchMedia(query);
+    const on = () => setMobile(mq.matches);
+    mq.addEventListener('change', on);
+    return () => mq.removeEventListener('change', on);
+  }, []);
+  return mobile;
+}
+
 function CompanyWorkspaceRoutes() {
   const user = useAuthStore((s) => s.user);
+  const isMobile = useIsMobile();
+  useAppManifest(user?.role);
   if (!user) return <Navigate to="/login" replace />;
   if (user.isPlatformAdmin && !user.activeCompany) return <Navigate to="/platform/dashboard" replace />;
 
@@ -53,17 +71,18 @@ function CompanyWorkspaceRoutes() {
   if (user.role === 'client') return <ClientRequestsPage portal />;
 
   // Fleet & maintenance supervisor: own dashboard, Fleet and Maintenance only.
+  // Phones (and the installed "DP FleetCore Fleet" app) get the driver-style mobile app.
   if (user.role === 'supervisor') {
-    return (
-      <AppShell>
-        <Routes>
-          <Route path="dashboard" element={<SupervisorDashboardPage />} />
-          <Route path="trucks" element={<TrucksPage />} />
-          <Route path="maintenance" element={<MaintenancePage />} />
-          <Route path="*" element={<Navigate to="dashboard" replace />} />
-        </Routes>
-      </AppShell>
+    const routes = (
+      <Routes>
+        <Route path="dashboard" element={<SupervisorDashboardPage />} />
+        <Route path="trucks" element={<TrucksPage />} />
+        <Route path="maintenance" element={<MaintenancePage />} />
+        <Route path="account" element={isMobile ? <SupervisorAccountPage /> : <Navigate to="../dashboard" relative="path" replace />} />
+        <Route path="*" element={<Navigate to="dashboard" replace />} />
+      </Routes>
     );
+    return isMobile ? <SupervisorMobileShell>{routes}</SupervisorMobileShell> : <AppShell>{routes}</AppShell>;
   }
 
   return (
@@ -102,6 +121,7 @@ function CompanyWorkspaceRoutes() {
 
 function PlatformPortalRoutes() {
   const user = useAuthStore((s) => s.user);
+  useAppManifest(user ? 'super_admin' : null);
   if (!user) return <Navigate to="/login" replace />;
   if (!user.isPlatformAdmin) {
     const slug = user.activeCompany?.slug;

@@ -342,6 +342,86 @@ export async function sendDriverWelcomeEmail(opts: {
   });
 }
 
+/**
+ * Welcome email for a company user created by an administrator (supervisor, dispatcher, admin…):
+ * username, temporary password, what the account can access, and how to install the mobile app.
+ */
+export async function sendStaffWelcomeEmail(opts: {
+  to: string;
+  name: string;
+  companyName: string;
+  password: string;
+  /** Readable role, e.g. "Fleet & Maintenance Supervisor". */
+  roleLabel: string;
+  /** One sentence on what the account gives access to. */
+  accessSummary?: string;
+}): Promise<boolean> {
+  const loginUrl = `${env.APP_URL.replace(/\/$/, '')}/login`;
+  const intro = `Your administrator at <strong>${escapeHtml(opts.companyName)}</strong> has created your DP FleetCore account as <strong>${escapeHtml(opts.roleLabel)}</strong>.`;
+  const steps = [
+    'Open the link below and sign in with the username and temporary password above.',
+    'Open <strong>Account</strong> (on a phone) or your profile menu, then <strong>Change password</strong>, and choose your own password.',
+    'On your phone, open <strong>Account → Install the app</strong> to add DP FleetCore to your home screen.',
+  ];
+  const stepsText = steps.map((step) => step.replace(/<\/?strong>/g, ''));
+  const html = wrapBrandedLayout({
+    preheader: `Your DP FleetCore account for ${opts.companyName} has been created`,
+    badge: 'Account Created',
+    heading: 'Your account has been created',
+    bodyHtml: `
+      <p style="margin:0 0 12px">Hello <strong>${escapeHtml(opts.name)}</strong>,</p>
+      <p style="margin:0 0 12px">${intro}</p>
+      ${opts.accessSummary ? `<p style="margin:0 0 16px;color:#475569">${escapeHtml(opts.accessSummary)}</p>` : ''}
+      <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="width:100%;background:#F8FAFC;border:1px solid #E2E8F0;border-radius:8px;margin:20px 0">
+        <tr>
+          <td style="padding:14px 16px 0">
+            <div style="font-size:12px;color:#64748B;margin:0 0 2px">Username</div>
+            <div style="font-family:'SFMono-Regular',Consolas,Menlo,monospace;font-size:15px;font-weight:600;color:#0F172A;word-break:break-all">${escapeHtml(opts.to)}</div>
+          </td>
+        </tr>
+        <tr>
+          <td style="padding:12px 16px 14px">
+            <div style="font-size:12px;color:#64748B;margin:0 0 2px">Temporary password</div>
+            <div style="font-family:'SFMono-Regular',Consolas,Menlo,monospace;font-size:15px;font-weight:600;color:#0F172A;word-break:break-all">${escapeHtml(opts.password)}</div>
+          </td>
+        </tr>
+      </table>
+      <p style="margin:24px 0 6px;font-weight:600;color:#0F172A">Getting started</p>
+      <ol style="margin:0 0 20px;padding-left:20px">
+        ${steps.map((step) => `<li style="margin:0 0 8px;padding-left:4px">${step}</li>`).join('')}
+      </ol>
+      <div style="background:#FEF2F2;border:1px solid #FECACA;border-radius:8px;padding:12px 14px;margin:20px 0 0;font-size:12px;line-height:1.6;color:#7F1D1D">
+        <strong>CONFIDENTIAL</strong> — This email contains login credentials intended only for ${escapeHtml(opts.name)}. Do not forward, share or print it. DP FleetCore and your administrator will never ask you for your password. If you received this email by mistake, please delete it immediately and notify <a href="mailto:info@dpfleetcore.com" style="color:#7F1D1D">info@dpfleetcore.com</a>.
+      </div>
+    `,
+    ctaLabel: 'Sign in to DP FleetCore',
+    ctaUrl: loginUrl,
+    footerNote: 'Once you have changed your password, you can delete this email.',
+  });
+  return sendEmail({
+    to: opts.to,
+    subject: `[DP FleetCore] Your ${opts.roleLabel} account has been created — ${opts.companyName}`,
+    html,
+    text: [
+      `Hello ${opts.name},`,
+      '',
+      intro.replace(/<\/?strong>/g, ''),
+      ...(opts.accessSummary ? ['', opts.accessSummary] : []),
+      '',
+      `Username: ${opts.to}`,
+      `Temporary password: ${opts.password}`,
+      `Sign in: ${loginUrl}`,
+      '',
+      'Getting started:',
+      ...stepsText.map((step, i) => `${i + 1}. ${step}`),
+      '',
+      `CONFIDENTIAL: This email contains login credentials intended only for ${opts.name}. Do not forward, share or print it. If you received this email by mistake, delete it and notify info@dpfleetcore.com.`,
+      '',
+      '— DP FleetCore (info@dpfleetcore.com)',
+    ].join('\n'),
+  });
+}
+
 /** Security notice to the OLD address when an admin moves a login to a new email. No credentials. */
 export async function sendLoginEmailChangedNoticeEmail(opts: {
   to: string;
