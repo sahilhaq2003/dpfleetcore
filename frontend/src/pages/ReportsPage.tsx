@@ -82,7 +82,6 @@ function Kpi({ accent, icon, label, value, sub }: { accent: CardAccent; icon: Re
   const c = CARD_ACCENT[accent];
   return (
     <div className={`relative overflow-hidden rounded-xl border ${c.card} p-3.5 sm:p-4 flex flex-col gap-1 min-w-0 print-avoid-break`}>
-      <span className={`absolute inset-x-0 top-0 h-[3px] ${c.bar}`} aria-hidden />
       <div className="flex items-center justify-between gap-2">
         <span className="text-[11px] font-medium uppercase tracking-wide text-[var(--text-muted)] truncate">{label}</span>
         <span className={`h-7 w-7 shrink-0 rounded-lg flex items-center justify-center ${c.icon}`}>{icon}</span>

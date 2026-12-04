@@ -139,7 +139,6 @@ export function KpiStrip({ items }: { items: Array<{ label: string; value: strin
         const c = CARD_ACCENT[item.accent ?? ACCENT_CYCLE[i % ACCENT_CYCLE.length]!];
         return (
         <div key={item.label} className={`relative overflow-hidden rounded-2xl border ${c.card} px-4 py-3.5 shadow-2xs hover:shadow-md transition-shadow`}>
-          <span className={`absolute inset-x-0 top-0 h-[3px] ${c.bar}`} aria-hidden />
           <div className="flex items-center justify-between gap-2">
             <div className="text-[11px] font-semibold uppercase tracking-wide text-[var(--text-muted)]">{item.label}</div>
             {item.icon && <span className={`h-7 w-7 shrink-0 rounded-lg flex items-center justify-center ${c.icon}`}>{item.icon}</span>}

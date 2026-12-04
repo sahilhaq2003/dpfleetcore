@@ -78,7 +78,6 @@ export function GaragePage() {
           { label: isFr ? 'Coût total (CAD)' : 'Total Cost (CAD)', val: `$${totalCost.toFixed(2)}`, accent: 'emerald' as const },
         ].map((k) => (
           <div key={k.label} className={`relative overflow-hidden rounded-xl border ${CARD_ACCENT[k.accent].card} p-4 hover:shadow-md transition-shadow`}>
-            <span className={`absolute inset-x-0 top-0 h-[3px] ${CARD_ACCENT[k.accent].bar}`} aria-hidden />
             <div className="text-[11px] text-[var(--text-muted)]">{k.label}</div>
             <div className="text-xl font-bold tabular-nums mt-1">{k.val}</div>
           </div>

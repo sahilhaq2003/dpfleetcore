@@ -353,7 +353,6 @@ export function PartnerWorkPage() {
               onClick={() => setPartnerFilter(active ? '' : s.partner.name)}
               className={`relative overflow-hidden text-left rounded-xl border ${c.card} p-3.5 hover:shadow-md transition cursor-pointer ${active ? 'ring-2 ring-[#2563EB]' : ''}`}
             >
-              <span className={`absolute inset-x-0 top-0 h-[3px] ${c.bar}`} aria-hidden />
               <div className="flex items-center justify-between gap-2">
                 <span className={`rounded-md border px-1.5 py-0.5 text-[11px] font-bold ${OWNERSHIP_BADGE_CLASS[s.partner.color]}`}>{s.partner.name}</span>
                 <span className="text-[11px] text-[var(--text-muted)]">{s.count} {fr ? 'enr.' : 'records'}</span>
@@ -364,7 +363,6 @@ export function PartnerWorkPage() {
           );
         })}
         <div className={`relative overflow-hidden rounded-xl border ${CARD_ACCENT.blue.card} p-3.5`}>
-          <span className={`absolute inset-x-0 top-0 h-[3px] ${CARD_ACCENT.blue.bar}`} aria-hidden />
           <div className="text-[11px] font-medium uppercase tracking-wide text-[var(--text-muted)]">{fr ? 'Total affiché' : 'Total shown'}</div>
           <div className="mt-2 text-[20px] font-bold tabular-nums text-[var(--text)]">{formatMoney(grandTotal.toFixed(2), currency)}</div>
           <div className="text-[11px] text-[var(--text-muted)]">{filtered.length} {fr ? 'enregistrement(s)' : 'record(s)'}</div>
