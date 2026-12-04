@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from 'react';
-import { Check, ChevronLeft, ChevronRight, Eye, Loader2, Pencil, Search, X } from 'lucide-react';
+import { Check, ChevronLeft, ChevronRight, Eye, Loader2, Pencil, Search, Trash2, X } from 'lucide-react';
 import {
   jobBillColumnsFor,
   jobBillRowWithTaxes,
@@ -65,7 +65,7 @@ const cellId = (rowId: string, key: string) => `${rowId}:${key}`;
  * (docs/Dulan.xlsx): blue header and grid lines. Cells can be edited in place (Edit button,
  * or double-click), and the sheet can be searched in all columns or one chosen column.
  */
-export function JobBillsSheetTable({ bills, fr, currency, onViewDocument, taxes, onUpdateBill }: {
+export function JobBillsSheetTable({ bills, fr, currency, onViewDocument, taxes, onUpdateBill, onDeleteBill }: {
   bills: JobBillSheetItem[];
   fr: boolean;
   currency: string;
@@ -75,6 +75,8 @@ export function JobBillsSheetTable({ bills, fr, currency, onViewDocument, taxes,
   taxes?: JobBillTaxSettings | null;
   /** Saves an edited cell; rejects with an Error whose message is shown on the cell. Omit for a read-only sheet. */
   onUpdateBill?: (billId: string, patch: JobBillPatch) => Promise<void>;
+  /** Deletes a bill (the page asks for confirmation twice). Omit to hide the Delete column. */
+  onDeleteBill?: (billId: string) => Promise<void>;
 }) {
   const locale = fr ? 'fr-CA' : 'en-CA';
   const columns = useMemo(() => jobBillColumnsFor(taxes), [taxes]);
@@ -138,6 +140,7 @@ export function JobBillsSheetTable({ bills, fr, currency, onViewDocument, taxes,
 
   // ── In-place editing ──
   const canEdit = Boolean(onUpdateBill);
+  const [deletingId, setDeletingId] = useState<string | null>(null);
   const [editMode, setEditMode] = useState(false);
   const [editing, setEditing] = useState<{ id: string; key: string } | null>(null);
   const [draft, setDraft] = useState('');
@@ -384,6 +387,9 @@ export function JobBillsSheetTable({ bills, fr, currency, onViewDocument, taxes,
                   {column.header}
                 </th>
               ))}
+              {onDeleteBill && (
+                <th scope="col" className={`${headCell} sticky top-0 z-20 w-[84px] min-w-[84px] text-center`}>{fr ? 'Supprimer' : 'Delete'}</th>
+              )}
             </tr>
           </thead>
           <tbody>
@@ -476,13 +482,30 @@ export function JobBillsSheetTable({ bills, fr, currency, onViewDocument, taxes,
                       </td>
                     );
                   })}
+                  {onDeleteBill && (
+                    <td className="border border-[#D9D9D9] bg-white px-2 py-1 text-center">
+                      <button
+                        type="button"
+                        disabled={deletingId === id}
+                        onClick={async () => {
+                          setDeletingId(id);
+                          try { await onDeleteBill(id); } finally { setDeletingId(null); }
+                        }}
+                        title={fr ? 'Supprimer cette facture' : 'Delete this bill'}
+                        aria-label={fr ? `Supprimer la ligne ${index + 2}` : `Delete row ${index + 2}`}
+                        className="inline-flex items-center justify-center rounded border border-red-300 bg-white p-1 text-red-600 hover:bg-red-50 disabled:opacity-50 cursor-pointer"
+                      >
+                        {deletingId === id ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Trash2 className="h-3.5 w-3.5" />}
+                      </button>
+                    </td>
+                  )}
                 </tr>
               );
             })}
             {rows.length === 0 && (
               <tr>
                 <td className={rowNumCell} />
-                <td colSpan={columns.length} className="border border-[#D9D9D9] p-8 text-center text-zinc-500">
+                <td colSpan={columns.length + (onDeleteBill ? 1 : 0)} className="border border-[#D9D9D9] p-8 text-center text-zinc-500">
                   {q
                     ? (fr ? 'Aucune ligne ne correspond à la recherche.' : 'No rows match your search.')
                     : (fr ? 'Aucune facture pour ces filtres.' : 'No bills match these filters.')}
@@ -507,6 +530,7 @@ export function JobBillsSheetTable({ bills, fr, currency, onViewDocument, taxes,
                     </td>
                   );
                 })}
+                {onDeleteBill && <td className="sticky bottom-0 z-20 border-t-2 border-[#6D9EEB] bg-[#DDE8FB]" />}
               </tr>
             </tfoot>
           )}

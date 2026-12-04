@@ -469,6 +469,39 @@ export function BillsPage({ category }: { category: 'job' | 'gas' | 'other' }) {
     : null;
 
   /** Save one edited spreadsheet cell; the row updates in place (keeps filters, search and scroll). */
+  /** Delete a spreadsheet row — asks twice, then removes the bill and its receipt files. */
+  async function deleteBillRow(billId: string) {
+    if (!accessToken) return;
+    const bill = items.find((b) => b.id === billId);
+    const label = [bill?.billDate?.slice(0, 10), bill?.customerName || bill?.vendor, bill?.billNumber ? `#${bill.billNumber}` : null, bill?.job?.jobNumber]
+      .filter(Boolean).join(' · ') || billId;
+    const first = await appConfirm({
+      title: fr ? 'Supprimer cette facture ?' : 'Delete this bill?',
+      message: fr ? `La ligne suivante sera retirée de la feuille de facturation :\n${label}` : `This row will be removed from the billing spreadsheet:\n${label}`,
+      tone: 'danger',
+      confirmLabel: fr ? 'Continuer' : 'Continue',
+      cancelLabel: fr ? 'Annuler' : 'Cancel',
+    });
+    if (!first) return;
+    const second = await appConfirm({
+      title: fr ? 'Êtes-vous vraiment sûr ?' : 'Are you absolutely sure?',
+      message: fr
+        ? `Cette action est définitive : la facture ${label} et ses reçus seront supprimés et ne pourront pas être récupérés.`
+        : `This can’t be undone: bill ${label} and its receipt files will be permanently deleted.`,
+      tone: 'danger',
+      confirmLabel: fr ? 'Oui, supprimer définitivement' : 'Yes, delete permanently',
+      cancelLabel: fr ? 'Non, garder' : 'No, keep it',
+    });
+    if (!second) return;
+    try {
+      await apiFetch(`/api/v1/bills/${billId}`, { method: 'DELETE', token: accessToken });
+      setItems((prev) => prev.filter((b) => b.id !== billId));
+      setError(fr ? `Facture supprimée : ${label}` : `Bill deleted: ${label}`);
+    } catch (x) {
+      setError(x instanceof ApiClientError ? `${x.code}: ${x.messageKey}` : (fr ? 'Suppression impossible.' : 'Could not delete the bill.'));
+    }
+  }
+
   async function updateBillCell(billId: string, patch: JobBillPatch) {
     if (!accessToken) throw new Error(fr ? 'Session expirée' : 'Session expired');
     try {
@@ -1006,6 +1039,7 @@ export function BillsPage({ category }: { category: 'job' | 'gas' | 'other' }) {
           onViewDocument={(billId) => { const bill = filtered.find((b) => b.id === billId); if (bill) void viewReceipt(bill); }}
           taxes={taxes}
           onUpdateBill={updateBillCell}
+          onDeleteBill={deleteBillRow}
         />
       ) : (
       <div className="rounded-2xl border border-[var(--border)] bg-[var(--surface)] overflow-hidden shadow-2xs">
