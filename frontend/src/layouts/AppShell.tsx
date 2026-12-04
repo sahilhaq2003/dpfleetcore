@@ -181,9 +181,9 @@ export function AppShell({ children }: { children: ReactNode }) {
     { to: `${base}/bills/job`, icon: FileCheck2, fr: 'Factures travail', en: 'Job Bills', ability: 'dispatch', badge: counts?.recentJobBills, badgeTone: 'bg-amber-500/20 text-amber-600' },
     { to: `${base}/bills/gas`, icon: Fuel, fr: 'Factures carburant', en: 'Gas Bills', ability: 'dispatch', badge: counts?.recentGasBills, badgeTone: 'bg-amber-500/20 text-amber-600' },
     { to: `${base}/bills/other`, icon: FileCheck2, fr: 'Autres factures', en: 'Other Bills', ability: 'dispatch', badge: counts?.recentOtherBills, badgeTone: 'bg-amber-500/20 text-amber-600' },
-    // Only for companies with business partners switched on (FMJ): work done through partners.
+    // Only for companies with business partners switched on (FMJ): sub-contractors and their contracts.
     ...(fleetPartners.enabled
-      ? [{ to: `${base}/partner-work`, icon: Handshake, fr: 'Travaux partenaires', en: 'Partner Work', ability: 'dispatch' as Ability }]
+      ? [{ to: `${base}/subcontractors`, icon: Handshake, fr: 'Sous-traitants', en: 'Sub-contractors', ability: 'dispatch' as Ability }]
       : []),
     { to: `${base}/timesheets`, icon: Clock, fr: 'Feuilles de temps', en: 'Timesheets', ability: 'approve_timesheets', badge: counts?.pendingTimesheets, badgeTone: 'bg-blue-500/20 text-blue-600' },
     { to: `${base}/recycle-bin`, icon: Trash2, fr: 'Corbeille', en: 'Recycle Bin', ability: 'delete_jobs' },
