@@ -36,6 +36,7 @@ import { requestPageRefresh } from '../hooks/pageRefresh.ts';
 import { FONT_SCALE_META, FONT_SCALE_ORDER, useAuthStore } from '../stores/authStore.ts';
 import { NotificationCenter } from '../components/ui/NotificationCenter.tsx';
 import { useFleetPartners } from '../features/fleet/useFleetPartners.ts';
+import { signOut } from '../components/ui/LoadingDots.tsx';
 import type { Ability } from '../shared/rbac/abilities.ts';
 
 interface SearchResults {
@@ -214,8 +215,7 @@ export function AppShell({ children }: { children: ReactNode }) {
   }
 
   async function handleLogout() {
-    await apiFetch('/api/v1/auth/logout', { method: 'POST', token: accessToken }).catch(() => undefined);
-    clearSession();
+    await signOut(accessToken);
   }
 
   const activeNavItem = navItems.find((item) => pathname === item.to || pathname.startsWith(`${item.to}/`));

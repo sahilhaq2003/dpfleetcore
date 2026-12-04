@@ -2,6 +2,7 @@ import { AppDialogHost } from '../components/ui/AppDialog';
 import { BrowserRouter, Navigate, Route, Routes } from 'react-router';
 import { AppSplashScreen } from '../components/ui/AppSplashScreen.tsx';
 import { AppUpdatePrompt } from '../components/ui/AppUpdatePrompt.tsx';
+import { AuthTransitionOverlay } from '../components/ui/LoadingDots.tsx';
 import { useAuthStore } from '../stores/authStore.ts';
 import { AppShell } from '../layouts/AppShell.tsx';
 import { LoginPage } from '../pages/LoginPage.tsx';
@@ -148,6 +149,7 @@ export function App() {
       </Routes>
       <AppUpdatePrompt />
       <AppDialogHost />
+      <AuthTransitionOverlay />
     </BrowserRouter>
   );
 }

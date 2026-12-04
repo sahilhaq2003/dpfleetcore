@@ -137,6 +137,23 @@ body {
   }
 }
 
+/* Three bouncing dots (sign in / sign out loader). Colour follows the text colour. */
+@keyframes dp-dot-bounce {
+  0%, 80%, 100% { transform: translateY(0); opacity: 0.35; }
+  40% { transform: translateY(-4px); opacity: 1; }
+}
+.dp-dot {
+  display: inline-block;
+  width: 6px;
+  height: 6px;
+  border-radius: 9999px;
+  background: currentColor;
+  animation: dp-dot-bounce 0.9s ease-in-out infinite;
+}
+@media (prefers-reduced-motion: reduce) {
+  .dp-dot { animation: none; opacity: 0.7; }
+}
+
 @keyframes dp-bell-ring {
   0% { transform: rotate(0); }
   15% { transform: rotate(16deg); }

@@ -5,6 +5,7 @@ import { Truck, Globe, AlertCircle, Eye, EyeOff, ArrowLeft, Check, CheckCircle2,
 import { promptInstall, useInstallPrompt } from '../utils/installPrompt.ts';
 import { apiFetch, ApiClientError } from '../services/api/client.ts';
 import { useAuthStore, type AuthUser } from '../stores/authStore.ts';
+import { LoadingDots, showAuthTransition } from '../components/ui/LoadingDots.tsx';
 
 export function LoginPage() {
   const { user, setSession, locale, setLocale } = useAuthStore();
@@ -225,6 +226,9 @@ export function LoginPage() {
         method: 'POST',
         body: JSON.stringify({ email, password, rememberMe }),
       });
+      // Brief "Signing in…" overlay while the workspace opens.
+      showAuthTransition('in');
+      window.setTimeout(() => showAuthTransition(null), 650);
       setSession(res.accessToken, res.user, res.refreshToken ?? null);
       try {
         // Show the "change your password" and device-permission prompts again on every fresh sign-in.
@@ -423,7 +427,9 @@ export function LoginPage() {
                   </AnimatePresence>
 
                   <button type="submit" disabled={loading} className={primaryBtnCls}>
-                    {loading ? (isFr ? 'Connexion…' : 'Signing in…') : isFr ? 'Se connecter' : 'Sign in'}
+                    {loading
+                      ? <span className="inline-flex items-center gap-2">{isFr ? 'Connexion' : 'Signing in'} <LoadingDots /></span>
+                      : isFr ? 'Se connecter' : 'Sign in'}
                   </button>
                 </form>
               </div>

@@ -16,6 +16,7 @@ import { mapViewForCountry, useCompanyRegion } from '../features/settings/compan
 import { RegionSettingsCard } from '../features/settings/RegionSettingsCard.tsx';
 import { SampleDataCard } from '../features/settings/SampleDataCard.tsx';
 import { JobBillsSheetTable, type JobBillPatch } from '../features/bills/JobBillsSheetTable.tsx';
+import { signOut } from '../components/ui/LoadingDots.tsx';
 import { JobBillTaxSettingsDialog, type JobBillTaxState } from '../features/bills/JobBillTaxSettingsDialog.tsx';
 import { parseFuelCardHint } from '../features/fleet/fleetHelpers.ts';
 import { useFleetPartners } from '../features/fleet/useFleetPartners.ts';
@@ -194,7 +195,7 @@ export function ClientRequestsPage({ portal = false }: { portal?: boolean }) {
             <button type="button" onClick={() => setLocale(fr ? 'en-CA' : 'fr-CA')} className="px-2.5 py-1.5 rounded-lg bg-white/10 hover:bg-white/15 text-xs font-semibold flex items-center gap-1 cursor-pointer">
               <Globe className="h-3.5 w-3.5" /> {fr ? 'EN' : 'FR'}
             </button>
-            <button type="button" onClick={() => clearSession()} className="px-3 py-1.5 rounded-lg bg-white/10 hover:bg-red-500/25 text-xs font-semibold flex items-center gap-1.5 cursor-pointer">
+            <button type="button" onClick={() => void signOut(accessToken)} className="px-3 py-1.5 rounded-lg bg-white/10 hover:bg-red-500/25 text-xs font-semibold flex items-center gap-1.5 cursor-pointer">
               <LogOut className="h-3.5 w-3.5" /> {fr ? 'Déconnexion' : 'Sign out'}
             </button>
           </div>

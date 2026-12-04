@@ -44,6 +44,7 @@ import { useAuthStore } from '../stores/authStore.ts';
 import { currencySymbol, formatMoney } from '../utils/currency.ts';
 import { StatusBadge } from '../components/ui/StatusBadge.tsx';
 import { JobMapPreview } from '../components/ui/JobMapPreview.tsx';
+import { signOut } from '../components/ui/LoadingDots.tsx';
 import { NotificationCenter } from '../components/ui/NotificationCenter.tsx';
 import { NotificationPreferencesCard } from '../components/ui/NotificationPreferencesCard.tsx';
 import { ChangePasswordCard, ChangePasswordPrompt } from '../components/driver/ChangePassword.tsx';
@@ -2002,7 +2003,7 @@ export function DriverPwaPage({ standalone = false }: { standalone?: boolean }) 
                   </button>
                   <button
                     type="button"
-                    onClick={() => clearSession()}
+                    onClick={() => void signOut(accessToken)}
                     className="w-full py-3 px-4 rounded-2xl bg-red-50 border border-red-200 text-red-700 text-xs font-bold flex items-center justify-center gap-2 cursor-pointer"
                   >
                     <LogOut className="h-4 w-4" /> {isFr ? 'Déconnexion' : 'Sign Out'}

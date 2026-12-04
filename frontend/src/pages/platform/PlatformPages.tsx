@@ -23,6 +23,7 @@ import { ResponsiveContainer, BarChart, Bar, XAxis, YAxis, Tooltip } from 'recha
 import { apiFetch, ApiClientError } from '../../services/api/client.ts';
 import { useAuthStore } from '../../stores/authStore.ts';
 import { CARD_ACCENT, DataLoadingCard } from '../../components/ui/WorkspacePrimitives.tsx';
+import { signOut } from '../../components/ui/LoadingDots.tsx';
 import { NotificationCenter } from '../../components/ui/NotificationCenter.tsx';
 
 export function PlatformShell({ children }: { children: ReactNode }) {
@@ -48,8 +49,7 @@ export function PlatformShell({ children }: { children: ReactNode }) {
   const activeNav = nav.find((n) => pathname === n.to);
 
   async function logout() {
-    await apiFetch('/api/v1/auth/logout', { method: 'POST', token: accessToken }).catch(() => undefined);
-    clearSession();
+    await signOut(accessToken);
     navigate('/login');
   }
 
