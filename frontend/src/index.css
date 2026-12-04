@@ -137,6 +137,27 @@ body {
   }
 }
 
+@keyframes dp-bell-ring {
+  0% { transform: rotate(0); }
+  15% { transform: rotate(16deg); }
+  30% { transform: rotate(-14deg); }
+  45% { transform: rotate(10deg); }
+  60% { transform: rotate(-6deg); }
+  75% { transform: rotate(3deg); }
+  100% { transform: rotate(0); }
+}
+
+.dp-bell-ring {
+  transform-origin: 50% 10%;
+  animation: dp-bell-ring 600ms ease-out;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .dp-bell-ring {
+    animation: none;
+  }
+}
+
 @media (prefers-reduced-motion: reduce) {
   html,
   .scroll-smooth-panel {

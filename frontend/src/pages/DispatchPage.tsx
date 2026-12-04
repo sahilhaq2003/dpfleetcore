@@ -326,7 +326,7 @@ export function DispatchPage() {
     void loadRecycleBin();
   }, [recycleRoute, canDeleteJobs, accessToken]);
 
-  useLiveRefresh(load, 10_000, Boolean(accessToken) && !createOpen);
+  useLiveRefresh(load, 10_000, Boolean(accessToken) && !createOpen, true);
 
   useEffect(() => {
     if (!createOpen) return;

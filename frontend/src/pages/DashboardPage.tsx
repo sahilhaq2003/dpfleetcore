@@ -149,7 +149,7 @@ export function DashboardPage() {
   }
 
   useEffect(() => { void load(); }, [accessToken, days]);
-  useLiveRefresh(() => load(true), 30_000, Boolean(accessToken));
+  useLiveRefresh(() => load(true), 30_000, Boolean(accessToken), true);
 
   async function exportCsv() {
     if (!accessToken) return;

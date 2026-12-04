@@ -134,6 +134,26 @@ export function NotificationCenter({
   const seenIdsRef = useRef<Set<string>>(new Set());
   const initializedRef = useRef(false);
 
+  // Enter/exit animation: keep the drawer mounted while it animates out.
+  const [mounted, setMounted] = useState(open);
+  const [shown, setShown] = useState(false);
+  useEffect(() => {
+    if (open) {
+      setMounted(true);
+      let raf2 = 0;
+      const raf1 = requestAnimationFrame(() => {
+        raf2 = requestAnimationFrame(() => setShown(true));
+      });
+      return () => {
+        cancelAnimationFrame(raf1);
+        cancelAnimationFrame(raf2);
+      };
+    }
+    setShown(false);
+    const t = window.setTimeout(() => setMounted(false), 320);
+    return () => window.clearTimeout(t);
+  }, [open]);
+
   async function loadNotifications() {
     if (!accessToken) return;
     try {
@@ -284,7 +304,7 @@ export function NotificationCenter({
     }
   }
 
-  if (!open) return null;
+  if (!mounted) return null;
 
   const visibleItems = items.filter((n) => {
     if (filter === 'unread') return !n.readAt;
@@ -300,11 +320,16 @@ export function NotificationCenter({
 
   return (
     <div
-      className="fixed inset-0 z-50 bg-slate-950/50 backdrop-blur-[2px] flex justify-end"
+      className={`fixed inset-0 z-50 flex justify-end transition-[background-color,backdrop-filter] duration-300 ease-out ${
+        shown ? 'bg-slate-950/50 backdrop-blur-[2px]' : 'bg-slate-950/0 backdrop-blur-0 pointer-events-none'
+      }`}
       onClick={onClose}
     >
       <div
-        className="w-full max-w-md h-full bg-[var(--surface)] border-l border-[var(--border)] shadow-2xl flex flex-col pt-[env(safe-area-inset-top)] pb-[env(safe-area-inset-bottom)]"
+        className={`w-full max-w-md h-full bg-[var(--surface)] border-l border-[var(--border)] shadow-2xl flex flex-col pt-[env(safe-area-inset-top)] pb-[env(safe-area-inset-bottom)] will-change-transform transition-[transform,opacity] duration-300 motion-reduce:transition-none ${
+          shown ? 'translate-x-0 opacity-100' : 'translate-x-full opacity-60'
+        }`}
+        style={{ transitionTimingFunction: shown ? 'cubic-bezier(0.22, 1, 0.36, 1)' : 'cubic-bezier(0.4, 0, 1, 1)' }}
         onClick={(e) => e.stopPropagation()}
       >
         {/* Header */}
@@ -429,9 +454,17 @@ export function NotificationCenter({
 
         {/* List */}
         <div className="flex-1 overflow-y-auto overflow-x-hidden p-3.5 space-y-2.5 text-xs">
-          {visibleItems.map((n) => (
-            <SwipeableNotificationCard
+          {visibleItems.map((n, i) => (
+            <div
               key={n.id}
+              className="transition-[transform,opacity] duration-300 ease-out motion-reduce:transition-none"
+              style={{
+                transitionDelay: shown ? `${80 + Math.min(i, 8) * 40}ms` : '0ms',
+                transform: shown ? 'translateY(0)' : 'translateY(10px)',
+                opacity: shown ? 1 : 0,
+              }}
+            >
+            <SwipeableNotificationCard
               item={n}
               isFr={isFr}
               busyActionId={busyActionId}
@@ -440,6 +473,7 @@ export function NotificationCenter({
               onRunAction={(a) => void runAction(n, a)}
               onDismiss={() => void dismissNotification(n.id)}
             />
+            </div>
           ))}
           {visibleItems.length === 0 && (
             <div className="py-16 text-center text-[var(--text-muted)] space-y-2">

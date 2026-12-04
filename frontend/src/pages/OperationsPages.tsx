@@ -1851,7 +1851,7 @@ export function LiveMapPage() {
   }, [accessToken]);
 
   // Polling remains as a fallback for proxies or networks that block WebSockets.
-  useLiveRefresh(loadMap, 15_000, Boolean(accessToken));
+  useLiveRefresh(loadMap, 15_000, Boolean(accessToken), true);
 
   useEffect(() => {
     if (!accessToken) return;

@@ -1,4 +1,4 @@
-import { useEffect, useState, type ReactNode } from 'react';
+import { Fragment, useEffect, useState, type ReactNode } from 'react';
 import { useLocation, useNavigate } from 'react-router';
 import {
   LayoutDashboard,
@@ -27,9 +27,11 @@ import {
   Menu,
   MapPin,
   Trash2,
+  RefreshCw,
 } from 'lucide-react';
 import { apiFetch } from '../services/api/client.ts';
 import { useLiveRefresh } from '../hooks/useLiveRefresh.ts';
+import { requestPageRefresh } from '../hooks/pageRefresh.ts';
 import { FONT_SCALE_META, FONT_SCALE_ORDER, useAuthStore } from '../stores/authStore.ts';
 import { NotificationCenter } from '../components/ui/NotificationCenter.tsx';
 import type { Ability } from '../shared/rbac/abilities.ts';
@@ -65,6 +67,7 @@ export function AppShell({ children }: { children: ReactNode }) {
   const [collapsed, setCollapsed] = useState(false);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [notifOpen, setNotifOpen] = useState(false);
+  const [bellRingKey, setBellRingKey] = useState(0);
   const [unread, setUnread] = useState(0);
   const [counts, setCounts] = useState<SidebarCounts | null>(null);
   const [paletteOpen, setPaletteOpen] = useState(false);
@@ -108,6 +111,20 @@ export function AppShell({ children }: { children: ReactNode }) {
   }, [accessToken]);
 
   useLiveRefresh(refreshShellCounts, 15_000, Boolean(accessToken));
+
+  /** Refresh button: the page reloads its own data, or (pages without live data) is remounted. */
+  const [pageKey, setPageKey] = useState(0);
+  const [refreshing, setRefreshing] = useState(false);
+  async function refreshPage() {
+    if (refreshing) return;
+    setRefreshing(true);
+    refreshShellCounts();
+    const { handled, done } = requestPageRefresh();
+    if (!handled) setPageKey((k) => k + 1);
+    // Keep the spinner visible briefly so the click is clearly acknowledged.
+    await Promise.all([done, new Promise((resolve) => window.setTimeout(resolve, 600))]);
+    setRefreshing(false);
+  }
 
   useEffect(() => {
     setMobileMenuOpen(false);
@@ -362,11 +379,26 @@ export function AppShell({ children }: { children: ReactNode }) {
 
               <button
                 type="button"
-                onClick={() => setNotifOpen(true)}
-                className="relative h-9 w-9 lg:h-auto lg:w-auto lg:p-2 rounded-xl lg:rounded-lg border border-[var(--border)] bg-[var(--bg)]/60 lg:bg-transparent flex items-center justify-center hover:bg-[var(--bg)] cursor-pointer"
+                onClick={() => void refreshPage()}
+                disabled={refreshing}
+                title={isFr ? 'Actualiser la page' : 'Refresh page'}
+                aria-label={isFr ? 'Actualiser la page' : 'Refresh page'}
+                className="h-9 w-9 lg:h-auto lg:w-auto lg:px-2.5 lg:py-2 rounded-xl lg:rounded-lg border border-[var(--border)] bg-[var(--bg)]/60 lg:bg-transparent flex items-center justify-center gap-1.5 hover:bg-[var(--bg)] cursor-pointer disabled:cursor-wait active:scale-95"
+              >
+                <RefreshCw className={`h-4 w-4 ${refreshing ? 'animate-spin' : ''}`} />
+                <span className="hidden lg:inline text-xs font-medium">{isFr ? 'Actualiser' : 'Refresh'}</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => {
+                  setBellRingKey((k) => k + 1);
+                  setNotifOpen(true);
+                }}
+                className="relative h-9 w-9 lg:h-auto lg:w-auto lg:p-2 rounded-xl lg:rounded-lg border border-[var(--border)] bg-[var(--bg)]/60 lg:bg-transparent flex items-center justify-center hover:bg-[var(--bg)] active:scale-90 transition-transform cursor-pointer"
                 aria-label="Notifications"
               >
-                <Bell className="h-4 w-4" />
+                <Bell key={bellRingKey} className={`h-4 w-4 ${bellRingKey > 0 ? 'dp-bell-ring' : ''}`} />
                 {unread > 0 && (
                   <span className="absolute -top-1 -right-1 h-4 min-w-4 px-1 rounded-full bg-[var(--danger)] text-white text-[10px] flex items-center justify-center font-semibold">
                     {unread}
@@ -467,7 +499,7 @@ export function AppShell({ children }: { children: ReactNode }) {
           </div>
         </header>
 
-        <main className="flex-1 print:p-0 print:overflow-visible p-3.5 pb-24 lg:p-6 lg:pb-6 overflow-y-auto overflow-x-hidden scroll-smooth-panel">{children}</main>
+        <main className="flex-1 print:p-0 print:overflow-visible p-3.5 pb-24 lg:p-6 lg:pb-6 overflow-y-auto overflow-x-hidden scroll-smooth-panel"><Fragment key={pageKey}>{children}</Fragment></main>
       </div>
 
       {/* Mobile Bottom Navigation Bar */}
