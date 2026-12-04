@@ -1,4 +1,5 @@
 import { Fragment, useEffect, useState, type ReactNode } from 'react';
+import { motion } from 'framer-motion';
 import { useLocation, useNavigate } from 'react-router';
 import {
   LayoutDashboard,
@@ -516,52 +517,70 @@ export function AppShell({ children }: { children: ReactNode }) {
           </div>
         </header>
 
-        <main className="flex-1 print:p-0 print:overflow-visible p-3.5 pb-24 lg:p-6 lg:pb-6 overflow-y-auto overflow-x-hidden scroll-smooth-panel"><Fragment key={pageKey}>{children}</Fragment></main>
+        <main className="flex-1 print:p-0 print:overflow-visible p-3.5 pb-28 lg:p-6 lg:pb-6 overflow-y-auto overflow-x-hidden scroll-smooth-panel"><Fragment key={pageKey}>{children}</Fragment></main>
       </div>
 
-      {/* Mobile Bottom Navigation Bar */}
-      <nav
-        aria-label="Mobile navigation"
+      {/* Mobile Bottom Navigation — floating pill bar, same style as the driver app */}
+      <div
         data-print-hide=""
-        className="lg:hidden fixed bottom-0 inset-x-0 z-30 border-t border-[var(--border)] bg-[var(--surface)]/95 backdrop-blur-md pb-[env(safe-area-inset-bottom)] shadow-[0_-4px_20px_rgba(15,23,42,0.06)]"
+        className="lg:hidden fixed bottom-0 inset-x-0 z-30 flex justify-center px-3 pointer-events-none"
+        style={{ paddingBottom: 'max(8px, env(safe-area-inset-bottom, 0px))' }}
       >
-        <div className="grid grid-cols-5 h-15 px-1">
+        <nav
+          aria-label="Mobile navigation"
+          className="pointer-events-auto w-full max-w-md rounded-full bg-[#0F172A]/95 backdrop-blur-md border border-white/15 shadow-[0_12px_36px_rgba(15,23,42,0.35)] p-1 grid gap-1"
+          style={{ gridTemplateColumns: `repeat(${mobileBottomTabs.length + 1}, minmax(0, 1fr))` }}
+        >
           {mobileBottomTabs.map((tab) => {
-            const isActive = pathname === tab.to || pathname.startsWith(`${tab.to}/`);
+            const isActive = !mobileMenuOpen && (pathname === tab.to || pathname.startsWith(`${tab.to}/`));
             return (
               <button
                 key={tab.to}
                 type="button"
                 onClick={() => navigate(tab.to)}
-                className={`relative flex flex-col items-center justify-center gap-0.5 text-[10px] font-medium cursor-pointer transition-colors ${
-                  isActive ? 'text-[#2563EB] font-semibold' : 'text-[var(--text-muted)]'
+                aria-current={isActive ? 'page' : undefined}
+                className={`relative py-2 rounded-full flex flex-col items-center justify-center gap-0.5 text-[11px] font-semibold cursor-pointer transition-colors ${
+                  isActive ? 'text-zinc-900' : 'text-zinc-300'
                 }`}
               >
-                {isActive && <span className="absolute top-0 inset-x-3 h-0.5 rounded-b-full bg-[#2563EB]" />}
-                <span className="relative">
-                  <tab.icon className="h-5 w-5" />
+                {isActive && (
+                  <motion.span
+                    layoutId="admin-tab-pill"
+                    transition={{ type: 'spring', stiffness: 420, damping: 32 }}
+                    className="absolute inset-0 rounded-full bg-white shadow-sm"
+                  />
+                )}
+                <span className="relative z-10">
+                  <tab.icon className="h-4 w-4" />
                   {tab.badge !== undefined && tab.badge > 0 && (
-                    <span className="absolute -top-1.5 -right-2.5 min-w-4 h-4 px-1 rounded-full bg-[#2563EB] text-white text-[9px] font-bold flex items-center justify-center tabular-nums">
+                    <span className="absolute -top-1.5 -right-3 min-w-4 h-4 px-1 rounded-full bg-[#2563EB] ring-2 ring-[#0F172A] text-white text-[9px] font-bold flex items-center justify-center tabular-nums">
                       {tab.badge > 99 ? '99+' : tab.badge}
                     </span>
                   )}
                 </span>
-                <span className="truncate max-w-full px-0.5">{isFr ? tab.fr : tab.en}</span>
+                <span className="relative z-10 truncate max-w-full px-0.5">{isFr ? tab.fr : tab.en}</span>
               </button>
             );
           })}
           <button
             type="button"
             onClick={() => setMobileMenuOpen(true)}
-            className={`relative flex flex-col items-center justify-center gap-0.5 text-[10px] font-medium cursor-pointer transition-colors ${
-              mobileMenuOpen ? 'text-[#2563EB] font-semibold' : 'text-[var(--text-muted)]'
+            className={`relative py-2 rounded-full flex flex-col items-center justify-center gap-0.5 text-[11px] font-semibold cursor-pointer transition-colors ${
+              mobileMenuOpen ? 'text-zinc-900' : 'text-zinc-300'
             }`}
           >
-            <Menu className="h-5 w-5" />
-            <span>{isFr ? 'Menu' : 'More'}</span>
+            {mobileMenuOpen && (
+              <motion.span
+                layoutId="admin-tab-pill"
+                transition={{ type: 'spring', stiffness: 420, damping: 32 }}
+                className="absolute inset-0 rounded-full bg-white shadow-sm"
+              />
+            )}
+            <Menu className="h-4 w-4 relative z-10" />
+            <span className="relative z-10">{isFr ? 'Menu' : 'More'}</span>
           </button>
-        </div>
-      </nav>
+        </nav>
+      </div>
 
       {/* Mobile Slide-Over Navigation Drawer */}
       {mobileMenuOpen && (
