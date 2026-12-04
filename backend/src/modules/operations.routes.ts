@@ -22,6 +22,7 @@ import { canTransitionWeek, financialPeriodLocked, weeklyEditableByDriver, type 
 import { weekStartFor } from '../domain/timesheet/weekly.ts';
 import { jobBillColumnsFor, jobBillRowWithTaxes, normalizeJobBillTaxes, type JobBillTaxSettings } from '../domain/export/jobBillsSheet.ts';
 import { parseDispatchMessage } from '../domain/dispatch-message/parse.ts';
+import { FLEET_PARTNERS_KEY, findPartner, normalizeFleetPartners } from '../domain/fleet/partners.ts';
 import { libreTranslateClient, myMemoryClient, translateParsedMessage } from '../services/translation.ts';
 import { env } from '../config/env.ts';
 
@@ -1087,9 +1088,34 @@ const billInput = z.object({
   quantityValue: z.string().regex(/^\d{1,9}(?:\.\d{1,3})?$/).nullable().optional(), quantityUnit: z.string().max(24).nullable().optional(),
   litres: z.string().regex(/^\d{1,9}(?:\.\d{1,3})?$/).nullable().optional(), cardType: z.string().max(32).nullable().optional(),
   cardNumber: z.string().max(64).nullable().optional(), paidBridge: z.boolean().default(false), notes: z.string().max(10000).nullable().optional(),
+  partnerName: z.string().trim().max(120).nullable().optional(),
   originalName: z.string().max(255).nullable().optional(), filePath: z.string().max(500).nullable().optional(),
   mimeType: z.enum(['image/jpeg', 'image/png', 'image/webp', 'application/pdf']).nullable().optional(), fileSize: z.number().int().max(12 * 1024 * 1024).nullable().optional(),
 });
+
+/**
+ * Partner work records (only for companies with fleet partners switched on): a job bill done through a
+ * business partner. The partner's vehicles and drivers are not registered or tracked. Validates the
+ * partner against the company's configured list and returns the name as configured; staff only.
+ */
+async function resolveBillPartner(
+  req: { tenant?: { companyId: string }; principal?: { veloceRole: string; abilities: ReadonlySet<string> } },
+  body: { partnerName?: string | null; receiptCategory?: string; driverId?: string | null; vehicleId?: string | null },
+): Promise<{ partnerName?: string | null }> {
+  if (body.partnerName === undefined) return {};
+  const name = body.partnerName?.trim() || null;
+  if (!name) return { partnerName: null };
+  if (req.principal!.veloceRole === 'driver' || !req.principal!.abilities.has('dispatch')) throw new AppError(403, 'FORBIDDEN', 'auth.forbidden');
+  if (body.receiptCategory && body.receiptCategory !== 'job') throw new AppError(400, 'PARTNER_JOB_BILL_ONLY', 'bill.partnerJobOnly');
+  const row = await prisma.appSetting.findUnique({ where: { companyId_key: { companyId: req.tenant!.companyId, key: FLEET_PARTNERS_KEY } } });
+  const setting = normalizeFleetPartners(row?.value);
+  if (!setting.enabled) throw new AppError(400, 'PARTNERS_DISABLED', 'truck.partnersDisabled');
+  const partner = findPartner(setting, name);
+  if (!partner) throw new AppError(400, 'PARTNER_UNKNOWN', 'truck.partnerUnknown', { partners: setting.partners.map((p) => p.name) });
+  // Partner work is never linked to our own drivers or trucks.
+  if (body.driverId || body.vehicleId) throw new AppError(400, 'PARTNER_NO_FLEET_LINK', 'bill.partnerNoFleetLink');
+  return { partnerName: partner.name };
+}
 
 operationsRouter.get('/bills', requireAuth, requireTenant, async (req, res, next) => {
   try {
@@ -1147,12 +1173,16 @@ operationsRouter.post('/bills', requireAuth, requireTenant, async (req, res, nex
       const coveringWeek = await prisma.timesheet.findFirst({ where: { driverId, weekStart: { lte: billDate }, weekEnd: { gte: billDate } } });
       if (coveringWeek && financialPeriodLocked(coveringWeek.status.toLowerCase() as WeeklyTimesheetStatus)) throw new AppError(409, 'FINANCIAL_PERIOD_LOCKED', 'bill.financialPeriodLocked');
     } else if (!req.principal!.abilities.has('dispatch')) throw new AppError(403, 'FORBIDDEN', 'auth.forbidden');
+    const partner = await resolveBillPartner(req, body);
     const created = await prisma.$transaction(async (tx) => {
       const bill = await tx.billReceipt.create({
         data: {
           id: ulid(),
           companyId: req.tenant!.companyId,
           ...body,
+          ...partner,
+          // Partner work: the partner is the SUPPLIER unless one was typed.
+          ...(partner.partnerName && !body.supplierName?.trim() ? { supplierName: partner.partnerName } : {}),
           entryDate: body.entryDate ? new Date(`${body.entryDate}T00:00:00.000Z`) : null,
           supplierInvoiceDate: body.supplierInvoiceDate ? new Date(`${body.supplierInvoiceDate}T00:00:00.000Z`) : null,
           customerInvoiceDate: body.customerInvoiceDate ? new Date(`${body.customerInvoiceDate}T00:00:00.000Z`) : null,
@@ -1180,8 +1210,15 @@ operationsRouter.patch('/bills/:id', requireAuth, requireTenant, async (req, res
     const isStaff = req.principal!.veloceRole !== 'driver' && req.principal!.abilities.has('dispatch');
     if (!isDriverOwner && !isStaff) throw new AppError(403, 'FORBIDDEN', 'auth.forbidden');
     if (isDriverOwner && !['submitted', 'rejected'].includes(current.status)) throw new AppError(409, 'BILL_FINAL', 'bill.final');
+    const partner = await resolveBillPartner(req, {
+      ...body,
+      receiptCategory: body.receiptCategory ?? current.receiptCategory,
+      driverId: current.driverId,
+      vehicleId: body.vehicleId !== undefined ? body.vehicleId : current.vehicleId,
+    });
     const data = {
       ...body,
+      ...partner,
       ...(body.billDate ? { billDate: new Date(`${body.billDate}T00:00:00.000Z`) } : {}),
       ...(body.entryDate !== undefined ? { entryDate: body.entryDate ? new Date(`${body.entryDate}T00:00:00.000Z`) : null } : {}),
       ...(body.supplierInvoiceDate !== undefined ? { supplierInvoiceDate: body.supplierInvoiceDate ? new Date(`${body.supplierInvoiceDate}T00:00:00.000Z`) : null } : {}),
@@ -1817,8 +1854,10 @@ const jobBillExportQuery = z.object({
   driverId: z.string().min(1).max(64).optional(),
   jobId: z.string().min(1).max(64).optional(),
   status: z.enum(['submitted', 'approved', 'rejected']).optional(),
-  /** Same values as the page's category filter: a bill type, or with_doc / no_doc. */
+  /** Same values as the page's category filter: a bill type, with_doc / no_doc, or partner_work / own_fleet. */
   billType: z.string().min(1).max(32).optional(),
+  /** One partner's work only (partner name as configured). */
+  partner: z.string().trim().min(1).max(120).optional(),
   q: z.string().trim().max(120).optional(),
 });
 
@@ -1880,12 +1919,17 @@ operationsRouter.get('/bills/export.xlsx', requireAuth, requireTenant, requireAb
       ...(query.driverId ? { driverId: query.driverId } : {}),
       ...(query.jobId ? { jobId: query.jobId } : {}),
       ...(query.status ? { status: query.status } : {}),
-      ...(query.billType === 'with_doc' ? { filePath: { not: null } } : query.billType === 'no_doc' ? { filePath: null } : query.billType ? { billType: query.billType } : {}),
+      ...(query.billType === 'with_doc' ? { filePath: { not: null } }
+        : query.billType === 'no_doc' ? { filePath: null }
+        : query.billType === 'partner_work' ? { partnerName: { not: null } }
+        : query.billType === 'own_fleet' ? { partnerName: null }
+        : query.billType ? { billType: query.billType } : {}),
+      ...(query.partner ? { partnerName: query.partner } : {}),
       ...(query.from || query.to
         ? { billDate: { ...(query.from ? { gte: new Date(`${query.from}T00:00:00.000Z`) } : {}), ...(query.to ? { lte: new Date(`${query.to}T00:00:00.000Z`) } : {}) } }
         : {}),
       ...(query.q
-        ? { OR: ['vendor', 'billNumber', 'supplierName', 'customerName', 'workPlace', 'jobNumberRef', 'productComment', 'supplierInvoiceNumber', 'customerInvoiceNumber', 'notes']
+        ? { OR: ['vendor', 'billNumber', 'supplierName', 'customerName', 'workPlace', 'jobNumberRef', 'productComment', 'supplierInvoiceNumber', 'customerInvoiceNumber', 'notes', 'partnerName']
             .map((field) => ({ [field]: { contains: query.q } })) }
         : {}),
     };

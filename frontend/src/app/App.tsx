@@ -7,6 +7,7 @@ import { AppShell } from '../layouts/AppShell.tsx';
 import { LoginPage } from '../pages/LoginPage.tsx';
 import { DashboardPage } from '../pages/DashboardPage.tsx';
 import { SupervisorDashboardPage } from '../pages/SupervisorDashboardPage.tsx';
+import { PartnerWorkPage } from '../pages/PartnerWorkPage.tsx';
 import { DispatchPage } from '../pages/DispatchPage.tsx';
 import { ClientsPage, DriversPage, TrucksPage } from '../pages/MasterDataPages.tsx';
 import { DriverPwaPage } from '../pages/DriverPwaPage.tsx';
@@ -81,6 +82,7 @@ function CompanyWorkspaceRoutes() {
               <Route path="bills/job" element={<BillsPage category="job" />} />
               <Route path="bills/gas" element={<BillsPage category="gas" />} />
               <Route path="bills/other" element={<BillsPage category="other" />} />
+              <Route path="partner-work" element={<PartnerWorkPage />} />
               <Route path="timesheets" element={<WeeklyTimesheetsPage />} />
               <Route path="maintenance" element={<MaintenancePage />} />
               <Route path="documents" element={<DocumentsPage />} />

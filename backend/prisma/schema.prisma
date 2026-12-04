@@ -1693,6 +1693,9 @@ model BillReceipt {
   rate              Decimal? @db.Decimal(12, 2)
   customerInvoiceNumber String? @db.VarChar(64)
   customerInvoiceDate DateTime? @db.Date
+  /// Partner work record: the business partner who did the job (fleet partners setting on).
+  /// The partner's vehicles and drivers are not registered or tracked in the system.
+  partnerName       String?  @db.VarChar(120)
   amount            Decimal? @db.Decimal(12, 2)
   quantityValue     Decimal? @db.Decimal(12, 3)
   quantityUnit      String?  @db.VarChar(24)
@@ -1713,6 +1716,7 @@ model BillReceipt {
   updatedAt         DateTime @updatedAt @db.DateTime(3)
 
   @@index([companyId, receiptCategory, status, billDate])
+  @@index([companyId, partnerName])
   @@index([jobId])
   @@index([driverId])
   @@map("bill_receipts")

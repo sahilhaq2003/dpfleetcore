@@ -386,6 +386,8 @@ interface BillItem {
   customerInvoiceNumber: string | null;
   customerInvoiceDate: string | null;
   notes: string | null;
+  /** Partner work record (fleet partners on): the partner who did the job; their vehicles/drivers are not tracked. */
+  partnerName?: string | null;
   status: string;
   rejectionReason: string | null;
   filePath: string | null;
@@ -689,7 +691,9 @@ export function BillsPage({ category }: { category: 'job' | 'gas' | 'other' }) {
   const filtered = items.filter((b) => {
     if (billCatFilter === 'with_doc' && !b.filePath) return false;
     if (billCatFilter === 'no_doc' && b.filePath) return false;
-    if (billCatFilter && !['with_doc', 'no_doc'].includes(billCatFilter) && b.billType !== billCatFilter) return false;
+    if (billCatFilter === 'partner_work' && !b.partnerName) return false;
+    if (billCatFilter === 'own_fleet' && b.partnerName) return false;
+    if (billCatFilter && !['with_doc', 'no_doc', 'partner_work', 'own_fleet'].includes(billCatFilter) && b.billType !== billCatFilter) return false;
     if (billDriverFilter && b.driverId !== billDriverFilter) return false;
     if (billJobFilter && b.jobId !== billJobFilter) return false;
     if (billStatusFilter && b.status !== billStatusFilter) return false;
@@ -697,7 +701,7 @@ export function BillsPage({ category }: { category: 'job' | 'gas' | 'other' }) {
     if (billTo && b.billDate.slice(0, 10) > billTo) return false;
     const q = searchQ.trim().toLowerCase();
     if (!q) return true;
-    return `${b.billDate} ${b.billType} ${b.vendor ?? ''} ${b.billNumber ?? ''} ${b.amount ?? ''} ${b.driver?.fullName ?? ''} ${b.job?.jobNumber ?? ''} ${b.job?.title ?? ''} ${b.supplierName ?? ''} ${b.customerName ?? ''} ${b.workPlace ?? ''} ${b.jobNumberRef ?? ''} ${b.productComment ?? ''} ${b.supplierInvoiceNumber ?? ''} ${b.customerInvoiceNumber ?? ''} ${b.notes ?? ''}`.toLowerCase().includes(q);
+    return `${b.billDate} ${b.billType} ${b.vendor ?? ''} ${b.billNumber ?? ''} ${b.amount ?? ''} ${b.driver?.fullName ?? ''} ${b.job?.jobNumber ?? ''} ${b.job?.title ?? ''} ${b.supplierName ?? ''} ${b.customerName ?? ''} ${b.workPlace ?? ''} ${b.jobNumberRef ?? ''} ${b.productComment ?? ''} ${b.supplierInvoiceNumber ?? ''} ${b.customerInvoiceNumber ?? ''} ${b.notes ?? ''} ${b.partnerName ?? ''}`.toLowerCase().includes(q);
   });
   const groupedBills = Array.from(filtered.reduce((groups, bill) => {
     const key = bill.driver?.fullName ?? (fr ? 'Sans chauffeur' : 'Unassigned driver');
@@ -885,6 +889,12 @@ export function BillsPage({ category }: { category: 'job' | 'gas' | 'other' }) {
           { value: '', label: fr ? 'Toutes catégories' : 'All categories' },
           { value: 'with_doc', label: fr ? 'Avec document' : 'With Document' },
           { value: 'no_doc', label: fr ? 'Sans document' : 'No Document' },
+          ...(category === 'job' && fleetPartners.enabled
+            ? [
+                { value: 'partner_work', label: fr ? 'Travaux des partenaires' : 'Partner work' },
+                { value: 'own_fleet', label: fr ? 'Notre flotte seulement' : 'Our own fleet only' },
+              ]
+            : []),
           ...Array.from(new Set(items.map((b) => b.billType))).map((t) => ({ value: t, label: t })),
         ]}
         countLabel={`${filtered.length} ${fr ? 'dossiers' : 'records'}`}

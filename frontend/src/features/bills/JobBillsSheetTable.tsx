@@ -147,19 +147,21 @@ export function JobBillsSheetTable({ bills, fr, currency, onViewDocument, taxes,
   /** Where focus goes after the current editor closes (Tab / Shift+Tab), or 'cancel' for Escape. */
   const afterBlur = useRef<{ id: string; key: string } | 'cancel' | null>(null);
 
-  const editableKeys = useMemo(() => columns.filter((c) => EDITABLE[c.key]).map((c) => c.key), [columns]);
+  /** How a cell is edited, or undefined when it is read-only. */
+  const specFor = useCallback((_id: string, key: string) => EDITABLE[key], []);
+  const editableKeysFor = (id: string) => columns.filter((c) => specFor(id, c.key)).map((c) => c.key);
 
   const initialValue = useCallback((id: string, key: string): string => {
-    const spec = EDITABLE[key];
+    const spec = specFor(id, key);
     const bill = billById.get(id);
     if (!spec || !bill) return '';
     if (spec.kind === 'mode') return bill.jobBillMode || bill.billType || '';
     const value = allRows.find((r) => r.id === id)?.row[key];
     return value === null || value === undefined ? '' : String(value);
-  }, [billById, allRows]);
+  }, [billById, allRows, specFor]);
 
   function startEdit(id: string, key: string) {
-    if (!canEdit || !EDITABLE[key]) return;
+    if (!canEdit || !specFor(id, key)) return;
     setEditing({ id, key });
     setDraft(initialValue(id, key));
     setCellErrors((prev) => {
@@ -170,7 +172,7 @@ export function JobBillsSheetTable({ bills, fr, currency, onViewDocument, taxes,
   }
 
   async function commit(id: string, key: string, raw: string) {
-    const spec = EDITABLE[key];
+    const spec = specFor(id, key);
     if (!spec || !onUpdateBill) return;
     const before = initialValue(id, key);
     let value: string | null = raw.trim();
@@ -227,8 +229,9 @@ export function JobBillsSheetTable({ bills, fr, currency, onViewDocument, taxes,
       e.currentTarget.blur();
     } else if (e.key === 'Tab') {
       e.preventDefault();
-      const idx = editableKeys.indexOf(editing.key);
-      const key = editableKeys[idx + (e.shiftKey ? -1 : 1)];
+      const keys = editableKeysFor(editing.id);
+      const idx = keys.indexOf(editing.key);
+      const key = keys[idx + (e.shiftKey ? -1 : 1)];
       afterBlur.current = key ? { id: editing.id, key } : null;
       e.currentTarget.blur();
     }
@@ -390,7 +393,7 @@ export function JobBillsSheetTable({ bills, fr, currency, onViewDocument, taxes,
                   {columns.map((column, i) => {
                     const value = row[column.key];
                     const cid = cellId(id, column.key);
-                    const editable = canEdit && Boolean(EDITABLE[column.key]);
+                    const editable = canEdit && Boolean(specFor(id, column.key));
                     const isEditing = editing?.id === id && editing.key === column.key;
                     const error = cellErrors[cid];
                     const bg = error
@@ -405,7 +408,7 @@ export function JobBillsSheetTable({ bills, fr, currency, onViewDocument, taxes,
                     // DATE OF ENTRY stays visible while scrolling sideways.
                     const cellBase = `${bodyCell} ${bg} ${i === 0 ? 'sticky left-10 z-10' : ''}`;
                     if (isEditing) {
-                      const spec = EDITABLE[column.key]!;
+                      const spec = specFor(id, column.key)!;
                       return (
                         <td key={column.key} className={`${cellBase} !p-0 !overflow-visible`} style={{ maxWidth: px(column) }}>
                           {spec.kind === 'mode' ? (
@@ -459,6 +462,11 @@ export function JobBillsSheetTable({ bills, fr, currency, onViewDocument, taxes,
                         title={error ?? (text.length > 24 ? text : editable && !editMode ? (fr ? 'Double-cliquez pour modifier' : 'Double-click to edit') : undefined)}
                       >
                         <span className="inline-flex items-center gap-1 max-w-full">
+                          {column.key === 'supplier' && row.partner && (
+                            <span className="shrink-0 rounded bg-violet-100 px-1 py-px text-[9px] font-bold uppercase tracking-wide text-violet-800" title={`${fr ? 'Travail du partenaire' : 'Partner work'}: ${row.partner}`}>
+                              {fr ? 'Partenaire' : 'Partner'}
+                            </span>
+                          )}
                           <span className="truncate">{text}</span>
                           {saving.has(cid) && <Loader2 className="h-3 w-3 shrink-0 animate-spin text-[#2563EB]" />}
                           {saved.has(cid) && <Check className="h-3 w-3 shrink-0 text-emerald-600" />}

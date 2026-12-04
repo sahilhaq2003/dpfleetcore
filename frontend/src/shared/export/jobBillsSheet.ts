@@ -81,6 +81,8 @@ export interface JobBillSource {
   customerInvoiceNumber?: string | null;
   customerInvoiceDate?: string | Date | null;
   notes?: string | null;
+  /** Partner work record: the partner who did the job (their vehicles/drivers are not tracked). */
+  partnerName?: string | null;
   // App fields (original Job Bills list)
   driverName?: string | null;
   jobTitle?: string | null;
@@ -133,7 +135,7 @@ export function jobBillRow(bill: JobBillSource): JobBillRow {
     entryDate: dateKey(bill.entryDate) ?? dateKey(bill.createdAt),
     supplierInvoiceDate: dateKey(bill.supplierInvoiceDate),
     supplierInvoiceNumber: text(bill.supplierInvoiceNumber),
-    supplier: text(bill.supplierName) ?? text(bill.vendor),
+    supplier: text(bill.supplierName) ?? text(bill.vendor) ?? text(bill.partnerName),
     customer: text(bill.customerName),
     jobDescription: jobDescriptionFor(bill),
     time: text(bill.workTime),
@@ -151,6 +153,7 @@ export function jobBillRow(bill: JobBillSource): JobBillRow {
     invoiceTotal: amount ?? lineTotal,
     comment: text(bill.notes),
     driver: text(bill.driverName),
+    partner: text(bill.partnerName),
     jobTitle: text(bill.jobTitle),
     truckUnit: text(bill.truckUnit),
     billType: text(bill.customBillType) ?? text(bill.billType),

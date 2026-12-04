@@ -27,6 +27,7 @@ import {
   Menu,
   MapPin,
   Trash2,
+  Handshake,
   RefreshCw,
 } from 'lucide-react';
 import { apiFetch } from '../services/api/client.ts';
@@ -34,6 +35,7 @@ import { useLiveRefresh } from '../hooks/useLiveRefresh.ts';
 import { requestPageRefresh } from '../hooks/pageRefresh.ts';
 import { FONT_SCALE_META, FONT_SCALE_ORDER, useAuthStore } from '../stores/authStore.ts';
 import { NotificationCenter } from '../components/ui/NotificationCenter.tsx';
+import { useFleetPartners } from '../features/fleet/useFleetPartners.ts';
 import type { Ability } from '../shared/rbac/abilities.ts';
 
 interface SearchResults {
@@ -156,6 +158,7 @@ export function AppShell({ children }: { children: ReactNode }) {
   }, [searchQ, paletteOpen, accessToken]);
 
   const can = (ability: Ability) => Boolean(user?.abilities?.includes(ability));
+  const fleetPartners = useFleetPartners(accessToken);
   const allNavItems: Array<{ to: string; icon: typeof LayoutDashboard; fr: string; en: string; ability: Ability; badge?: number; badgeTone?: string }> = [
     { to: `${base}/dashboard`, icon: LayoutDashboard, fr: 'Tableau de bord', en: 'Dashboard', ability: 'dashboard' },
     { to: `${base}/dispatch`, icon: CalendarRange, fr: 'Répartition', en: 'Dispatch Board', ability: 'dispatch', badge: counts?.jobs },
@@ -165,6 +168,10 @@ export function AppShell({ children }: { children: ReactNode }) {
     { to: `${base}/bills/job`, icon: FileCheck2, fr: 'Factures travail', en: 'Job Bills', ability: 'dispatch', badge: counts?.recentJobBills, badgeTone: 'bg-amber-500/20 text-amber-600' },
     { to: `${base}/bills/gas`, icon: Fuel, fr: 'Factures carburant', en: 'Gas Bills', ability: 'dispatch', badge: counts?.recentGasBills, badgeTone: 'bg-amber-500/20 text-amber-600' },
     { to: `${base}/bills/other`, icon: FileCheck2, fr: 'Autres factures', en: 'Other Bills', ability: 'dispatch', badge: counts?.recentOtherBills, badgeTone: 'bg-amber-500/20 text-amber-600' },
+    // Only for companies with business partners switched on (FMJ): work done through partners.
+    ...(fleetPartners.enabled
+      ? [{ to: `${base}/partner-work`, icon: Handshake, fr: 'Travaux partenaires', en: 'Partner Work', ability: 'dispatch' as Ability }]
+      : []),
     { to: `${base}/timesheets`, icon: Clock, fr: 'Feuilles de temps', en: 'Timesheets', ability: 'approve_timesheets', badge: counts?.pendingTimesheets, badgeTone: 'bg-blue-500/20 text-blue-600' },
     { to: `${base}/recycle-bin`, icon: Trash2, fr: 'Corbeille', en: 'Recycle Bin', ability: 'delete_jobs' },
     { to: `${base}/maintenance`, icon: Wrench, fr: 'Entretien', en: 'Maintenance', ability: 'maintenance', badge: counts?.openWorkOrders, badgeTone: 'bg-amber-500/20 text-amber-600' },
