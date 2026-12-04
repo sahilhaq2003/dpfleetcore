@@ -1,5 +1,5 @@
 import { useEffect, useState, type FormEvent } from 'react';
-import { Wrench, CheckCircle2, AlertTriangle, Search, KeyRound, Pencil, Trash2, Route as RouteIcon } from 'lucide-react';
+import { Wrench, CheckCircle2, AlertTriangle, Search, KeyRound, Pencil, Trash2, Truck, Route as RouteIcon } from 'lucide-react';
 import { Link } from 'react-router';
 import { apiFetch } from '../services/api/client.ts';
 import { useAuthStore } from '../stores/authStore.ts';
@@ -379,13 +379,30 @@ export function TrucksPage() {
             <Search className="h-3.5 w-3.5 text-[var(--text-muted)] absolute left-3 top-2.5" />
             <input value={q} onChange={(e) => setQ(e.target.value)} placeholder={isFr ? 'Rechercher unité, plaque, marque…' : 'Search unit, plate, make…'} className={`${fieldInput} pl-8`} />
           </div>
-          <select value={statusFilter} onChange={(e) => setStatusFilter(e.target.value)} className={`${fieldSelect} w-auto min-w-[160px]`}>
+          <select value={statusFilter} onChange={(e) => setStatusFilter(e.target.value)} className={`${fieldSelect} w-auto min-w-[160px] hidden lg:block`}>
             <option value="">{isFr ? 'Tous les statuts' : 'All statuses'}</option>
             <option value="AVAILABLE">AVAILABLE</option>
             <option value="ASSIGNED">ASSIGNED</option>
             <option value="IN_GARAGE">IN_GARAGE</option>
             <option value="OUT_OF_SERVICE">OUT_OF_SERVICE</option>
           </select>
+          {/* Phones: status chips instead of the dropdown (desktop keeps the dropdown). */}
+          <div className="lg:hidden -mx-1 w-[calc(100%+0.5rem)] flex gap-1.5 overflow-x-auto no-scrollbar px-1 pb-0.5">
+            {[
+              { v: '', en: 'All', fr: 'Tous', dot: 'bg-slate-400' },
+              { v: 'AVAILABLE', en: 'Available', fr: 'Disponibles', dot: 'bg-emerald-500' },
+              { v: 'ASSIGNED', en: 'On a job', fr: 'En mission', dot: 'bg-blue-500' },
+              { v: 'IN_GARAGE', en: 'Garage', fr: 'Garage', dot: 'bg-amber-500' },
+              { v: 'OUT_OF_SERVICE', en: 'Out of service', fr: 'Hors service', dot: 'bg-red-500' },
+            ].map((c) => (
+              <button key={c.v || 'all'} type="button" onClick={() => setStatusFilter(c.v)} aria-pressed={statusFilter === c.v}
+                className={`shrink-0 inline-flex items-center gap-1.5 rounded-full px-3 py-1.5 text-xs font-semibold border cursor-pointer transition-colors ${
+                  statusFilter === c.v ? 'bg-[#0F172A] text-white border-[#0F172A]' : 'bg-[var(--surface)] text-[var(--text-muted)] border-[var(--border)]'
+                }`}>
+                <span className={`h-1.5 w-1.5 rounded-full ${c.dot}`} />{isFr ? c.fr : c.en}
+              </button>
+            ))}
+          </div>
         </div>
         {initialLoading ? (
           <div className="p-12 flex flex-col items-center justify-center gap-2.5 text-xs text-[var(--text-muted)]">
@@ -402,8 +419,126 @@ export function TrucksPage() {
               ))}
             </div>
           )}
+          {/* Phones & tablets: one card per truck with large touch actions (desktop keeps the table below). */}
+          <div className="lg:hidden p-3 space-y-3">
+            {items.length === 0 && (
+              <div className="py-10 text-center text-xs text-[var(--text-muted)]">
+                <Truck className="h-7 w-7 mx-auto mb-2 opacity-40" />
+                {isFr ? 'Aucun véhicule.' : 'No vehicles found.'}
+              </div>
+            )}
+            {items.map((t) => {
+              const tone = ownershipTone(t, fleetPartners);
+              const driverName = t.assignedDriverId
+                ? drivers.find((driver) => driver.id === t.assignedDriverId)?.fullName ?? (isFr ? 'Chauffeur inactif' : 'Inactive driver')
+                : null;
+              const today = new Date().toISOString().slice(0, 10);
+              const soon = new Date(Date.now() + 30 * 86_400_000).toISOString().slice(0, 10);
+              const expiryFlags = [
+                { label: isFr ? 'Immat.' : 'Reg.', date: t.registrationExpiry?.slice(0, 10) },
+                { label: isFr ? 'Assur.' : 'Ins.', date: t.insuranceExpiry?.slice(0, 10) },
+              ].filter((x) => x.date && x.date <= soon);
+              const vehicle = [t.year, t.make, t.model].filter(Boolean).join(' ');
+              const actionBtn = 'h-10 rounded-xl border text-xs font-semibold inline-flex items-center justify-center gap-1.5 cursor-pointer active:scale-[0.98] transition';
+              return (
+                <article key={t.id} className={`rounded-2xl border border-[var(--border)] bg-[var(--surface)] shadow-2xs overflow-hidden ${OWNERSHIP_ROW_CLASS[tone]}`}>
+                  {/* Header */}
+                  <div className="p-3.5 pb-2.5 flex items-start gap-3">
+                    <span className="h-11 w-11 shrink-0 rounded-xl bg-[#0F172A] text-white flex items-center justify-center">
+                      <Truck className="h-5 w-5" />
+                    </span>
+                    <div className="min-w-0 flex-1">
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <span className="text-base font-extrabold leading-tight">{t.unitNumber}</span>
+                        <span className="rounded-md bg-[var(--bg)] border border-[var(--border)] px-1.5 py-0.5 font-mono text-[11px] font-semibold">{t.plate}</span>
+                      </div>
+                      <div className="text-xs text-[var(--text-muted)] truncate mt-0.5">
+                        {vehicle || '—'} · {isFr ? t.equipmentType.labelFr : t.equipmentType.labelEn}
+                      </div>
+                    </div>
+                    <div className="shrink-0"><StatusBadge status={t.status} locale={locale} /></div>
+                  </div>
+
+                  {fleetPartners.enabled && (
+                    <div className="px-3.5 -mt-1 pb-2">
+                      <span className={`inline-flex rounded-full border px-2 py-0.5 text-[10px] font-semibold ${OWNERSHIP_BADGE_CLASS[tone]}`}>
+                        {t.ownershipType === 'PARTNER' ? t.businessPartnerName || (isFr ? 'Partenaire' : 'Partner') : (isFr ? 'Propriétaire' : 'Owner')}
+                      </span>
+                    </div>
+                  )}
+
+                  {/* Details */}
+                  <dl className="mx-3.5 mb-3 grid grid-cols-2 gap-px overflow-hidden rounded-xl border border-[var(--border)] bg-[var(--border)] text-xs">
+                    <div className="bg-[var(--surface)] p-2.5 min-w-0">
+                      <dt className="text-[10px] font-semibold uppercase tracking-wide text-[var(--text-muted)]">{isFr ? 'Chauffeur' : 'Driver'}</dt>
+                      <dd className="mt-0.5 font-medium truncate">{driverName ?? '—'}</dd>
+                    </div>
+                    <div className="bg-[var(--surface)] p-2.5 min-w-0">
+                      <dt className="text-[10px] font-semibold uppercase tracking-wide text-[var(--text-muted)]">{isFr ? 'Carte carburant' : 'Fuel card'}</dt>
+                      <dd className="mt-0.5 font-mono text-[11px] truncate">{t.cardHint ?? '—'}</dd>
+                    </div>
+                    <div className="bg-[var(--surface)] p-2.5 min-w-0 col-span-2">
+                      <dt className="text-[10px] font-semibold uppercase tracking-wide text-[var(--text-muted)]">{isFr ? 'NIV / no de série' : 'VIN'}</dt>
+                      <dd className="mt-0.5 font-mono text-[11px] break-all">{t.vin ?? <span className="italic text-[var(--text-muted)]">{isFr ? 'NIV manquant' : 'No VIN'}</span>}</dd>
+                    </div>
+                    <div className="bg-[var(--surface)] p-2.5 min-w-0 col-span-2 flex flex-wrap items-center justify-between gap-2">
+                      <div>
+                        <dt className="text-[10px] font-semibold uppercase tracking-wide text-[var(--text-muted)]">Documents</dt>
+                        <dd className="mt-0.5">
+                          <button type="button" onClick={() => openEditTruck(t)} className="text-[var(--primary)] font-semibold cursor-pointer">
+                            {t.documentCount ?? 0} {isFr ? 'fichier(s)' : 'file(s)'}
+                          </button>
+                        </dd>
+                      </div>
+                      <div className="flex flex-wrap gap-1">
+                        {expiryFlags.map((x) => (
+                          <span key={x.label} className={`rounded-md px-1.5 py-0.5 text-[10px] font-semibold ${x.date! < today ? 'bg-red-100 text-red-700' : 'bg-amber-100 text-amber-800'}`}>
+                            {x.label} {x.date! < today ? (isFr ? 'expirée' : 'expired') : x.date}
+                          </span>
+                        ))}
+                      </div>
+                    </div>
+                  </dl>
+
+                  {/* Actions */}
+                  <div className="px-3.5 pb-3.5 grid grid-cols-2 gap-2">
+                    <button type="button" onClick={() => openEditTruck(t)} className={`${actionBtn} border-[var(--border)] bg-[var(--surface)]`}>
+                      <Pencil className="h-3.5 w-3.5" /> {isFr ? 'Modifier' : 'Edit'}
+                    </button>
+                    {(t.status === 'IN_GARAGE' || t.status === 'OUT_OF_SERVICE') ? (
+                      <button type="button" onClick={() => void truckAction(t.id, 'release')} className={`${actionBtn} border-emerald-600 bg-emerald-600 text-white`}>
+                        <CheckCircle2 className="h-3.5 w-3.5" /> {isFr ? 'Libérer' : 'Release'}
+                      </button>
+                    ) : (
+                      <button type="button" onClick={() => void truckAction(t.id, 'enter-garage')} className={`${actionBtn} border-amber-300 bg-amber-50 text-amber-800 dark:bg-amber-950/30 dark:text-amber-200`}>
+                        <Wrench className="h-3.5 w-3.5" /> {isFr ? 'Au garage' : 'To garage'}
+                      </button>
+                    )}
+                    {t.status !== 'OUT_OF_SERVICE' && (
+                      <button type="button" onClick={() => void truckAction(t.id, 'out-of-service')} className={`${actionBtn} border-red-300 text-red-600 bg-[var(--surface)]`}>
+                        <AlertTriangle className="h-3.5 w-3.5" /> {isFr ? 'Hors service' : 'Out of service'}
+                      </button>
+                    )}
+                    {canTrack && (
+                      <Link to={`../map?vehicle=${encodeURIComponent(t.id)}`} relative="path" className={`${actionBtn} border-blue-200 text-[#2563EB] bg-[var(--surface)]`}>
+                        <RouteIcon className="h-3.5 w-3.5" /> {isFr ? 'Suivre' : 'Track'}
+                      </Link>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => setDeleteTarget({ id: t.id, label: `${t.unitNumber} (${t.plate})` })}
+                      className={`${actionBtn} border-red-200 text-red-600 bg-[var(--surface)] ${canTrack ? '' : 'col-span-2'}`}
+                    >
+                      <Trash2 className="h-3.5 w-3.5" /> {isFr ? 'Supprimer' : 'Delete'}
+                    </button>
+                  </div>
+                </article>
+              );
+            })}
+          </div>
+
           {/* Fixed layout: columns share the page width and content wraps, so the table never scrolls sideways. */}
-          <table className="w-full table-fixed text-xs">
+          <table className="hidden lg:table w-full table-fixed text-xs">
             <thead>
               <tr className="border-b border-[var(--border)] bg-[var(--bg)]/50 text-left text-[var(--text-muted)]">
                 <th className="w-[19%] md:w-[15%] p-2.5 font-semibold">{isFr ? 'Camion' : 'Truck'}</th>
