@@ -19,9 +19,9 @@ import {
   DocumentsPage,
   LiveMapPage,
   MaintenancePage,
-  ReportsAnalyticsPage,
   WeeklyTimesheetsPage,
 } from '../pages/OperationsPages.tsx';
+import { ReportsAnalyticsPage } from '../pages/ReportsPage.tsx';
 import {
   ActivateAccountPage,
   ApplicationStatusPage,

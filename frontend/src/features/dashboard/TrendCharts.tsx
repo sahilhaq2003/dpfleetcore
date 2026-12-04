@@ -255,6 +255,86 @@ export function ShareDonut({ slices, centerValue, centerLabel, format = String }
   );
 }
 
+/* ── Generic ranked horizontal bars (vehicles, clients, vendors…) ─────── */
+export function RankedBars({ data, format = String, color, valueLabel, max = 10 }: {
+  data: Array<{ name: string; value: number; hint?: string }>;
+  format?: (n: number) => string;
+  color?: string;
+  valueLabel: string;
+  /** Rows shown (largest first); the rest are summed into "Other". */
+  max?: number;
+}) {
+  const t = useChartTheme();
+  const fill = color ?? t.series[0]!;
+  const rows = useMemo(() => {
+    const sorted = data.filter((d) => d.value > 0).sort((a, b) => b.value - a.value);
+    if (sorted.length <= max) return sorted;
+    const rest = sorted.slice(max - 1);
+    return [...sorted.slice(0, max - 1), { name: `Other (${rest.length})`, value: rest.reduce((s, r) => s + r.value, 0) }];
+  }, [data, max]);
+  return (
+    <div style={{ height: Math.max(120, rows.length * 30 + 16) }}>
+      <ResponsiveContainer width="100%" height="100%">
+        <BarChart data={rows} layout="vertical" margin={{ top: 0, right: 64, left: 0, bottom: 0 }} barCategoryGap={8}>
+          <XAxis type="number" hide />
+          <YAxis type="category" dataKey="name" width={150} tick={{ fontSize: 11, fill: t.axis }} tickLine={false} axisLine={false}
+            tickFormatter={(v: string) => (v.length > 22 ? `${v.slice(0, 21)}…` : v)} />
+          <Tooltip
+            cursor={{ fill: t.grid, opacity: 0.5 }}
+            content={({ active, payload }: TipProps) => {
+              const p = active ? (payload?.[0]?.payload as (typeof rows)[number] | undefined) : undefined;
+              return p ? <TipBox title={p.name} lines={[
+                { color: fill, label: valueLabel, value: format(p.value) },
+                ...('hint' in p && p.hint ? [{ label: '', value: p.hint }] : []),
+              ]} /> : null;
+            }}
+          />
+          <Bar dataKey="value" fill={fill} radius={[0, 4, 4, 0]} maxBarSize={18}
+            label={{ position: 'right', fontSize: 11, fill: t.axis, formatter: (v: unknown) => format(Number(v)) }} />
+        </BarChart>
+      </ResponsiveContainer>
+    </div>
+  );
+}
+
+/* ── Stacked columns per period (e.g. spending by category per week) ── */
+export function StackedColumns({ data, series, format = String, periodLabel }: {
+  data: Array<{ period: string; label: string } & Record<string, number | string>>;
+  series: Array<{ key: string; label: string; color: string }>;
+  format?: (n: number) => string;
+  periodLabel: string;
+}) {
+  const t = useChartTheme();
+  return (
+    <div className="h-60">
+      <ResponsiveContainer width="100%" height="100%">
+        <BarChart data={data} margin={{ top: 8, right: 8, left: 0, bottom: 0 }} barCategoryGap="22%">
+          <CartesianGrid vertical={false} stroke={t.grid} />
+          <XAxis dataKey="label" tick={{ fontSize: 10, fill: t.axis }} tickLine={false} axisLine={{ stroke: t.grid }} minTickGap={12} />
+          <YAxis tick={{ fontSize: 10, fill: t.axis }} tickLine={false} axisLine={false} width={44}
+            tickFormatter={(v: number) => (Math.abs(v) >= 1000 ? `${Math.round(v / 100) / 10}k` : String(v))} />
+          <Tooltip
+            cursor={{ fill: t.grid, opacity: 0.5 }}
+            content={({ active, payload }: TipProps) => {
+              const p = active ? (payload?.[0]?.payload as (typeof data)[number] | undefined) : undefined;
+              if (!p) return null;
+              const total = series.reduce((s, x) => s + Number(p[x.key] ?? 0), 0);
+              return <TipBox title={`${periodLabel} ${p.period}`} lines={[
+                ...series.map((x) => ({ color: x.color, label: x.label, value: format(Number(p[x.key] ?? 0)) })),
+                { label: 'Total', value: format(total) },
+              ]} />;
+            }}
+          />
+          {series.map((x, i) => (
+            <Bar key={x.key} dataKey={x.key} stackId="s" fill={x.color} maxBarSize={36}
+              radius={i === series.length - 1 ? [4, 4, 0, 0] : [0, 0, 0, 0]} />
+          ))}
+        </BarChart>
+      </ResponsiveContainer>
+    </div>
+  );
+}
+
 /* ── Ranked horizontal bars (driver hours) ───────────────────────────── */
 export function DriverHoursBars({ data, labels }: { data: DashboardTrends['driverHours']; labels: { hours: string; jobs: string } }) {
   const t = useChartTheme();

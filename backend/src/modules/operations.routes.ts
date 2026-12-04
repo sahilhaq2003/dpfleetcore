@@ -1539,20 +1539,23 @@ async function queryAnalytics(companyId: string, from?: string, to?: string, q?:
     prisma.job.findMany({
       where: {
         companyId,
+        // Jobs in the recycle bin are not part of the reports.
+        deletedAt: null,
         ...(dateFilter ? { serviceDate: dateFilter } : {}),
         ...(q ? { OR: [{ jobNumber: { contains: q } }, { clientReference: { contains: q } }, { title: { contains: q } }, { clientNameSnapshot: { contains: q } }, { location: { contains: q } }] } : {}),
       },
       orderBy: { serviceDate: 'desc' },
-      take: 300,
+      // Enough for a year of a small fleet, so charts and totals are complete for normal periods.
+      take: 2000,
     }),
     prisma.billReceipt.findMany({
       where: {
         companyId,
         ...(dateFilter ? { billDate: dateFilter } : {}),
-        ...(q ? { OR: [{ billNumber: { contains: q } }, { vendor: { contains: q } }] } : {}),
+        ...(q ? { OR: [{ billNumber: { contains: q } }, { vendor: { contains: q } }, { supplierName: { contains: q } }, { customerName: { contains: q } }, { partnerName: { contains: q } }] } : {}),
       },
       orderBy: { billDate: 'desc' },
-      take: 300,
+      take: 2000,
     }),
     prisma.timesheet.findMany({
       where: {
@@ -1575,6 +1578,14 @@ async function queryAnalytics(companyId: string, from?: string, to?: string, q?:
   const approvedGasOtherTotal = bills
     .filter((b) => b.status === 'approved' && (b.receiptCategory === 'gas' || b.receiptCategory === 'other'))
     .reduce((s, b) => s + Number(b.amount ?? 0), 0);
+
+  /** Job bill value as in the billing spreadsheet: the invoiced amount, else hours/trips × rate. */
+  const billValue = (b: (typeof bills)[number]) => {
+    if (b.amount !== null) return Number(b.amount);
+    if (b.quantityValue !== null && b.rate !== null) return Math.round(Number(b.quantityValue) * Number(b.rate) * 100) / 100;
+    return 0;
+  };
+  const jobBillsTotal = jobBills.filter((b) => b.status !== 'rejected').reduce((s, b) => s + billValue(b), 0);
 
   const finalizedDriverWorkHours = finalizedWeeks.reduce((s, w) => s + w.totalNetWorkSec / 3600, 0);
   const finalizedTravelHours = finalizedWeeks.reduce((s, w) => s + w.totalTravelSec / 3600, 0);
@@ -1613,6 +1624,7 @@ async function queryAnalytics(companyId: string, from?: string, to?: string, q?:
       gasBillsAmount: Number(gasBills.reduce((s, b) => s + Number(b.amount ?? 0), 0).toFixed(2)),
       gasLitres: Number(gasBills.reduce((s, b) => s + Number(b.litres ?? 0), 0).toFixed(2)),
       jobBillsCount: jobBills.length,
+      jobBillsTotal: Number(jobBillsTotal.toFixed(2)),
       otherBillsCount: otherBills.length,
       otherBillsAmount: Number(otherBills.reduce((s, b) => s + Number(b.amount ?? 0), 0).toFixed(2)),
       finalizedDriverWorkHours: Number(finalizedDriverWorkHours.toFixed(2)),
@@ -1647,6 +1659,11 @@ async function queryAnalytics(companyId: string, from?: string, to?: string, q?:
       billNumber: b.billNumber ?? '',
       vendor: b.vendor ?? '',
       amount: b.amount ? Number(b.amount) : 0,
+      /** Amount, or hours/trips × rate for job bills without an invoiced amount. */
+      total: billValue(b),
+      rate: b.rate ? Number(b.rate) : 0,
+      customer: b.customerName ?? '',
+      partner: b.partnerName ?? '',
       litres: b.litres ? Number(b.litres) : 0,
       quantityValue: b.quantityValue ? Number(b.quantityValue) : 0,
       quantityUnit: b.quantityUnit ?? '',

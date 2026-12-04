@@ -174,7 +174,12 @@ body {
   html, body, #root { height: auto !important; overflow: visible !important; background: #fff !important; }
   [data-print-hide] { display: none !important; }
   .print-avoid-break { break-inside: avoid; }
+  /* Reports: keep chart and card colours, A4 pages, no on-screen controls inside cards. */
+  .report-page, .report-page * { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+  .report-page section header button { display: none !important; }
+  .report-page .max-h-72 { max-height: none !important; }
 }
+@page { size: A4; margin: 12mm; }
 
 /* Public marketing website only (wrapped in .public-site) — dashboards keep their own typography */
 .public-site {
