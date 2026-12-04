@@ -4,7 +4,7 @@
  * a record only names the partner plus the job and billing details. Each record is a job bill,
  * so it also appears in the Job Bills billing spreadsheet and its Excel download.
  */
-import { Fragment, useEffect, useMemo, useState, type FormEvent } from 'react';
+import { Fragment, useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
 import { useNavigate } from 'react-router';
 import { FileSpreadsheet, Handshake, Loader2, MessageSquare, Pencil, Plus, Search, Trash2, Wand2, X } from 'lucide-react';
 import { parseDispatchMessage } from '../shared/dispatch-message/parse.ts';
@@ -101,10 +101,22 @@ export function PartnerWorkPage() {
     apiFetch<{ items: typeof clients }>('/api/v1/clients', { token: accessToken }).then((r) => setClients(r.items)).catch(() => setClients([]));
   }, [accessToken]);
 
-  /** Read the pasted dispatch message and fill the job fields that are still empty (nothing typed is overwritten). */
-  function fillFromMessage() {
-    const raw = form.partnerMessage.trim();
-    if (!raw) return;
+  /** Latest form, for the auto-fill timer (avoids filling from a stale copy). */
+  const formRef = useRef(form);
+  formRef.current = form;
+  /** Values the message filled in; a field still equal to its entry here may be refilled when the message changes. */
+  const autoFilled = useRef<Partial<Record<keyof ReturnType<typeof emptyForm>, string>>>({});
+  const autoTimer = useRef<number | null>(null);
+  useEffect(() => () => { if (autoTimer.current) window.clearTimeout(autoTimer.current); }, []);
+
+  /**
+   * Read the dispatch message and fill the job fields. Only empty fields, or fields the message filled
+   * before and nobody changed since, are written — anything typed by hand is kept.
+   * 'auto' runs on paste and shortly after typing stops; 'manual' is the button.
+   */
+  function fillFromMessage(raw: string, mode: 'auto' | 'manual') {
+    const form = formRef.current;
+    if (!raw.trim()) return;
     const r = parseDispatchMessage(raw, {
       today: localToday(),
       timezone: user?.timeZone || 'America/Toronto',
@@ -115,11 +127,15 @@ export function PartnerWorkPage() {
     const place = f.siteLocation.value
       ?? ([f.pickupLocation.value, f.dumpLocation.value].filter(Boolean).join(' → ') || null);
     const filled: string[] = [];
-    const next = { ...form };
-    // A field is filled only if empty (the date also when it is still the default "today").
+    const next = { ...form, partnerMessage: raw };
+    const auto = autoFilled.current;
+    // Writable: empty, still the value the message put there, or (date) still the default "today".
+    const writable = (key: keyof typeof form) =>
+      !form[key] || auto[key] === form[key] || (key === 'billDate' && form.billDate === today());
     const put = (key: keyof typeof form, value: string | null | undefined, label: string) => {
-      if (!value || (form[key] && !(key === 'billDate' && form.billDate === today()))) return;
+      if (!value || !writable(key) || form[key] === value) return;
       next[key] = value;
+      auto[key] = value;
       filled.push(label);
     };
     put('billDate', f.jobDate.value, 'date');
@@ -128,12 +144,29 @@ export function PartnerWorkPage() {
     put('workTime', f.startTime.value, fr ? 'heure' : 'time');
     put('jobNumberRef', f.clientJobRef.value, fr ? 'no de travail' : 'job no.');
     put('productComment', f.material.value, fr ? 'produit' : 'product');
-    if (f.billingMethod.value && form.jobBillMode === 'by_hour' && f.billingMethod.value !== 'by_hour') { next.jobBillMode = f.billingMethod.value; filled.push('mode'); }
-    setForm(next);
-    setFillNote(filled.length
-      ? (fr ? `Rempli depuis le message : ${filled.join(', ')}. Vérifiez avant d’enregistrer.` : `Filled from the message: ${filled.join(', ')}. Check before saving.`)
-      : (fr ? 'Rien de nouveau trouvé dans le message (les champs déjà remplis ne sont pas modifiés).' : 'Nothing new found in the message (fields you already filled are kept).'));
+    // Mode: the default (by hour) or a mode the message chose earlier may follow the message.
+    if (f.billingMethod.value && f.billingMethod.value !== form.jobBillMode && (form.jobBillMode === 'by_hour' || auto.jobBillMode === form.jobBillMode)) {
+      next.jobBillMode = f.billingMethod.value;
+      auto.jobBillMode = f.billingMethod.value;
+      filled.push('mode');
+    }
+    if (filled.length) setForm(next);
+    if (filled.length) {
+      setFillNote(fr
+        ? `Rempli automatiquement depuis le message : ${filled.join(', ')}. Vérifiez avant d’enregistrer.`
+        : `Filled automatically from the message: ${filled.join(', ')}. Check before saving.`);
+    } else if (mode === 'manual') {
+      setFillNote(fr ? 'Rien de nouveau trouvé dans le message (les champs modifiés à la main sont conservés).' : 'Nothing new found in the message (fields you changed by hand are kept).');
+    }
   }
+
+  function onMessageChange(value: string, pasted: boolean) {
+    setForm((f) => ({ ...f, partnerMessage: value }));
+    if (autoTimer.current) window.clearTimeout(autoTimer.current);
+    // Paste → fill right away; typing → fill once the user pauses.
+    autoTimer.current = window.setTimeout(() => fillFromMessage(value, 'auto'), pasted ? 0 : 900);
+  }
+  const pastedRef = useRef(false);
 
   async function load() {
     if (!accessToken) return;
@@ -174,6 +207,7 @@ export function PartnerWorkPage() {
   function openNew() {
     setEditId(null);
     setForm(emptyForm(partnerFilter || partners.partners[0]?.name || ''));
+    autoFilled.current = {};
     setFillNote('');
     setError('');
     setFormOpen(true);
@@ -200,6 +234,7 @@ export function PartnerWorkPage() {
       notes: b.notes ?? '',
       partnerMessage: b.partnerMessage ?? '',
     });
+    autoFilled.current = {};
     setFillNote('');
     setError('');
     setFormOpen(true);
@@ -349,7 +384,7 @@ export function PartnerWorkPage() {
               <label htmlFor="partner-message" className="text-xs font-bold text-blue-900 dark:text-blue-200 flex items-center gap-1.5">
                 <MessageSquare className="h-3.5 w-3.5" /> {fr ? 'Message de répartition du partenaire' : 'Partner dispatch message'}
               </label>
-              <button type="button" onClick={fillFromMessage} disabled={!form.partnerMessage.trim()} className={`${secondaryBtn} !py-1.5 disabled:opacity-50`}>
+              <button type="button" onClick={() => fillFromMessage(form.partnerMessage, 'manual')} disabled={!form.partnerMessage.trim()} className={`${secondaryBtn} !py-1.5 disabled:opacity-50`}>
                 <Wand2 className="h-3.5 w-3.5" /> {fr ? 'Remplir depuis le message' : 'Fill from message'}
               </button>
             </div>
@@ -357,7 +392,8 @@ export function PartnerWorkPage() {
               id="partner-message"
               rows={4}
               value={form.partnerMessage}
-              onChange={(e) => { setForm((f) => ({ ...f, partnerMessage: e.target.value })); setFillNote(''); }}
+              onPaste={() => { pastedRef.current = true; }}
+              onChange={(e) => { const pasted = pastedRef.current; pastedRef.current = false; onMessageChange(e.target.value, pasted); }}
               placeholder={fr ? 'Collez ici le message envoyé au partenaire ou reçu (SMS, WhatsApp, courriel)…' : 'Paste the message sent to or received from the partner (SMS, WhatsApp, email)…'}
               className={`${fieldInput} font-mono text-[12px] leading-relaxed`}
             />
