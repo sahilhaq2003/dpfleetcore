@@ -904,7 +904,7 @@ export function BillsPage({ category }: { category: 'job' | 'gas' | 'other' }) {
       <div className="grid sm:grid-cols-5 gap-2 rounded-2xl border border-[var(--border)] bg-[var(--surface)] p-3 text-xs">
         <SearchableSelect value={billDriverFilter} onChange={setBillDriverFilter} placeholder={fr ? 'Tous les chauffeurs' : 'All drivers'} searchPlaceholder={fr ? 'Rechercher…' : 'Search…'} emptyLabel={fr ? 'Aucun résultat' : 'No matches found'}
           options={drivers.map((driver) => ({ value: driver.id, label: driver.fullName }))} />
-        <SearchableSelect value={billJobFilter} onChange={setBillJobFilter} placeholder={fr ? 'Tous les travaux' : 'All jobs'} searchPlaceholder={fr ? 'Rechercher…' : 'Search…'} emptyLabel={fr ? 'Aucun résultat' : 'No matches found'}
+        <SearchableSelect value={billJobFilter} onChange={setBillJobFilter} placeholder={fr ? 'Tous les numéros de travail' : 'All job numbers'} searchPlaceholder={fr ? 'Rechercher un numéro de travail…' : 'Search job number…'} emptyLabel={fr ? 'Aucun numéro trouvé' : 'No job number found'}
           options={jobs.map((job) => ({ value: job.id, label: job.jobNumber, sublabel: job.title ?? undefined }))} />
         <select className={fieldSelect} value={billStatusFilter} onChange={(e) => setBillStatusFilter(e.target.value)}>
           <option value="">{fr ? 'Tous les statuts' : 'All statuses'}</option>
@@ -953,15 +953,23 @@ export function BillsPage({ category }: { category: 'job' | 'gas' | 'other' }) {
               onClick={async () => {
                 if (!accessToken) return;
                 try {
-                  const r = await apiFetch<{ checked: number; filled: number; linked: number }>('/api/v1/bills/fill-from-dispatch', { method: 'POST', token: accessToken, body: '{}' });
-                  setError(fr ? `Rempli depuis la répartition : ${r.filled} facture(s) complétée(s), ${r.linked} reliée(s) à un travail.` : `Filled from dispatch: ${r.filled} bill(s) completed, ${r.linked} linked to a job.`);
+                  const r = await apiFetch<{ checked: number; filled: number; linked: number; created: number }>('/api/v1/bills/fill-from-dispatch', {
+                    method: 'POST',
+                    token: accessToken,
+                    body: JSON.stringify(billJobFilter ? { jobIds: [billJobFilter] } : {}),
+                  });
+                  setError(fr
+                    ? `Rempli depuis la répartition : ${r.created} facture(s) créée(s), ${r.filled} complétée(s), ${r.linked} reliée(s) à un travail.`
+                    : `Filled from dispatch: ${r.created} bill(s) created, ${r.filled} completed, ${r.linked} linked to a job.`);
                   await load();
                 } catch (x) {
                   setError(x instanceof ApiClientError ? `${x.code}: ${x.messageKey}` : 'Failed');
                 }
               }}
               className={secondaryBtn}
-              title={fr ? 'Relier les factures à leur travail et compléter les champs vides depuis la répartition' : 'Link bills to their job and fill empty fields from dispatch'}
+              title={fr
+                ? (billJobFilter ? 'Créer ou remplir la facture du travail sélectionné depuis sa répartition' : 'Créer les factures manquantes et compléter les champs depuis chaque répartition')
+                : (billJobFilter ? 'Create or fill the selected job bill from its dispatch' : 'Create missing bills and fill fields from each dispatch')}
             >
               {fr ? 'Remplir depuis la répartition' : 'Fill from dispatch'}
             </button>

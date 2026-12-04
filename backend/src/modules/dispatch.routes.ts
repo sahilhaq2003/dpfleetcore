@@ -9,6 +9,7 @@ import { driverPatchViolations } from '../domain/rbac/permissions.ts';
 import { requireAuth, requirePermission, requireTenant } from '../middleware/auth.ts';
 import { AppError } from '../middleware/errorHandler.ts';
 import { createNotification, writeAudit } from '../services/audit.ts';
+import { nextCompactJobNumber } from '../services/jobNumber.ts';
 
 export const dispatchRouter = Router();
 
@@ -37,12 +38,6 @@ const jobCreateSchema = z.object({
   originalSms: z.string().max(8000).nullable().optional(),
   stops: z.array(stopSchema).default([]),
 });
-
-async function nextJobNumber(companyId: string): Promise<string> {
-  const year = new Date().getUTCFullYear();
-  const count = await prisma.job.count({ where: { companyId } });
-  return `VF-${year}-${String(count + 1).padStart(5, '0')}`;
-}
 
 dispatchRouter.get('/jobs', requireAuth, requireTenant, requirePermission('jobs.read.all'), async (req, res, next) => {
   try {
@@ -104,7 +99,7 @@ dispatchRouter.post('/jobs', requireAuth, requireTenant, requirePermission('jobs
     ]);
     if (data.clientId && !client) throw new AppError(404, 'CLIENT_NOT_FOUND', 'client.notFound');
 
-    const jobNumber = await nextJobNumber(companyId);
+    const jobNumber = await nextCompactJobNumber(companyId, data.serviceDate);
     const created = await prisma.$transaction(async (tx) => {
       const job = await tx.job.create({
         data: {
@@ -166,7 +161,7 @@ dispatchRouter.post('/jobs/:id/duplicate', requireAuth, requireTenant, requirePe
         ? req.body.serviceDate
         : new Date().toISOString().slice(0, 10);
 
-    const jobNumber = await nextJobNumber(companyId);
+    const jobNumber = await nextCompactJobNumber(companyId, serviceDateStr);
     const copy = await prisma.$transaction(async (tx) => {
       const created = await tx.job.create({
         data: {

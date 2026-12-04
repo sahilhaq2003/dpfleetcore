@@ -93,7 +93,9 @@ export function jobBillFromJob(opts: {
     customerName: customer,
     workTime: job.startTime && job.endTime ? `${job.startTime} - ${job.endTime}` : job.startTime || null,
     workPlace: job.location?.trim() || null,
-    jobNumberRef: job.clientReference?.trim() || job.jobNumber,
+    // The internal dispatch number is unique per company and always identifies the exact job.
+    // Client references can be reused across several dispatches, so they must not replace it.
+    jobNumberRef: job.jobNumber,
     productComment: job.materialText?.trim() || job.jobType?.trim() || null,
     jobBillMode: mode,
     billType: mode,

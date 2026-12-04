@@ -24,6 +24,7 @@ import { jobBillColumnsFor, jobBillRowWithTaxes, normalizeJobBillTaxes, type Job
 import { parseDispatchMessage } from '../domain/dispatch-message/parse.ts';
 import { FLEET_PARTNERS_KEY, findPartner, normalizeFleetPartners } from '../domain/fleet/partners.ts';
 import { autoBillToMerge, fillJobBillsFromDispatch, syncJobBillOnCompletion } from '../services/jobBillAutoFill.ts';
+import { nextCompactJobNumber } from '../services/jobNumber.ts';
 import { libreTranslateClient, myMemoryClient, translateParsedMessage } from '../services/translation.ts';
 import { env } from '../config/env.ts';
 
@@ -306,9 +307,8 @@ operationsRouter.post('/jobs', requireAuth, requireTenant, requireAbility('dispa
     const client = await prisma.client.findFirst({ where: { id: body.clientId, companyId } });
     if (!client) throw new AppError(404, 'CLIENT_NOT_FOUND', 'client.notFound');
     const truckType = await resolvedTruckType(companyId, body.assignedVehicleId, body.truckType);
+    const jobNumber = await nextCompactJobNumber(companyId, body.jobDate);
     const created = await prisma.$transaction(async (tx) => {
-      const stamp = body.jobDate.replaceAll('-', '');
-      const jobNumber = `VF-${stamp}-${Math.floor(Math.random() * 1_000_000).toString().padStart(6, '0')}`;
       // A driver chosen at creation = assigned straight away (no separate "Assign" click; truck optional).
       const initialStatus = body.assignedDriverId ? AssignmentStatus.ASSIGNED : AssignmentStatus.SCHEDULED;
       const resolvedTitle = body.title?.trim() || `${body.jobType} — ${client.name}`;
@@ -1052,13 +1052,14 @@ operationsRouter.post('/client-requests/:id/convert', requireAuth, requireTenant
   try {
     const input = convertRequestInput.parse(req.body);
     const companyId = req.tenant!.companyId;
+    const requestId = id.parse(req.params.id);
+    const requestForNumber = await prisma.clientRequest.findFirst({ where: { id: requestId, companyId }, select: { requestedDate: true } });
+    if (!requestForNumber) throw new AppError(404, 'REQUEST_NOT_FOUND', 'request.notFound');
+    const jobNumber = await nextCompactJobNumber(companyId, requestForNumber.requestedDate.toISOString().slice(0, 10));
     const result = await prisma.$transaction(async (tx) => {
-      const requestId = id.parse(req.params.id);
       const request = await tx.clientRequest.findFirst({ where: { id: requestId, companyId } });
       if (!request) throw new AppError(404, 'REQUEST_NOT_FOUND', 'request.notFound');
       if (!['new', 'reviewed'].includes(request.status)) throw new AppError(409, 'REQUEST_ALREADY_FINAL', 'request.alreadyFinal');
-      const stamp = request.requestedDate.toISOString().slice(0, 10).replaceAll('-', '');
-      const jobNumber = `VF-${stamp}-${Math.floor(Math.random() * 1_000_000).toString().padStart(6, '0')}`;
       const job = await tx.job.create({
         data: {
           id: ulid(), companyId, jobNumber, title: input.title, clientId: request.clientId,
@@ -1241,8 +1242,8 @@ operationsRouter.post('/bills', requireAuth, requireTenant, async (req, res, nex
 operationsRouter.post('/bills/fill-from-dispatch', requireAuth, requireTenant, requireAbility('dispatch'), async (req, res, next) => {
   try {
     if (req.principal!.veloceRole === 'driver') throw new AppError(403, 'FORBIDDEN', 'auth.forbidden');
-    const body = z.object({ billIds: z.array(id).max(2000).optional() }).parse(req.body ?? {});
-    const result = await fillJobBillsFromDispatch(req.tenant!.companyId, req.principal!.userId, body.billIds);
+    const body = z.object({ billIds: z.array(id).max(2000).optional(), jobIds: z.array(id).max(2000).optional() }).parse(req.body ?? {});
+    const result = await fillJobBillsFromDispatch(req.tenant!.companyId, req.principal!.userId, body.billIds, body.jobIds);
     await writeAudit({ req, action: 'BILLS_FILLED_FROM_DISPATCH', entityType: 'BillReceipt', newValue: result });
     res.json(result);
   } catch (error) { next(error); }

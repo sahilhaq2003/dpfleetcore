@@ -121,7 +121,13 @@ export async function syncJobBillOnCompletion(companyId: string, jobId: string, 
 }
 
 /** "Fill from dispatch": fill the missing details of job bills linked to a job (optionally only some). */
-export async function fillJobBillsFromDispatch(companyId: string, userId: string, billIds?: string[]): Promise<{ checked: number; filled: number; linked: number }> {
+export async function fillJobBillsFromDispatch(
+  companyId: string,
+  userId: string,
+  billIds?: string[],
+  jobIds?: string[],
+): Promise<{ checked: number; filled: number; linked: number; created: number }> {
+  const jobScope = jobIds?.length ? { jobId: { in: jobIds } } : {};
   // Connect bills not linked to a job yet: exact job number (or client reference) matching exactly one job.
   let linked = 0;
   const unlinked = await prisma.billReceipt.findMany({
@@ -132,14 +138,48 @@ export async function fillJobBillsFromDispatch(companyId: string, userId: string
   for (const b of unlinked) {
     const ref = b.jobNumberRef!.trim();
     if (!ref) continue;
-    const jobs = await prisma.job.findMany({ where: { companyId, deletedAt: null, OR: [{ jobNumber: ref }, { clientReference: ref }] }, select: { id: true }, take: 2 });
+    const jobs = await prisma.job.findMany({
+      where: { companyId, deletedAt: null, ...(jobIds?.length ? { id: { in: jobIds } } : {}), OR: [{ jobNumber: ref }, { clientReference: ref }] },
+      select: { id: true },
+      take: 2,
+    });
     if (jobs.length === 1) {
       await prisma.billReceipt.update({ where: { id: b.id }, data: { jobId: jobs[0]!.id } });
       linked++;
     }
   }
+
+  // Older completed dispatches predate completion auto-fill. Create their missing spreadsheet rows
+  // when this command runs, but never create unrelated rows for an explicit bill-only selection.
+  let created = 0;
+  if (!billIds?.length) {
+    const completedJobs = await prisma.job.findMany({
+      where: {
+        companyId,
+        deletedAt: null,
+        status: { in: ['COMPLETED', 'APPROVED', 'CLOSED'] },
+        ...(jobIds?.length ? { id: { in: jobIds } } : {}),
+      },
+      select: { id: true },
+      orderBy: [{ serviceDate: 'desc' }, { createdAt: 'desc' }],
+      take: 2000,
+    });
+    if (completedJobs.length) {
+      const existing = await prisma.billReceipt.findMany({
+        where: { companyId, receiptCategory: 'job', jobId: { in: completedJobs.map((job) => job.id) } },
+        select: { jobId: true },
+      });
+      const billed = new Set(existing.map((bill) => bill.jobId).filter((value): value is string => Boolean(value)));
+      for (const job of completedJobs) {
+        if (billed.has(job.id)) continue;
+        const result = await syncJobBillOnCompletion(companyId, job.id, userId);
+        if (result.created) created++;
+      }
+    }
+  }
+
   const bills = await prisma.billReceipt.findMany({
-    where: { companyId, receiptCategory: 'job', jobId: { not: null }, ...(billIds?.length ? { id: { in: billIds } } : {}) },
+    where: { companyId, receiptCategory: 'job', jobId: { not: null }, ...jobScope, ...(billIds?.length ? { id: { in: billIds } } : {}) },
     take: 2000,
   });
   const cache = new Map<string, Awaited<ReturnType<typeof suggestionFor>>>();
@@ -150,7 +190,7 @@ export async function fillJobBillsFromDispatch(companyId: string, userId: string
     if (!s) continue;
     if (Object.keys(await fillBill(bill, s.suggested, userId)).length) filled++;
   }
-  return { checked: bills.length, filled, linked };
+  return { checked: bills.length, filled, linked, created };
 }
 
 /**
