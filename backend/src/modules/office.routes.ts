@@ -1,4 +1,4 @@
-import { Router } from 'express';
+import { Router, type Request } from 'express';
 import { createHash } from 'node:crypto';
 import { mkdirSync, writeFileSync, existsSync, unlinkSync } from 'node:fs';
 import { extname, resolve } from 'node:path';
@@ -34,7 +34,10 @@ officeRouter.get('/documents', requireAuth, requireTenant, async (req, res, next
   try {
     const companyId = req.tenant!.companyId;
     const isOffice = req.principal!.permissions.has('documents.read.all');
-    const truckFilter = typeof req.query.truckId === 'string' && req.query.truckId ? { truckId: req.query.truckId } : {};
+    const truckFilter = {
+      ...(typeof req.query.truckId === 'string' && req.query.truckId ? { truckId: req.query.truckId } : {}),
+      ...(typeof req.query.driverId === 'string' && req.query.driverId ? { driverId: req.query.driverId } : {}),
+    };
     const items = await prisma.document.findMany({
       where: isOffice ? { companyId, ...truckFilter } : { companyId, uploadedById: req.principal!.userId, ...truckFilter },
       include: { extractions: { orderBy: { createdAt: 'desc' }, take: 1 } },
@@ -83,6 +86,10 @@ officeRouter.post('/documents', requireAuth, requireTenant, upload.single('file'
       timesheetId ? prisma.timesheet.findFirst({ where: { id: timesheetId, companyId } }) : null,
     ]);
     if (driverId && !driver) throw new AppError(404, 'DRIVER_NOT_FOUND', 'driver.notFound');
+    // Driver papers (licence, medical…) are filed by the office; a driver may only attach files to their own profile.
+    if (driverId && !req.principal!.permissions.has('drivers.manage') && driverId !== req.principal!.driverId) {
+      throw new AppError(403, 'FORBIDDEN', 'auth.forbidden');
+    }
     if (truckId && !truck) throw new AppError(404, 'TRUCK_NOT_FOUND', 'truck.notFound');
     if (timesheetId && !timesheet) throw new AppError(404, 'TIMESHEET_NOT_FOUND', 'timesheet.notFound');
 
@@ -99,8 +106,8 @@ officeRouter.post('/documents', requireAuth, requireTenant, upload.single('file'
           sizeBytes: file.size,
           sha256,
           documentType,
-          // Truck papers (registration, insurance…) are records to keep, not tickets for OCR review.
-          status: documentType.startsWith('TRUCK_') ? 'UPLOADED' : 'REVIEW_REQUIRED',
+          // Truck and driver papers (registration, insurance, licence…) are records to keep, not tickets for OCR review.
+          status: documentType.startsWith('TRUCK_') || documentType.startsWith('DRIVER_') ? 'UPLOADED' : 'REVIEW_REQUIRED',
           malwareScan: 'NOT_CONFIGURED',
           uploadedById: req.principal!.userId,
           assignmentId,
@@ -151,26 +158,31 @@ officeRouter.get('/documents/:id/file', requireAuth, requireTenant, async (req, 
   }
 });
 
-// ── Truck papers: edit & delete (registration, insurance, inspection…) ─────────
-// Only documents attached to a truck with a TRUCK_* type, by users who manage the fleet.
-// Job tickets, receipts and timesheet proofs keep their OCR / verification workflow.
+// ── Truck & driver papers: edit & delete (registration, insurance, licence…) ──
+// Only documents attached to a truck (TRUCK_* type, users who manage the fleet) or to a driver
+// (DRIVER_* type, users who manage drivers). Job tickets, receipts and timesheet proofs keep
+// their OCR / verification workflow.
 const TRUCK_DOCUMENT_TYPES = ['TRUCK_REGISTRATION', 'TRUCK_INSURANCE', 'TRUCK_INSPECTION', 'TRUCK_PERMIT', 'TRUCK_OTHER'] as const;
+const DRIVER_DOCUMENT_TYPES = ['DRIVER_LICENCE', 'DRIVER_MEDICAL', 'DRIVER_ID', 'DRIVER_CONTRACT', 'DRIVER_TRAINING', 'DRIVER_RECORD', 'DRIVER_OTHER'] as const;
 
-async function findTruckDocument(companyId: string, id: string) {
+async function findManagedDocument(req: Request, id: string) {
+  const companyId = req.tenant!.companyId;
   const doc = await prisma.document.findFirst({ where: { id, companyId } });
   if (!doc) throw new AppError(404, 'NOT_FOUND', 'document.notFound');
-  if (!doc.truckId || !doc.documentType.startsWith('TRUCK_')) {
-    throw new AppError(409, 'NOT_A_TRUCK_DOCUMENT', 'document.notTruckDocument');
-  }
-  return doc;
+  const kind = doc.truckId && doc.documentType.startsWith('TRUCK_')
+    ? 'truck' as const
+    : doc.driverId && doc.documentType.startsWith('DRIVER_') ? 'driver' as const : null;
+  if (!kind) throw new AppError(409, 'NOT_A_MANAGED_DOCUMENT', 'document.notTruckDocument');
+  const needed = kind === 'truck' ? 'trucks.manage' : 'drivers.manage';
+  if (!req.principal!.permissions.has(needed)) throw new AppError(403, 'FORBIDDEN', 'auth.forbidden', { required: needed });
+  return { doc, kind };
 }
 
-officeRouter.patch('/documents/:id', requireAuth, requireTenant, requirePermission('trucks.manage'), async (req, res, next) => {
+officeRouter.patch('/documents/:id', requireAuth, requireTenant, async (req, res, next) => {
   try {
-    const companyId = req.tenant!.companyId;
-    const doc = await findTruckDocument(companyId, String(req.params.id));
+    const { doc, kind } = await findManagedDocument(req, String(req.params.id));
     const body = z.object({
-      documentType: z.enum(TRUCK_DOCUMENT_TYPES).optional(),
+      documentType: (kind === 'truck' ? z.enum(TRUCK_DOCUMENT_TYPES) : z.enum(DRIVER_DOCUMENT_TYPES)).optional(),
       /** Display name; the original file extension is kept. */
       name: z.string().trim().min(1).max(200).optional(),
     }).parse(req.body);
@@ -181,7 +193,7 @@ officeRouter.patch('/documents/:id', requireAuth, requireTenant, requirePermissi
       data: { ...(body.documentType ? { documentType: body.documentType } : {}), ...(name ? { originalName: name } : {}) },
     });
     await writeAudit({
-      req, action: 'TRUCK_DOCUMENT_UPDATED', entityType: 'Document', entityId: doc.id,
+      req, action: kind === 'truck' ? 'TRUCK_DOCUMENT_UPDATED' : 'DRIVER_DOCUMENT_UPDATED', entityType: 'Document', entityId: doc.id,
       previousValue: { documentType: doc.documentType, originalName: doc.originalName },
       newValue: { documentType: updated.documentType, originalName: updated.originalName },
     });
@@ -191,10 +203,9 @@ officeRouter.patch('/documents/:id', requireAuth, requireTenant, requirePermissi
   }
 });
 
-officeRouter.delete('/documents/:id', requireAuth, requireTenant, requirePermission('trucks.manage'), async (req, res, next) => {
+officeRouter.delete('/documents/:id', requireAuth, requireTenant, async (req, res, next) => {
   try {
-    const companyId = req.tenant!.companyId;
-    const doc = await findTruckDocument(companyId, String(req.params.id));
+    const { doc, kind } = await findManagedDocument(req, String(req.params.id));
     await prisma.$transaction(async (tx) => {
       // Remove anything that points at the document so nothing is left dangling.
       await tx.documentExtraction.deleteMany({ where: { documentId: doc.id } });
@@ -205,8 +216,8 @@ officeRouter.delete('/documents/:id', requireAuth, requireTenant, requirePermiss
       await tx.expense.updateMany({ where: { documentId: doc.id }, data: { documentId: null } });
       await tx.document.delete({ where: { id: doc.id } });
       await writeAudit({
-        req, action: 'TRUCK_DOCUMENT_DELETED', entityType: 'Document', entityId: doc.id,
-        previousValue: { truckId: doc.truckId, documentType: doc.documentType, originalName: doc.originalName, sha256: doc.sha256, storageKey: doc.storageKey },
+        req, action: kind === 'truck' ? 'TRUCK_DOCUMENT_DELETED' : 'DRIVER_DOCUMENT_DELETED', entityType: 'Document', entityId: doc.id,
+        previousValue: { truckId: doc.truckId, driverId: doc.driverId, documentType: doc.documentType, originalName: doc.originalName, sha256: doc.sha256, storageKey: doc.storageKey },
       }, tx);
     });
     // The file goes last: if the database step failed, the file is still there.

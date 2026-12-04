@@ -6,7 +6,8 @@ import { useAuthStore } from '../stores/authStore.ts';
 import { StatusBadge } from '../components/ui/StatusBadge.tsx';
 import { OWNERSHIP_BADGE_CLASS, OWNERSHIP_ROW_CLASS, ownershipTone } from '../features/fleet/fleetHelpers.ts';
 import { useFleetPartners } from '../features/fleet/useFleetPartners.ts';
-import { TruckDocuments, uploadTruckDocument, type PendingTruckDocument } from '../features/fleet/TruckDocuments.tsx';
+import { TruckDocuments, type PendingTruckDocument } from '../features/fleet/TruckDocuments.tsx';
+import { EntityDocuments, uploadEntityDocuments, type PendingDocument } from '../features/documents/EntityDocuments.tsx';
 import { normalizeVin, vinIssues, vinModelYear } from '../shared/fleet/vin.ts';
 import { ApiClientError } from '../services/api/client.ts';
 import {
@@ -174,10 +175,9 @@ export function TrucksPage() {
         truckId = created.id;
       }
       // Documents chosen before the truck existed are attached now.
-      const failed: string[] = [];
-      for (const doc of pendingDocs) {
-        try { await uploadTruckDocument(accessToken, truckId!, doc.documentType, doc.file); } catch { failed.push(doc.file.name); }
-      }
+      const { failed } = pendingDocs.length
+        ? await uploadEntityDocuments(accessToken, 'truck', truckId!, pendingDocs)
+        : { failed: [] as string[] };
       setPendingDocs([]);
       if (failed.length) {
         setEditTruckId(truckId);
@@ -559,6 +559,9 @@ export function DriversPage() {
   const [credDriverId, setCredDriverId] = useState<string | null>(null);
   const [credEmail, setCredEmail] = useState('');
   const [credPassword, setCredPassword] = useState('');
+  /** Files picked while registering a new driver; uploaded right after the driver is saved. */
+  const [pendingDriverDocs, setPendingDriverDocs] = useState<PendingDocument[]>([]);
+  const [savingDriver, setSavingDriver] = useState(false);
 
   async function load() {
     if (!accessToken) return;
@@ -576,6 +579,7 @@ export function DriversPage() {
     setLicenceClass('1');
     setEmail('');
     setPassword('');
+    setPendingDriverDocs([]);
     setFormOpen((v) => !v);
   }
 
@@ -588,13 +592,15 @@ export function DriversPage() {
     setEmail(d.user?.email ?? '');
     setEditOriginalEmail(d.user?.email ?? '');
     setPassword('');
+    setPendingDriverDocs([]);
     setFormOpen(true);
   }
 
   async function createDriver(e: FormEvent) {
     e.preventDefault();
-    if (!accessToken) return;
+    if (!accessToken || savingDriver) return;
     setFeedback(null);
+    setSavingDriver(true);
     try {
       if (editDriverId) {
         await apiFetch(`/api/v1/drivers/${editDriverId}`, {
@@ -634,7 +640,7 @@ export function DriversPage() {
           setFeedback({ type: 'ok', text: isFr ? 'Chauffeur mis à jour.' : 'Driver updated.' });
         }
       } else {
-        const created = await apiFetch<{ welcomeEmailSent?: boolean | null }>('/api/v1/drivers', {
+        const created = await apiFetch<{ id: string; welcomeEmailSent?: boolean | null }>('/api/v1/drivers', {
           method: 'POST',
           token: accessToken,
           body: JSON.stringify({
@@ -646,6 +652,25 @@ export function DriversPage() {
             password: password.trim() || null,
           }),
         });
+        // Documents chosen while registering are attached now (3 at a time, photos shrunk first).
+        if (pendingDriverDocs.length) {
+          const { failed } = await uploadEntityDocuments(accessToken, 'driver', created.id, pendingDriverDocs);
+          setPendingDriverDocs([]);
+          if (failed.length) {
+            // Keep the form open on the new driver so the missing files can be added again.
+            setEditDriverId(created.id);
+            setEditOriginalEmail(email.trim());
+            setPassword('');
+            setFeedback({
+              type: 'err',
+              text: isFr
+                ? `Chauffeur créé, mais ces fichiers n’ont pas été envoyés : ${failed.join(', ')}. Ajoutez-les de nouveau ci-dessous.`
+                : `Driver created, but these files did not upload: ${failed.join(', ')}. Add them again below.`,
+            });
+            await load();
+            return;
+          }
+        }
         const loginEmail = email.trim();
         if (!loginEmail) {
           setFeedback({ type: 'ok', text: isFr ? 'Chauffeur créé.' : 'Driver created.' });
@@ -678,6 +703,8 @@ export function DriversPage() {
         type: 'err',
         text: err instanceof Error ? err.message : isFr ? 'Erreur lors de l’enregistrement.' : 'Failed to save driver.',
       });
+    } finally {
+      setSavingDriver(false);
     }
   }
 
@@ -816,9 +843,24 @@ export function DriversPage() {
               </p>
             )}
           </div>
+          {accessToken && (
+            <EntityDocuments
+              owner="driver"
+              token={accessToken}
+              ownerId={editDriverId}
+              isFr={isFr}
+              pending={pendingDriverDocs}
+              onPendingChange={setPendingDriverDocs}
+              className="sm:col-span-3"
+            />
+          )}
           <div className="sm:col-span-3 flex justify-end gap-2 pt-2 border-t border-[var(--border)]">
             <button type="button" onClick={() => setFormOpen(false)} className={secondaryBtn}>{isFr ? 'Annuler' : 'Cancel'}</button>
-            <button type="submit" className={primaryBtn}>{isFr ? 'Enregistrer chauffeur' : 'Save Driver'}</button>
+            <button type="submit" disabled={savingDriver} className={primaryBtn}>
+              {savingDriver
+                ? (pendingDriverDocs.length ? (isFr ? 'Envoi des fichiers…' : 'Uploading files…') : (isFr ? 'Enregistrement…' : 'Saving…'))
+                : isFr ? 'Enregistrer chauffeur' : 'Save Driver'}
+            </button>
           </div>
         </form>
       </CollapsibleFormPanel>
