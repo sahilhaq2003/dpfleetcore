@@ -420,7 +420,7 @@ export function TrucksPage() {
             </div>
           )}
           {/* Phones & tablets: one card per truck with large touch actions (desktop keeps the table below). */}
-          <div className="lg:hidden p-3 space-y-3">
+          <div className="lg:hidden p-3 space-y-3 dp-stagger">
             {items.length === 0 && (
               <div className="py-10 text-center text-xs text-[var(--text-muted)]">
                 <Truck className="h-7 w-7 mx-auto mb-2 opacity-40" />

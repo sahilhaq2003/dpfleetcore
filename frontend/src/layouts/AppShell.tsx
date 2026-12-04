@@ -1,5 +1,7 @@
-import { Fragment, useEffect, useState, type ReactNode } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { motion } from 'framer-motion';
+import { haptic, useHideOnScroll, useKeyboardOpen, usePullToRefresh } from '../hooks/useMobileGestures.ts';
+import { PullToRefreshIndicator } from '../components/ui/PullToRefreshIndicator.tsx';
 import { useLocation, useNavigate } from 'react-router';
 import {
   LayoutDashboard,
@@ -130,6 +132,12 @@ export function AppShell({ children }: { children: ReactNode }) {
     await Promise.all([done, new Promise((resolve) => window.setTimeout(resolve, 600))]);
     setRefreshing(false);
   }
+
+  // Phones only: pull down to refresh, and the bottom bar hides while scrolling down.
+  const mainRef = useRef<HTMLElement>(null);
+  const ptr = usePullToRefresh(refreshPage, mainRef);
+  const keyboardOpen = useKeyboardOpen();
+  const navHidden = useHideOnScroll(mainRef) || keyboardOpen;
 
   useEffect(() => {
     setMobileMenuOpen(false);
@@ -501,29 +509,21 @@ export function AppShell({ children }: { children: ReactNode }) {
               >
                 <LogOut className="h-4 w-4" />
               </button>
-              {/* Mobile Quick + New Job button */}
-              {can('dispatch') && (
-                <button
-                  type="button"
-                  onClick={() => navigate(`${base}/dispatch`, { state: { newJob: Date.now() } })}
-                  aria-label={isFr ? 'Nouveau travail' : 'New Job'}
-                  className="lg:hidden h-9 px-2.5 rounded-xl bg-[#2563EB] text-white text-xs font-semibold flex items-center gap-1 active:scale-95 shadow-2xs cursor-pointer"
-                >
-                  <Plus className="h-3.5 w-3.5" />
-                  <span>{isFr ? 'Travail' : 'Job'}</span>
-                </button>
-              )}
             </div>
           </div>
         </header>
 
-        <main className="flex-1 print:p-0 print:overflow-visible p-3.5 pb-28 lg:p-6 lg:pb-6 overflow-y-auto overflow-x-hidden scroll-smooth-panel"><Fragment key={pageKey}>{children}</Fragment></main>
+        <main ref={mainRef} className="flex-1 print:p-0 print:overflow-visible p-3.5 pb-28 lg:p-6 lg:pb-6 overflow-y-auto overflow-x-hidden scroll-smooth-panel max-lg:overscroll-y-contain">
+          {/* dp-page-enter animates only on phone layouts (see index.css); desktop renders the same as before. */}
+          <div key={`${pathname}#${pageKey}`} className="dp-page-enter">{children}</div>
+        </main>
+        <PullToRefreshIndicator pull={ptr.pull} refreshing={ptr.refreshing} ready={ptr.ready} isFr={isFr} />
       </div>
 
       {/* Mobile Bottom Navigation — floating pill bar, same style as the driver app */}
       <div
         data-print-hide=""
-        className="lg:hidden fixed bottom-0 inset-x-0 z-30 flex justify-center px-3 pointer-events-none"
+        className={`lg:hidden fixed bottom-0 inset-x-0 z-30 flex justify-center px-3 pointer-events-none transition-transform duration-300 ease-out ${navHidden && !mobileMenuOpen ? 'translate-y-[calc(100%+12px)]' : 'translate-y-0'}`}
         style={{ paddingBottom: 'max(8px, env(safe-area-inset-bottom, 0px))' }}
       >
         <nav
@@ -537,7 +537,7 @@ export function AppShell({ children }: { children: ReactNode }) {
               <button
                 key={tab.to}
                 type="button"
-                onClick={() => navigate(tab.to)}
+                onClick={() => { haptic(); navigate(tab.to); }}
                 aria-current={isActive ? 'page' : undefined}
                 className={`relative py-2 rounded-full flex flex-col items-center justify-center gap-0.5 text-[11px] font-semibold cursor-pointer transition-colors ${
                   isActive ? 'text-zinc-900' : 'text-zinc-300'
@@ -564,7 +564,7 @@ export function AppShell({ children }: { children: ReactNode }) {
           })}
           <button
             type="button"
-            onClick={() => setMobileMenuOpen(true)}
+            onClick={() => { haptic(); setMobileMenuOpen(true); }}
             className={`relative py-2 rounded-full flex flex-col items-center justify-center gap-0.5 text-[11px] font-semibold cursor-pointer transition-colors ${
               mobileMenuOpen ? 'text-zinc-900' : 'text-zinc-300'
             }`}
@@ -585,11 +585,11 @@ export function AppShell({ children }: { children: ReactNode }) {
       {/* Mobile Slide-Over Navigation Drawer */}
       {mobileMenuOpen && (
         <div
-          className="lg:hidden fixed inset-0 z-50 flex bg-slate-950/50 backdrop-blur-[2px]"
+          className="lg:hidden fixed inset-0 z-50 flex bg-slate-950/50 backdrop-blur-[2px] dp-fade-in"
           onClick={() => setMobileMenuOpen(false)}
         >
           <aside
-            className="w-[84vw] max-w-xs h-full bg-[var(--surface)] border-r border-[var(--border)] flex flex-col shadow-2xl pt-[env(safe-area-inset-top)] pb-[env(safe-area-inset-bottom)]"
+            className="dp-drawer-in w-[84vw] max-w-xs h-full bg-[var(--surface)] border-r border-[var(--border)] flex flex-col shadow-2xl pt-[env(safe-area-inset-top)] pb-[env(safe-area-inset-bottom)]"
             onClick={(e) => e.stopPropagation()}
           >
             {/* Drawer Header */}

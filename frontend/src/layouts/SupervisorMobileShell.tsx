@@ -12,6 +12,9 @@ import { NotificationCenter } from '../components/ui/NotificationCenter.tsx';
 import { signOut } from '../components/ui/LoadingDots.tsx';
 import { ChangePasswordCard } from '../components/driver/ChangePassword.tsx';
 import { InstallMobileAppCard } from '../components/ui/InstallMobileApp.tsx';
+import { PullToRefreshIndicator } from '../components/ui/PullToRefreshIndicator.tsx';
+import { haptic, useHideOnScroll, useKeyboardOpen, usePullToRefresh } from '../hooks/useMobileGestures.ts';
+import { requestPageRefresh } from '../hooks/pageRefresh.ts';
 
 export function SupervisorMobileShell({ children }: { children: ReactNode }) {
   const { user, locale, setLocale } = useAuthStore();
@@ -22,6 +25,16 @@ export function SupervisorMobileShell({ children }: { children: ReactNode }) {
   const [notifOpen, setNotifOpen] = useState(false);
   const [unread, setUnread] = useState(0);
   const company = user?.activeCompany?.tradingName || user?.activeCompany?.legalName || 'DP FleetCore';
+
+  // Pull down to refresh the current screen (pages with live data reload in place; others remount).
+  const [pageKey, setPageKey] = useState(0);
+  const ptr = usePullToRefresh(async () => {
+    const { handled, done } = requestPageRefresh();
+    if (!handled) setPageKey((k) => k + 1);
+    await done;
+  });
+  const keyboardOpen = useKeyboardOpen();
+  const navHidden = useHideOnScroll() || keyboardOpen;
 
   const tabs = [
     { to: `${base}/dashboard`, icon: LayoutDashboard, label: isFr ? 'Accueil' : 'Home' },
@@ -60,15 +73,21 @@ export function SupervisorMobileShell({ children }: { children: ReactNode }) {
         )}
       </header>
 
-      <main className="px-3 pt-4 pb-28">{children}</main>
+      <main className="px-3 pt-4 pb-28 overscroll-y-contain">
+        <div key={`${pathname}#${pageKey}`} className="dp-page-enter">{children}</div>
+      </main>
+      <PullToRefreshIndicator pull={ptr.pull} refreshing={ptr.refreshing} ready={ptr.ready} isFr={isFr} />
 
-      {/* Floating pill tab bar */}
-      <div className="fixed bottom-0 inset-x-0 z-30 flex justify-center px-3 pointer-events-none" style={{ paddingBottom: 'max(8px, env(safe-area-inset-bottom, 0px))' }}>
+      {/* Floating pill tab bar (hides while scrolling down or typing) */}
+      <div
+        className={`fixed bottom-0 inset-x-0 z-30 flex justify-center px-3 pointer-events-none transition-transform duration-300 ease-out ${navHidden ? 'translate-y-[calc(100%+12px)]' : 'translate-y-0'}`}
+        style={{ paddingBottom: 'max(8px, env(safe-area-inset-bottom, 0px))' }}
+      >
         <nav className="pointer-events-auto w-full max-w-md rounded-full bg-[#0F172A]/95 backdrop-blur-md border border-white/15 shadow-[0_12px_36px_rgba(15,23,42,0.35)] p-1 grid grid-cols-4 gap-1">
           {tabs.map((t) => {
             const isActive = active?.to === t.to;
             return (
-              <NavLink key={t.to} to={t.to}
+              <NavLink key={t.to} to={t.to} onClick={() => haptic()}
                 className={`relative py-2 rounded-full flex flex-col items-center justify-center gap-0.5 text-[11px] font-semibold transition-colors ${isActive ? 'text-zinc-900' : 'text-zinc-300'}`}>
                 {isActive && (
                   <motion.span layoutId="supervisor-tab-pill" transition={{ type: 'spring', stiffness: 420, damping: 32 }} className="absolute inset-0 rounded-full bg-white shadow-sm" />
