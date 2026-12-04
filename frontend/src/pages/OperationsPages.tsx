@@ -1,9 +1,9 @@
-import { appPrompt } from '../components/ui/AppDialog';
+import { appConfirm, appPrompt } from '../components/ui/AppDialog';
 import { Fragment, useEffect, useRef, useState, type FormEvent } from 'react';
 import maplibregl from 'maplibre-gl';
 import 'maplibre-gl/dist/maplibre-gl.css';
 import { io } from 'socket.io-client';
-import { Download, Printer, ExternalLink, Upload, CheckCircle2, FileText, ShieldCheck, Users, LogOut, Globe, Truck, Eye, X, Loader2, Percent, Route as RouteIcon, MapPin as MapPinIcon } from 'lucide-react';
+import { Download, Printer, ExternalLink, Upload, CheckCircle2, FileText, ShieldCheck, Users, LogOut, Globe, Truck, Eye, X, Loader2, Percent, Pencil, Trash2, Route as RouteIcon, MapPin as MapPinIcon } from 'lucide-react';
 import { apiFetch, ApiClientError } from '../services/api/client.ts';
 import { useLiveRefresh } from '../hooks/useLiveRefresh.ts';
 import { useAuthStore } from '../stores/authStore.ts';
@@ -36,6 +36,7 @@ import {
   secondaryBtn,
   ACCENT_CYCLE,
   CARD_ACCENT,
+  PasswordInput,
 } from '../components/ui/WorkspacePrimitives.tsx';
 import { optimizeUpload } from '../utils/optimizeUpload.ts';
 
@@ -2616,7 +2617,10 @@ export function AppSettingsBrandingPage() {
     support_email: 'info@dpfleetcore.com',
     company_yard: '100 Rue Principale, Montréal, QC',
   });
-  const [users, setUsers] = useState<Array<{ id: string; email: string | null; displayName: string; role: string; active: boolean }>>([]);
+  const [users, setUsers] = useState<Array<{ id: string; email: string | null; displayName: string; role: string; active: boolean; isOwner?: boolean; isPlatformAdmin?: boolean; isSelf?: boolean }>>([]);
+  /** User being edited inline (name, email, role, optional new password). */
+  const [editUser, setEditUser] = useState<{ id: string; displayName: string; email: string; role: string; password: string } | null>(null);
+  const [userBusy, setUserBusy] = useState<string | null>(null);
   const [userFormOpen, setUserFormOpen] = useState(false);
   const [newUser, setNewUser] = useState({ displayName: '', email: '', password: '', role: 'dispatcher' });
   const [testEmailTo, setTestEmailTo] = useState(user?.email ?? '');
@@ -2702,6 +2706,98 @@ export function AppSettingsBrandingPage() {
     report_viewer: fr ? 'Lecteur de rapports' : 'Report viewer',
   } as Record<string, string>)[r] ?? r;
 
+  // ── User management permissions (the server enforces the same rules) ──
+  const isSuper = user?.role === 'super_admin';
+  type CompanyUser = (typeof users)[number];
+  const canEditUser = (u: CompanyUser) => {
+    if (isSuper) return true;
+    if (u.isOwner || u.isPlatformAdmin) return false;
+    return assignableRoles.includes(u.role);
+  };
+  const canDeactivateUser = (u: CompanyUser) => canEditUser(u) && !u.isSelf && !u.isOwner;
+  // Super admins never delete (deactivate only); super admin accounts are never deleted; drivers live on the Drivers page.
+  const canDeleteUser = (u: CompanyUser) => !isSuper && canEditUser(u) && !u.isSelf && !u.isOwner && !u.isPlatformAdmin && u.role !== 'driver';
+  const userError = (x: unknown) => {
+    const code = x instanceof ApiClientError ? x.code : '';
+    const map: Record<string, [string, string]> = {
+      COMPANY_OWNER_PROTECTED: ['Le compte principal de l’entreprise ne peut pas être modifié ici.', 'The company’s main account can’t be changed here.'],
+      CANNOT_DELETE_SELF: ['Vous ne pouvez pas supprimer votre propre compte.', 'You can’t delete your own account.'],
+      CANNOT_DEACTIVATE_SELF: ['Vous ne pouvez pas désactiver votre propre compte.', 'You can’t deactivate your own account.'],
+      LAST_ADMIN: ['Impossible : c’est le dernier administrateur actif.', 'Not possible: this is the last active admin.'],
+      SUPER_ADMIN_DEACTIVATE_ONLY: ['Les super administrateurs peuvent seulement désactiver des comptes.', 'Super admins can only deactivate accounts, not delete them.'],
+      SUPER_ADMIN_NOT_DELETABLE: ['Un compte super administrateur ne peut pas être supprimé, seulement désactivé.', 'A super admin account can’t be deleted, only deactivated.'],
+      USE_DRIVERS_PAGE: ['Gérez les chauffeurs depuis la page Chauffeurs.', 'Manage drivers from the Drivers page.'],
+      EMAIL_ALREADY_IN_USE: ['Ce courriel est déjà utilisé.', 'This email is already in use.'],
+      ROLE_HIERARCHY_VIOLATION: ['Vous n’avez pas la permission de gérer ce compte.', 'You don’t have permission to manage this account.'],
+    };
+    const pair = map[code];
+    return pair ? (fr ? pair[0] : pair[1]) : x instanceof ApiClientError ? `${x.code}: ${x.messageKey}` : (fr ? 'Échec.' : 'Failed.');
+  };
+
+  async function saveUserEdit(e: FormEvent) {
+    e.preventDefault();
+    if (!accessToken || !editUser) return;
+    const original = users.find((u) => u.id === editUser.id);
+    const payload: Record<string, string> = {};
+    if (editUser.displayName.trim() && editUser.displayName.trim() !== original?.displayName) payload.displayName = editUser.displayName.trim();
+    if (editUser.email.trim() && editUser.email.trim().toLowerCase() !== (original?.email ?? '').toLowerCase()) payload.email = editUser.email.trim();
+    if (editUser.role !== original?.role) payload.role = editUser.role;
+    if (editUser.password) payload.password = editUser.password;
+    if (!Object.keys(payload).length) { setEditUser(null); return; }
+    setUserBusy(editUser.id);
+    try {
+      const r = await apiFetch<{ emailSent?: boolean | null }>(`/api/v1/users/${editUser.id}`, { method: 'PATCH', token: accessToken, body: JSON.stringify(payload) });
+      const to = payload.email ?? original?.email ?? '';
+      setMsg(r.emailSent
+        ? (fr ? `Compte mis à jour. Les changements${payload.password ? ' et le nouveau mot de passe' : ''} ont été envoyés par courriel à ${to}.` : `Account updated. The changes${payload.password ? ' and the new password' : ''} were emailed to ${to}.`)
+        : r.emailSent === false
+          ? (fr ? `Compte mis à jour, mais le courriel n’a pas pu être envoyé à ${to}.${payload.password ? ' Communiquez le nouveau mot de passe vous-même.' : ''}` : `Account updated, but the email to ${to} could not be sent.${payload.password ? ' Please share the new password yourself.' : ''}`)
+          : (fr ? 'Compte mis à jour.' : 'Account updated.'));
+      setEditUser(null);
+      load();
+    } catch (x) {
+      setMsg(userError(x));
+    } finally {
+      setUserBusy(null);
+    }
+  }
+
+  async function setUserActive(u: CompanyUser, active: boolean) {
+    if (!accessToken) return;
+    if (!active) {
+      const ok = await appConfirm({ title: fr ? `Désactiver ${u.displayName} ?` : `Deactivate ${u.displayName}?`, message: fr ? 'La personne sera déconnectée et ne pourra plus se connecter. Vous pourrez réactiver le compte.' : 'They’ll be signed out and can no longer sign in. You can reactivate the account later.', tone: 'danger', confirmLabel: fr ? 'Désactiver' : 'Deactivate', cancelLabel: fr ? 'Annuler' : 'Cancel' });
+      if (!ok) return;
+    }
+    setUserBusy(u.id);
+    try {
+      const r = await apiFetch<{ emailSent?: boolean | null }>(`/api/v1/users/${u.id}/${active ? 'activate' : 'deactivate'}`, { method: 'POST', token: accessToken });
+      const done = active ? (fr ? `${u.displayName} réactivé.` : `${u.displayName} reactivated.`) : (fr ? `${u.displayName} désactivé.` : `${u.displayName} deactivated.`);
+      setMsg(`${done} ${r.emailSent ? (fr ? 'Un courriel l’en a informé.' : 'They were notified by email.') : r.emailSent === false ? (fr ? 'Le courriel n’a pas pu être envoyé.' : 'The notification email could not be sent.') : ''}`.trim());
+      load();
+    } catch (x) {
+      setMsg(userError(x));
+    } finally {
+      setUserBusy(null);
+    }
+  }
+
+  async function deleteUser(u: CompanyUser) {
+    if (!accessToken) return;
+    const ok = await appConfirm({ title: fr ? `Supprimer ${u.displayName} ?` : `Delete ${u.displayName}?`, message: fr ? 'Le compte est retiré de l’entreprise et sa connexion fermée. L’historique est conservé.' : 'The account is removed from the company and its login closed. Its history is kept.', tone: 'danger', confirmLabel: fr ? 'Supprimer' : 'Delete', cancelLabel: fr ? 'Annuler' : 'Cancel' });
+    if (!ok) return;
+    setUserBusy(u.id);
+    try {
+      await apiFetch(`/api/v1/users/${u.id}`, { method: 'DELETE', token: accessToken });
+      setMsg(fr ? `${u.displayName} supprimé. Un courriel l’en informe.` : `${u.displayName} deleted. They’re notified by email.`);
+      if (editUser?.id === u.id) setEditUser(null);
+      load();
+    } catch (x) {
+      setMsg(userError(x));
+    } finally {
+      setUserBusy(null);
+    }
+  }
+
   return (
     <div className="space-y-5 max-w-7xl mx-auto">
       <PageHeader
@@ -2723,7 +2819,7 @@ export function AppSettingsBrandingPage() {
         <form onSubmit={createUser} className="grid sm:grid-cols-4 gap-3 items-end">
           <div><label className={fieldLabel}>{fr ? 'Nom complet *' : 'Full name *'}</label><input required className={fieldInput} value={newUser.displayName} onChange={(e) => setNewUser({ ...newUser, displayName: e.target.value })} /></div>
           <div><label className={fieldLabel}>Email *</label><input required type="email" className={fieldInput} value={newUser.email} onChange={(e) => setNewUser({ ...newUser, email: e.target.value })} /></div>
-          <div><label className={fieldLabel}>{fr ? 'Mot de passe (min 8) *' : 'Password (min 8) *'}</label><input required type="password" minLength={8} className={fieldInput} value={newUser.password} onChange={(e) => setNewUser({ ...newUser, password: e.target.value })} /></div>
+          <div><label className={fieldLabel}>{fr ? 'Mot de passe (min 8) *' : 'Password (min 8) *'}</label><PasswordInput isFr={fr} required minLength={8} autoComplete="new-password" value={newUser.password} onChange={(password) => setNewUser({ ...newUser, password })} /></div>
           <div>
             <label className={fieldLabel}>{fr ? 'Rôle *' : 'Role *'}</label>
             <select className={fieldSelect} value={newUser.role} onChange={(e) => setNewUser({ ...newUser, role: e.target.value })}>
@@ -2806,18 +2902,74 @@ export function AppSettingsBrandingPage() {
 
       <div className="rounded-2xl border border-[var(--border)] bg-[var(--surface)] p-5 space-y-3 text-xs shadow-2xs">
         <h2 className="text-sm font-bold flex items-center gap-1.5"><Users className="h-4 w-4" /> {fr ? 'Utilisateurs de l’entreprise' : 'Company Users'} ({users.length})</h2>
+        <p className="text-[11px] text-[var(--text-muted)]">
+          {isSuper
+            ? (fr ? 'Super administrateur : vous pouvez modifier et désactiver tous les comptes (pas de suppression).' : 'Super admin: you can edit and deactivate every account (no deleting).')
+            : (fr ? 'Vous gérez les comptes de votre entreprise. Le compte principal et votre propre compte sont protégés; les chauffeurs se gèrent depuis la page Chauffeurs.' : 'You manage your company’s accounts. The main account and your own account are protected; drivers are managed on the Drivers page.')}
+        </p>
         <div className="divide-y divide-[var(--border)]">
-          {users.map((u) => (
-            <div key={u.id} className="py-2.5 flex items-center justify-between">
-              <div>
-                <strong className="text-sm">{u.displayName}</strong> <span className="font-mono text-[var(--text-muted)]">({u.email})</span>
+          {users.map((u) => {
+            const busy = userBusy === u.id;
+            const editing = editUser?.id === u.id;
+            const actionBtn = 'inline-flex items-center gap-1 rounded-lg border px-2.5 py-1.5 text-[11px] font-semibold cursor-pointer disabled:opacity-50';
+            return (
+            <div key={u.id} className="py-2.5 space-y-2.5">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="min-w-0">
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <strong className="text-sm">{u.displayName}</strong>
+                    {u.isSelf && <span className="rounded-full bg-blue-100 text-blue-800 px-2 py-0.5 text-[10px] font-bold">{fr ? 'Vous' : 'You'}</span>}
+                    {u.isOwner && <span className="rounded-full bg-amber-100 text-amber-800 px-2 py-0.5 text-[10px] font-bold">{fr ? 'Compte principal' : 'Main account'}</span>}
+                    {u.isPlatformAdmin && <span className="rounded-full bg-violet-100 text-violet-800 px-2 py-0.5 text-[10px] font-bold">{fr ? 'Plateforme' : 'Platform'}</span>}
+                  </div>
+                  <span className="font-mono text-[var(--text-muted)] break-all">{u.email}</span>
+                </div>
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className="px-2.5 py-0.5 rounded-full bg-[var(--bg)] border border-[var(--border)]">{roleLabel(u.role)}</span>
+                  <span className={u.active ? 'text-emerald-600 font-semibold' : 'text-red-600 font-semibold'}>{u.active ? (fr ? 'actif' : 'active') : (fr ? 'inactif' : 'inactive')}</span>
+                  {canEditUser(u) && u.role !== 'driver' && (
+                    <button type="button" disabled={busy} onClick={() => setEditUser(editing ? null : { id: u.id, displayName: u.displayName, email: u.email ?? '', role: u.role, password: '' })}
+                      className={`${actionBtn} border-[var(--border)] hover:bg-[var(--bg)]`}>
+                      <Pencil className="h-3 w-3" /> {fr ? 'Modifier' : 'Edit'}
+                    </button>
+                  )}
+                  {canDeactivateUser(u) && (
+                    <button type="button" disabled={busy} onClick={() => void setUserActive(u, !u.active)}
+                      className={`${actionBtn} ${u.active ? 'border-amber-300 text-amber-800 hover:bg-amber-50' : 'border-emerald-300 text-emerald-700 hover:bg-emerald-50'}`}>
+                      {busy ? <Loader2 className="h-3 w-3 animate-spin" /> : null}
+                      {u.active ? (fr ? 'Désactiver' : 'Deactivate') : (fr ? 'Réactiver' : 'Reactivate')}
+                    </button>
+                  )}
+                  {canDeleteUser(u) && (
+                    <button type="button" disabled={busy} onClick={() => void deleteUser(u)} className={`${actionBtn} border-red-300 text-red-600 hover:bg-red-50`}>
+                      <Trash2 className="h-3 w-3" /> {fr ? 'Supprimer' : 'Delete'}
+                    </button>
+                  )}
+                </div>
               </div>
-              <div className="flex items-center gap-2">
-                <span className="px-2.5 py-0.5 rounded-full bg-[var(--bg)] border border-[var(--border)]">{roleLabel(u.role)}</span>
-                <span className={u.active ? 'text-emerald-600 font-semibold' : 'text-red-600'}>{u.active ? 'active' : 'inactive'}</span>
-              </div>
+              {editing && editUser && (
+                <form onSubmit={saveUserEdit} className="grid sm:grid-cols-4 gap-3 items-end rounded-xl border border-[var(--primary,#2563eb)]/30 bg-[var(--bg)]/50 p-3">
+                  <div><label className={fieldLabel}>{fr ? 'Nom complet' : 'Full name'}</label><input required className={fieldInput} value={editUser.displayName} onChange={(e) => setEditUser({ ...editUser, displayName: e.target.value })} /></div>
+                  <div><label className={fieldLabel}>Email</label><input required type="email" className={fieldInput} value={editUser.email} onChange={(e) => setEditUser({ ...editUser, email: e.target.value })} /></div>
+                  <div>
+                    <label className={fieldLabel}>{fr ? 'Rôle' : 'Role'}</label>
+                    <select className={fieldSelect} value={editUser.role} disabled={u.isSelf} onChange={(e) => setEditUser({ ...editUser, role: e.target.value })}>
+                      {[...new Set([editUser.role, ...assignableRoles.filter((r) => r !== 'driver')])].map((r) => <option key={r} value={r}>{roleLabel(r)}</option>)}
+                    </select>
+                  </div>
+                  <div>
+                    <label className={fieldLabel}>{fr ? 'Nouveau mot de passe (optionnel)' : 'New password (optional)'}</label>
+                    <PasswordInput isFr={fr} minLength={8} autoComplete="new-password" placeholder={fr ? 'Laisser vide pour conserver' : 'Leave blank to keep'} value={editUser.password} onChange={(password) => setEditUser({ ...editUser, password })} />
+                  </div>
+                  <div className="sm:col-span-4 flex justify-end gap-2">
+                    <button type="button" onClick={() => setEditUser(null)} className={secondaryBtn}>{fr ? 'Annuler' : 'Cancel'}</button>
+                    <button type="submit" disabled={busy} className={primaryBtn}>{busy ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : null}{fr ? 'Enregistrer' : 'Save changes'}</button>
+                  </div>
+                </form>
+              )}
             </div>
-          ))}
+            );
+          })}
         </div>
       </div>
     </div>

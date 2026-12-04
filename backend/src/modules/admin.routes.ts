@@ -8,7 +8,17 @@ import { canManageUser, mayDeactivateSuperAdmin, VELOCE_ROLES, type VeloceRole }
 import { mapCompanyRoleToVeloceRole, requireAbility, requireAuth, requirePermission, requireTenant } from '../middleware/auth.ts';
 import { AppError } from '../middleware/errorHandler.ts';
 import { writeAudit } from '../services/audit.ts';
-import { sendStaffWelcomeEmail } from '../services/email.ts';
+import { sendAccountStatusEmail, sendAccountUpdatedEmail, sendLoginEmailChangedNoticeEmail, sendStaffWelcomeEmail } from '../services/email.ts';
+
+/** Readable role names for account emails. */
+const ROLE_TEXT: Partial<Record<VeloceRole, string>> = {
+  super_admin: 'Super Administrator', admin: 'Administrator', dispatcher: 'Dispatcher',
+  supervisor: 'Fleet & Maintenance Supervisor', driver: 'Driver', client: 'Client', report_viewer: 'Report Viewer',
+};
+async function companyNameOf(companyId: string): Promise<string> {
+  const c = await prisma.company.findUnique({ where: { id: companyId }, select: { tradingName: true, legalName: true } });
+  return c?.tradingName || c?.legalName || 'DP FleetCore';
+}
 import {
   dispatchNotification,
   getUserPushSubscriptions,
@@ -60,6 +70,10 @@ adminRouter.get('/users', requireAuth, requireTenant, requireAbility('manage_use
         locale: m.user.preferences?.locale === 'fr_CA' ? 'fr-CA' : 'en-CA',
         driverId: m.user.driver?.id ?? null,
         createdAt: m.user.createdAt,
+        /** The company's main account (created from the public access request): never deletable. */
+        isOwner: m.roleKey === RoleKey.COMPANY_OWNER,
+        isPlatformAdmin: m.user.isPlatformAdmin,
+        isSelf: m.user.id === req.principal!.userId,
       })),
     });
   } catch (err) {
@@ -149,32 +163,138 @@ adminRouter.post('/users', requireAuth, requireTenant, requireAbility('manage_us
   }
 });
 
+/**
+ * Who may change a company user: the role hierarchy (company admins manage operational users;
+ * super admins manage everyone), plus fixed protections — the company's main account (created
+ * from the public access request) and platform super admins are never changed by company admins.
+ */
+function assertCanManage(
+  req: { principal?: { userId: string; veloceRole: VeloceRole } },
+  membership: { roleKey: RoleKey; user: { id: string; isPlatformAdmin: boolean } },
+  nextRole?: VeloceRole,
+) {
+  const actor = req.principal!;
+  const targetRole = mapCompanyRoleToVeloceRole(membership.roleKey, membership.user.isPlatformAdmin);
+  const self = actor.userId === membership.user.id;
+  if (actor.veloceRole !== 'super_admin') {
+    if (membership.roleKey === RoleKey.COMPANY_OWNER) throw new AppError(403, 'COMPANY_OWNER_PROTECTED', 'user.companyOwnerProtected');
+    if (membership.user.isPlatformAdmin) throw new AppError(403, 'ROLE_HIERARCHY_VIOLATION', 'auth.roleHierarchyViolation');
+  }
+  if (!canManageUser(actor.veloceRole, 1, targetRole, self ? 1 : 2, nextRole ?? targetRole)) {
+    throw new AppError(403, 'ROLE_HIERARCHY_VIOLATION', 'auth.roleHierarchyViolation');
+  }
+  return { targetRole, self };
+}
+
 adminRouter.patch('/users/:id', requireAuth, requireTenant, requireAbility('manage_users'), async (req, res, next) => {
   try {
     const id = String(req.params.id);
     const companyId = req.tenant!.companyId;
-    const body = z.object({ displayName: z.string().min(1).max(120).optional(), role: z.enum(VELOCE_ROLES).optional() }).parse(req.body);
+    const body = z.object({
+      displayName: z.string().trim().min(1).max(120).optional(),
+      role: z.enum(VELOCE_ROLES).optional(),
+      email: z.string().trim().email().max(160).optional(),
+      /** New password (min 8); the user is asked to replace it after signing in. */
+      password: z.string().min(8).max(128).optional(),
+    }).parse(req.body);
     const membership = await prisma.companyMembership.findUnique({ where: { companyId_userId: { companyId, userId: id } }, include: { user: true } });
     if (!membership) throw new AppError(404, 'USER_NOT_FOUND', 'user.notFound');
-
-    const targetRole = mapCompanyRoleToVeloceRole(membership.roleKey, membership.user.isPlatformAdmin);
+    const { targetRole } = assertCanManage(req, membership, body.role);
     const nextRole = body.role ?? targetRole;
-    const actorIdNum = req.principal!.userId === id ? 1 : 1;
-    const targetIdNum = req.principal!.userId === id ? 1 : 2;
-    if (!canManageUser(req.principal!.veloceRole, actorIdNum, targetRole, targetIdNum, nextRole)) {
-      throw new AppError(403, 'ROLE_HIERARCHY_VIOLATION', 'auth.roleHierarchyViolation');
+
+    const email = body.email?.toLowerCase();
+    if (email && email !== membership.user.email) {
+      const taken = await prisma.user.findFirst({ where: { email, NOT: { id } } });
+      if (taken) throw new AppError(409, 'EMAIL_ALREADY_IN_USE', 'user.emailAlreadyExists');
     }
 
     await prisma.$transaction(async (tx) => {
-      if (body.displayName) {
-        await tx.user.update({ where: { id }, data: { displayName: body.displayName.trim() } });
-      }
-      if (body.role) {
+      const userData = {
+        ...(body.displayName ? { displayName: body.displayName } : {}),
+        ...(email && email !== membership.user.email ? { email } : {}),
+        ...(body.password ? { passwordHash: await argon2.hash(body.password, { type: argon2.argon2id }), mustChangePassword: true, failedLoginCount: 0, lockedUntil: null } : {}),
+      };
+      if (Object.keys(userData).length) await tx.user.update({ where: { id }, data: userData });
+      if (body.role && body.role !== targetRole) {
         await tx.companyMembership.update({ where: { id: membership.id }, data: { roleKey: VELOCE_TO_ROLE_KEY[body.role] } });
       }
-      await writeAudit({ req, action: 'USER_UPDATED', entityType: 'User', entityId: id, previousValue: { role: targetRole }, newValue: { role: nextRole, displayName: body.displayName } }, tx);
+      // New password or login email: sign the user out everywhere.
+      if (body.password || (email && email !== membership.user.email)) {
+        await tx.authSession.updateMany({ where: { userId: id, revokedAt: null }, data: { revokedAt: new Date(), revokedReason: 'CREDENTIALS_CHANGED_BY_ADMIN' } });
+      }
+      await writeAudit({
+        req, action: 'USER_UPDATED', entityType: 'User', entityId: id,
+        previousValue: { role: targetRole, displayName: membership.user.displayName, email: membership.user.email },
+        newValue: { role: nextRole, displayName: body.displayName, email, passwordReset: Boolean(body.password) },
+      }, tx);
     });
-    res.json({ id, role: nextRole });
+
+    // Email the person what changed (new address if the email changed) + a security notice to the old address.
+    const emailChanged = Boolean(email && email !== membership.user.email);
+    const changes: Array<{ label: string; value: string }> = [];
+    if (body.displayName && body.displayName !== membership.user.displayName) changes.push({ label: 'Name', value: body.displayName });
+    if (emailChanged) changes.push({ label: 'Login email', value: email! });
+    if (body.role && body.role !== targetRole) changes.push({ label: 'Role', value: ROLE_TEXT[body.role] ?? body.role });
+    if (body.password) changes.push({ label: 'Password', value: 'Reset by your administrator' });
+    let emailSent: boolean | null = null;
+    const to = emailChanged ? email! : membership.user.email;
+    if (changes.length && to && !to.endsWith('@deleted.invalid')) {
+      const companyName = await companyNameOf(companyId);
+      const name = body.displayName ?? membership.user.displayName;
+      emailSent = await sendAccountUpdatedEmail({ to, name, companyName, changes, newPassword: body.password ?? null }).catch(() => false);
+      if (emailChanged && membership.user.email) {
+        await sendLoginEmailChangedNoticeEmail({ to: membership.user.email, driverName: name, companyName, newEmail: email! }).catch(() => false);
+      }
+    }
+    res.json({ id, role: nextRole, emailSent });
+  } catch (err) {
+    next(err);
+  }
+});
+
+/**
+ * Delete a company user: removes them from the company and closes their login. Accounts with
+ * history are kept (audit trail), but the email is released so it can be used again.
+ * Never: your own account, the company's main account, platform super admins (for company admins),
+ * or the last active admin. Drivers are managed on the Drivers page.
+ */
+adminRouter.delete('/users/:id', requireAuth, requireTenant, requireAbility('manage_users'), async (req, res, next) => {
+  try {
+    const id = String(req.params.id);
+    const companyId = req.tenant!.companyId;
+    const membership = await prisma.companyMembership.findUnique({ where: { companyId_userId: { companyId, userId: id } }, include: { user: { include: { driver: { select: { id: true } } } } } });
+    if (!membership) throw new AppError(404, 'USER_NOT_FOUND', 'user.notFound');
+    // Super admins manage every account but never delete: they deactivate instead.
+    if (req.principal!.veloceRole === 'super_admin') throw new AppError(403, 'SUPER_ADMIN_DEACTIVATE_ONLY', 'user.superAdminDeactivateOnly');
+    // Super admin accounts are never deleted either (deactivate only).
+    if (membership.user.isPlatformAdmin) throw new AppError(403, 'SUPER_ADMIN_NOT_DELETABLE', 'user.superAdminNotDeletable');
+    const { targetRole, self } = assertCanManage(req, membership);
+    if (self) throw new AppError(409, 'CANNOT_DELETE_SELF', 'user.cannotDeleteSelf');
+    if (membership.roleKey === RoleKey.COMPANY_OWNER) throw new AppError(403, 'COMPANY_OWNER_PROTECTED', 'user.companyOwnerProtected');
+    if (targetRole === 'driver' || membership.user.driver) throw new AppError(409, 'USE_DRIVERS_PAGE', 'user.useDriversPage');
+    if (targetRole === 'admin' || targetRole === 'super_admin') {
+      const admins = await prisma.companyMembership.count({
+        where: { companyId, status: 'ACTIVE', roleKey: { in: [RoleKey.ADMIN, RoleKey.COMPANY_ADMIN, RoleKey.COMPANY_OWNER, RoleKey.SUPER_ADMIN] }, user: { active: true } },
+      });
+      if (admins <= 1) throw new AppError(409, 'LAST_ADMIN', 'user.cannotDeleteLastAdmin');
+    }
+    const otherMemberships = await prisma.companyMembership.count({ where: { userId: id, NOT: { id: membership.id } } });
+    await prisma.$transaction(async (tx) => {
+      await tx.companyMembership.delete({ where: { id: membership.id } });
+      if (otherMemberships === 0) {
+        // No other company: close the login and free the email address for reuse.
+        await tx.user.update({
+          where: { id },
+          data: { active: false, deactivatedAt: new Date(), email: `deleted.${id.toLowerCase()}@deleted.invalid` },
+        });
+        await tx.authSession.updateMany({ where: { userId: id, revokedAt: null }, data: { revokedAt: new Date(), revokedReason: 'USER_DELETED' } });
+      }
+      await writeAudit({ req, action: 'USER_DELETED', entityType: 'User', entityId: id, previousValue: { email: membership.user.email, displayName: membership.user.displayName, role: targetRole } }, tx);
+    });
+    if (membership.user.email) {
+      await sendAccountStatusEmail({ to: membership.user.email, name: membership.user.displayName, companyName: await companyNameOf(companyId), status: 'deleted' }).catch(() => false);
+    }
+    res.status(204).end();
   } catch (err) {
     next(err);
   }
@@ -187,11 +307,9 @@ adminRouter.post('/users/:id/deactivate', requireAuth, requireTenant, requireAbi
     const membership = await prisma.companyMembership.findUnique({ where: { companyId_userId: { companyId, userId: id } }, include: { user: true } });
     if (!membership) throw new AppError(404, 'USER_NOT_FOUND', 'user.notFound');
 
-    const targetRole = mapCompanyRoleToVeloceRole(membership.roleKey, membership.user.isPlatformAdmin);
-    const targetIdNum = req.principal!.userId === id ? 1 : 2;
-    if (!canManageUser(req.principal!.veloceRole, 1, targetRole, targetIdNum, targetRole)) {
-      throw new AppError(403, 'ROLE_HIERARCHY_VIOLATION', 'auth.roleHierarchyViolation');
-    }
+    const { targetRole, self } = assertCanManage(req, membership);
+    if (self) throw new AppError(409, 'CANNOT_DEACTIVATE_SELF', 'user.cannotDeactivateSelf');
+    if (membership.roleKey === RoleKey.COMPANY_OWNER) throw new AppError(403, 'COMPANY_OWNER_PROTECTED', 'user.companyOwnerProtected');
 
     const activeSuperAdmins = await prisma.user.count({ where: { active: true, isPlatformAdmin: true } });
     if (!mayDeactivateSuperAdmin(activeSuperAdmins, targetRole)) {
@@ -201,7 +319,10 @@ adminRouter.post('/users/:id/deactivate', requireAuth, requireTenant, requireAbi
     const user = await prisma.user.update({ where: { id }, data: { active: false, deactivatedAt: new Date() } });
     await prisma.authSession.updateMany({ where: { userId: id, revokedAt: null }, data: { revokedAt: new Date(), revokedReason: 'USER_DEACTIVATED' } });
     await writeAudit({ req, action: 'USER_DEACTIVATED', entityType: 'User', entityId: id });
-    res.json({ id: user.id, active: user.active });
+    const emailSent = user.email
+      ? await sendAccountStatusEmail({ to: user.email, name: user.displayName, companyName: await companyNameOf(companyId), status: 'deactivated' }).catch(() => false)
+      : null;
+    res.json({ id: user.id, active: user.active, emailSent });
   } catch (err) {
     next(err);
   }
@@ -213,13 +334,13 @@ adminRouter.post('/users/:id/activate', requireAuth, requireTenant, requireAbili
     const companyId = req.tenant!.companyId;
     const membership = await prisma.companyMembership.findUnique({ where: { companyId_userId: { companyId, userId: id } }, include: { user: true } });
     if (!membership) throw new AppError(404, 'USER_NOT_FOUND', 'user.notFound');
-    const targetRole = mapCompanyRoleToVeloceRole(membership.roleKey, membership.user.isPlatformAdmin);
-    if (!canManageUser(req.principal!.veloceRole, 1, targetRole, 2, targetRole)) {
-      throw new AppError(403, 'ROLE_HIERARCHY_VIOLATION', 'auth.roleHierarchyViolation');
-    }
+    assertCanManage(req, membership);
     const user = await prisma.user.update({ where: { id }, data: { active: true, deactivatedAt: null, failedLoginCount: 0, lockedUntil: null } });
     await writeAudit({ req, action: 'USER_ACTIVATED', entityType: 'User', entityId: id });
-    res.json({ id: user.id, active: user.active });
+    const emailSent = user.email && !user.email.endsWith('@deleted.invalid')
+      ? await sendAccountStatusEmail({ to: user.email, name: user.displayName, companyName: await companyNameOf(companyId), status: 'reactivated' }).catch(() => false)
+      : null;
+    res.json({ id: user.id, active: user.active, emailSent });
   } catch (err) {
     next(err);
   }

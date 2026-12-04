@@ -1,7 +1,7 @@
-import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { useEffect, useMemo, useRef, useState, type InputHTMLAttributes, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { AnimatePresence, motion } from 'framer-motion';
-import { AlertTriangle, Check, ChevronDown, FileText, Loader2, Plus, Search, Trash2, Upload, X } from 'lucide-react';
+import { AlertTriangle, Check, ChevronDown, Eye, EyeOff, FileText, Loader2, Plus, Search, Trash2, Upload, X } from 'lucide-react';
 
 export const fieldInput =
   'w-full rounded-xl border border-[var(--border)] bg-[var(--bg)]/50 px-3 py-2 text-xs text-[var(--text)] placeholder:text-[var(--text-muted)] focus:bg-[var(--surface)] focus:outline-none focus:ring-2 focus:ring-[var(--primary)]/20 focus:border-[var(--primary)] transition';
@@ -16,6 +16,46 @@ export const primaryBtn =
 
 export const secondaryBtn =
   'inline-flex items-center justify-center gap-1.5 rounded-xl border border-[var(--border)] bg-[var(--surface)] hover:bg-[#F8FAFC] hover:border-[#2563EB]/40 hover:-translate-y-0.5 hover:shadow-xs active:translate-y-0 px-3 py-2 text-xs font-medium text-[var(--text)] cursor-pointer';
+
+/** Password field with an eye button to show / hide what was typed. */
+export function PasswordInput({
+  value,
+  onChange,
+  className = fieldInput,
+  isFr = false,
+  ...rest
+}: {
+  value: string;
+  onChange: (value: string) => void;
+  className?: string;
+  isFr?: boolean;
+} & Omit<InputHTMLAttributes<HTMLInputElement>, 'value' | 'onChange' | 'type' | 'className'>) {
+  const [show, setShow] = useState(false);
+  return (
+    <div className="relative">
+      <input
+        {...rest}
+        type={show ? 'text' : 'password'}
+        value={value}
+        onChange={(e) => onChange(e.target.value)}
+        className={`${className} pr-10`}
+        autoCapitalize="off"
+        autoCorrect="off"
+        spellCheck={false}
+      />
+      <button
+        type="button"
+        onClick={() => setShow((s) => !s)}
+        aria-label={show ? (isFr ? 'Masquer le mot de passe' : 'Hide password') : (isFr ? 'Afficher le mot de passe' : 'Show password')}
+        aria-pressed={show}
+        title={show ? (isFr ? 'Masquer' : 'Hide') : (isFr ? 'Afficher' : 'Show')}
+        className="absolute right-1.5 top-1/2 -translate-y-1/2 h-7 w-7 inline-flex items-center justify-center rounded-md text-[var(--text-muted)] hover:text-[var(--text)] hover:bg-[var(--bg)] cursor-pointer"
+      >
+        {show ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+      </button>
+    </div>
+  );
+}
 
 export function PageHeader({
   title,

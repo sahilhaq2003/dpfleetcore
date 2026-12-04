@@ -23,6 +23,7 @@ import {
   SearchFilterBar,
   SearchableSelect,
   secondaryBtn,
+  PasswordInput,
 } from '../components/ui/WorkspacePrimitives.tsx';
 
 const TRUCK_MAKES = ['Kenworth', 'Peterbilt', 'Freightliner', 'Volvo', 'Mack', 'Western Star', 'International', 'Ford', 'Other'];
@@ -964,15 +965,14 @@ export function DriversPage() {
           </div>
           <div>
             <label className={fieldLabel}>{isFr ? 'Mot de passe (min 8 car.)' : 'Password (min 8 chars)'}</label>
-            <input
-              type="password"
+            <PasswordInput
+              isFr={isFr}
               autoComplete="new-password"
               minLength={email.trim() ? 8 : undefined}
               required={editDriverId ? Boolean(email.trim()) && email.trim().toLowerCase() !== editOriginalEmail.trim().toLowerCase() : Boolean(email.trim())}
               value={password}
-              onChange={(e) => setPassword(e.target.value)}
+              onChange={setPassword}
               placeholder={editDriverId && editOriginalEmail ? (isFr ? 'Laisser vide pour conserver' : 'Leave blank to keep current') : '••••••••'}
-              className={fieldInput}
             />
             {editDriverId && (
               <p className="mt-1 text-[11px] text-[var(--text-muted)]">
@@ -1023,7 +1023,7 @@ export function DriversPage() {
           </div>
           <div>
             <label className={fieldLabel}>{isFr ? 'Nouveau mot de passe (min 8) *' : 'New password (min 8) *'}</label>
-            <input type="password" minLength={8} required value={credPassword} onChange={(e) => setCredPassword(e.target.value)} className={fieldInput} />
+            <PasswordInput isFr={isFr} autoComplete="new-password" minLength={8} required value={credPassword} onChange={setCredPassword} />
           </div>
           <div className="flex gap-2">
             <button type="submit" className={primaryBtn}>{isFr ? 'Enregistrer' : 'Save Login'}</button>

@@ -422,6 +422,106 @@ export async function sendStaffWelcomeEmail(opts: {
   });
 }
 
+/**
+ * A company user's account was changed by an administrator: lists the changes, and includes the new
+ * temporary password when one was set (sent to the account's current — possibly new — address).
+ */
+export async function sendAccountUpdatedEmail(opts: {
+  to: string;
+  name: string;
+  companyName: string;
+  changes: Array<{ label: string; value: string }>;
+  newPassword?: string | null;
+}): Promise<boolean> {
+  const loginUrl = `${env.APP_URL.replace(/\/$/, '')}/login`;
+  const rows = opts.changes.map((c) => `
+        <tr>
+          <td style="padding:8px 16px;font-size:12px;color:#64748B;width:40%;border-bottom:1px solid #E2E8F0">${escapeHtml(c.label)}</td>
+          <td style="padding:8px 16px;font-size:14px;font-weight:600;color:#0F172A;border-bottom:1px solid #E2E8F0;word-break:break-all">${escapeHtml(c.value)}</td>
+        </tr>`).join('');
+  const html = wrapBrandedLayout({
+    preheader: `Your DP FleetCore account at ${opts.companyName} was updated`,
+    badge: 'Account Updated',
+    heading: 'Your account was updated',
+    bodyHtml: `
+      <p style="margin:0 0 12px">Hello <strong>${escapeHtml(opts.name)}</strong>,</p>
+      <p style="margin:0 0 16px">Your administrator at <strong>${escapeHtml(opts.companyName)}</strong> made the following changes to your DP FleetCore account:</p>
+      <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="width:100%;background:#F8FAFC;border:1px solid #E2E8F0;border-radius:8px;margin:0 0 20px">${rows}
+        ${opts.newPassword ? `
+        <tr>
+          <td style="padding:8px 16px;font-size:12px;color:#64748B">New temporary password</td>
+          <td style="padding:8px 16px;font-family:'SFMono-Regular',Consolas,Menlo,monospace;font-size:15px;font-weight:600;color:#0F172A;word-break:break-all">${escapeHtml(opts.newPassword)}</td>
+        </tr>` : ''}
+      </table>
+      ${opts.newPassword ? '<p style="margin:0 0 12px">You were signed out on all devices. Sign in with the new password, then choose your own password (<strong>Account</strong> or profile menu → <strong>Change password</strong>).</p>' : ''}
+      <p style="margin:0">If you did not expect these changes, please contact your administrator right away.</p>
+      ${opts.newPassword ? `<div style="background:#FEF2F2;border:1px solid #FECACA;border-radius:8px;padding:12px 14px;margin:20px 0 0;font-size:12px;line-height:1.6;color:#7F1D1D"><strong>CONFIDENTIAL</strong> — This email contains a password intended only for ${escapeHtml(opts.name)}. Do not forward or share it.</div>` : ''}
+    `,
+    ctaLabel: 'Sign in to DP FleetCore',
+    ctaUrl: loginUrl,
+    footerNote: opts.newPassword ? 'Once you have changed your password, you can delete this email.' : 'This is an automatic notice from DP FleetCore.',
+  });
+  return sendEmail({
+    to: opts.to,
+    subject: `[DP FleetCore] Your account was updated — ${opts.companyName}`,
+    html,
+    text: [
+      `Hello ${opts.name},`,
+      '',
+      `Your administrator at ${opts.companyName} made the following changes to your DP FleetCore account:`,
+      ...opts.changes.map((c) => `- ${c.label}: ${c.value}`),
+      ...(opts.newPassword ? [`- New temporary password: ${opts.newPassword}`, '', 'You were signed out on all devices. Sign in with the new password, then choose your own password.'] : []),
+      '',
+      `Sign in: ${loginUrl}`,
+      'If you did not expect these changes, please contact your administrator right away.',
+      '',
+      '— DP FleetCore (info@dpfleetcore.com)',
+    ].join('\n'),
+  });
+}
+
+/** Account deactivated / reactivated / removed by an administrator. No credentials. */
+export async function sendAccountStatusEmail(opts: {
+  to: string;
+  name: string;
+  companyName: string;
+  status: 'deactivated' | 'reactivated' | 'deleted';
+}): Promise<boolean> {
+  const loginUrl = `${env.APP_URL.replace(/\/$/, '')}/login`;
+  const copy = {
+    deactivated: {
+      badge: 'Account Deactivated', heading: 'Your account was deactivated',
+      body: `Your administrator at <strong>${escapeHtml(opts.companyName)}</strong> deactivated your DP FleetCore account. You were signed out and can no longer sign in until it is reactivated.`,
+    },
+    reactivated: {
+      badge: 'Account Reactivated', heading: 'Your account is active again',
+      body: `Your administrator at <strong>${escapeHtml(opts.companyName)}</strong> reactivated your DP FleetCore account. You can sign in again with your usual password.`,
+    },
+    deleted: {
+      badge: 'Account Removed', heading: 'Your account was removed',
+      body: `Your administrator at <strong>${escapeHtml(opts.companyName)}</strong> removed your DP FleetCore account from the company. You can no longer sign in to this company’s workspace.`,
+    },
+  }[opts.status];
+  const html = wrapBrandedLayout({
+    preheader: copy.heading,
+    badge: copy.badge,
+    heading: copy.heading,
+    bodyHtml: `
+      <p style="margin:0 0 12px">Hello <strong>${escapeHtml(opts.name)}</strong>,</p>
+      <p style="margin:0 0 16px">${copy.body}</p>
+      <p style="margin:0">If you have questions, please contact your administrator.</p>
+    `,
+    ...(opts.status === 'reactivated' ? { ctaLabel: 'Sign in to DP FleetCore', ctaUrl: loginUrl } : {}),
+    footerNote: 'This is an automatic notice from DP FleetCore.',
+  });
+  return sendEmail({
+    to: opts.to,
+    subject: `[DP FleetCore] ${copy.heading} — ${opts.companyName}`,
+    html,
+    text: `Hello ${opts.name},\n\n${copy.body.replace(/<\/?strong>/g, '')}\n\nIf you have questions, please contact your administrator.\n\n— DP FleetCore (info@dpfleetcore.com)`,
+  });
+}
+
 /** Security notice to the OLD address when an admin moves a login to a new email. No credentials. */
 export async function sendLoginEmailChangedNoticeEmail(opts: {
   to: string;
@@ -437,7 +537,7 @@ export async function sendLoginEmailChangedNoticeEmail(opts: {
     heading: 'Your login email was changed',
     bodyHtml: `
       <p style="margin:0 0 12px">Hello <strong>${escapeHtml(opts.driverName)}</strong>,</p>
-      <p style="margin:0 0 16px">Your administrator at <strong>${escapeHtml(opts.companyName)}</strong> changed the login email of your DP FleetCore driver account to <strong>${escapeHtml(maskedNew)}</strong>. This address can no longer be used to sign in.</p>
+      <p style="margin:0 0 16px">Your administrator at <strong>${escapeHtml(opts.companyName)}</strong> changed the login email of your DP FleetCore account to <strong>${escapeHtml(maskedNew)}</strong>. This address can no longer be used to sign in.</p>
       <p style="margin:0">If you did not expect this change, please contact your administrator right away.</p>
     `,
     footerNote: 'This is an automatic security notice. No action is needed if you expected this change.',
@@ -446,7 +546,7 @@ export async function sendLoginEmailChangedNoticeEmail(opts: {
     to: opts.to,
     subject: `[DP FleetCore] Your login email was changed — ${opts.companyName}`,
     html,
-    text: `Hello ${opts.driverName},\n\nYour administrator at ${opts.companyName} changed the login email of your DP FleetCore driver account to ${maskedNew}. This address can no longer be used to sign in.\n\nIf you did not expect this change, please contact your administrator right away.\n\n— DP FleetCore (info@dpfleetcore.com)`,
+    text: `Hello ${opts.driverName},\n\nYour administrator at ${opts.companyName} changed the login email of your DP FleetCore account to ${maskedNew}. This address can no longer be used to sign in.\n\nIf you did not expect this change, please contact your administrator right away.\n\n— DP FleetCore (info@dpfleetcore.com)`,
   });
 }
 
