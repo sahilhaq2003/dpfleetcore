@@ -58,16 +58,30 @@ export function Swatch({ color, line }: { color: string; line?: boolean }) {
     : <span className="inline-block h-2.5 w-2.5 rounded-[3px] shrink-0" style={{ background: color }} aria-hidden />;
 }
 
-export function ChartCard({ title, subtitle, action, table, children, className = '' }: {
+export function ChartCard({ title, subtitle, action, table, children, className = '', accent }: {
   title: string; subtitle?: string; action?: ReactNode; table?: ReactNode; children: ReactNode; className?: string;
+  /** Optional accent colour (hex): soft wash at the top of the card, tinted border and a title marker. */
+  accent?: string;
 }) {
   const [showTable, setShowTable] = useState(false);
   const isFr = useAuthStore((s) => s.locale) === 'fr-CA';
+  const accentStyle = accent
+    ? {
+        background: `linear-gradient(180deg, color-mix(in srgb, ${accent} 7%, var(--surface)) 0%, var(--surface) 160px)`,
+        borderColor: `color-mix(in srgb, ${accent} 22%, var(--border))`,
+      }
+    : undefined;
   return (
-    <section className={`min-w-0 rounded-2xl border border-[var(--border)] bg-[var(--surface)] p-4 sm:p-5 flex flex-col gap-3 ${className}`}>
+    <section
+      className={`min-w-0 rounded-2xl border border-[var(--border)] bg-[var(--surface)] p-4 sm:p-5 flex flex-col gap-3 hover:shadow-md transition-shadow ${className}`}
+      style={accentStyle}
+    >
       <header className="flex items-start justify-between gap-3">
         <div className="min-w-0">
-          <h3 className="text-[13px] font-semibold text-[var(--text)]">{title}</h3>
+          <h3 className="text-[13px] font-semibold text-[var(--text)] flex items-center gap-2">
+            {accent && <span className="inline-block h-3.5 w-1 rounded-full shrink-0" style={{ background: accent }} aria-hidden />}
+            {title}
+          </h3>
           {subtitle && <p className="text-[11px] text-[var(--text-muted)] mt-0.5">{subtitle}</p>}
         </div>
         <div className="flex items-center gap-1.5 shrink-0">

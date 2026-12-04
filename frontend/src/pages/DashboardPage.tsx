@@ -8,14 +8,15 @@
 import { useEffect, useState, type ReactNode } from 'react';
 import { useNavigate } from 'react-router';
 import {
-  AlertTriangle, ArrowDownRight, ArrowRight, ArrowUpRight, CalendarClock, CheckCircle2, ClipboardCheck, Download, FileWarning,
-  Loader2, Minus, Plus, Receipt, RefreshCw, Truck, UserX, Wrench,
+  AlertTriangle, ArrowDownRight, ArrowRight, ArrowUpRight, Briefcase, CalendarClock, CheckCircle2, ClipboardCheck, Clock, Download, FileWarning,
+  Fuel, Loader2, Minus, Plus, Receipt, RefreshCw, Truck, UserX, Wallet, Wrench,
 } from 'lucide-react';
 import { apiFetch } from '../services/api/client.ts';
 import { useLiveRefresh } from '../hooks/useLiveRefresh.ts';
 import { useAuthStore } from '../stores/authStore.ts';
 import { formatMoney } from '../utils/currency.ts';
 import { StatusBadge } from '../components/ui/StatusBadge.tsx';
+import { CARD_ACCENT, type CardAccent } from '../components/ui/WorkspacePrimitives.tsx';
 import { kpiDelta, type Delta } from '../features/dashboard/kpi.ts';
 import {
   ChartCard, DataTable, DriverHoursBars, EmptyChart, JobsLineChart, MoneyLineChart, ShareDonut, STATUS, Swatch, shortDate, useChartTheme,
@@ -96,10 +97,15 @@ function DeltaChip({ delta, unit, vsLabel, isFr }: { delta: Delta; unit: '%' | '
   );
 }
 
-function KpiTile({ label, value, sub, delta }: { label: string; value: string; sub?: string; delta: ReactNode }) {
+function KpiTile({ label, value, sub, delta, accent, icon }: { label: string; value: string; sub?: string; delta: ReactNode; accent: CardAccent; icon: ReactNode }) {
+  const c = CARD_ACCENT[accent];
   return (
-    <div className="rounded-xl border border-[var(--border)] bg-[var(--surface)] p-3.5 sm:p-4 flex flex-col gap-1 min-w-0">
-      <span className="text-[11px] font-medium uppercase tracking-wide text-[var(--text-muted)] truncate">{label}</span>
+    <div className={`relative overflow-hidden rounded-xl border ${c.card} p-3.5 sm:p-4 flex flex-col gap-1 min-w-0 hover:shadow-md transition-shadow`}>
+      <span className={`absolute inset-x-0 top-0 h-[3px] ${c.bar}`} aria-hidden />
+      <div className="flex items-center justify-between gap-2">
+        <span className="text-[11px] font-medium uppercase tracking-wide text-[var(--text-muted)] truncate">{label}</span>
+        <span className={`h-7 w-7 shrink-0 rounded-lg flex items-center justify-center ${c.icon}`}>{icon}</span>
+      </div>
       <span className="text-[22px] font-bold tabular-nums leading-tight text-[var(--text)] truncate">{value}</span>
       {sub && <span className="text-[11px] text-[var(--text-muted)] truncate">{sub}</span>}
       <div className="mt-auto pt-1">{delta}</div>
@@ -331,17 +337,17 @@ export function DashboardPage() {
           </span>
         </div>
         <div className="grid grid-cols-2 md:grid-cols-3 xl:grid-cols-6 gap-3">
-          <KpiTile label={isFr ? 'Travaux' : 'Jobs'} value={String(cur.jobs)} sub={`${cur.completed} ${isFr ? 'terminés' : 'completed'}`}
+          <KpiTile accent="blue" icon={<Briefcase className="h-3.5 w-3.5" />} label={isFr ? 'Travaux' : 'Jobs'} value={String(cur.jobs)} sub={`${cur.completed} ${isFr ? 'terminés' : 'completed'}`}
             delta={<DeltaChip delta={kpiDelta(cur.jobs, prev.jobs)} unit="%" vsLabel={vs} isFr={isFr} />} />
-          <KpiTile label={isFr ? 'Taux de complétion' : 'Completion rate'} value={`${cur.completionRate}%`} sub={isFr ? 'des travaux de la période' : 'of jobs in the period'}
+          <KpiTile accent="teal" icon={<CheckCircle2 className="h-3.5 w-3.5" />} label={isFr ? 'Taux de complétion' : 'Completion rate'} value={`${cur.completionRate}%`} sub={isFr ? 'des travaux de la période' : 'of jobs in the period'}
             delta={<DeltaChip delta={kpiDelta(cur.completionRate, prev.completionRate, { points: true })} unit="pts" vsLabel={vs} isFr={isFr} />} />
-          <KpiTile label={isFr ? 'Facturé' : 'Billed'} value={money(cur.billed)} sub={isFr ? 'factures de travaux' : 'job bills'}
+          <KpiTile accent="indigo" icon={<Receipt className="h-3.5 w-3.5" />} label={isFr ? 'Facturé' : 'Billed'} value={money(cur.billed)} sub={isFr ? 'factures de travaux' : 'job bills'}
             delta={<DeltaChip delta={kpiDelta(cur.billed, prev.billed)} unit="%" vsLabel={vs} isFr={isFr} />} />
-          <KpiTile label={isFr ? 'Dépenses' : 'Expenses'} value={money(cur.expenses)} sub={isFr ? 'carburant + autres' : 'gas + other bills'}
+          <KpiTile accent="orange" icon={<Fuel className="h-3.5 w-3.5" />} label={isFr ? 'Dépenses' : 'Expenses'} value={money(cur.expenses)} sub={isFr ? 'carburant + autres' : 'gas + other bills'}
             delta={<DeltaChip delta={kpiDelta(cur.expenses, prev.expenses, { goodWhen: 'down' })} unit="%" vsLabel={vs} isFr={isFr} />} />
-          <KpiTile label={isFr ? 'Écart net' : 'Net'} value={money(net)} sub={cur.billed ? `${Math.round((net / cur.billed) * 100)}% ${isFr ? 'du facturé' : 'of billed'}` : (isFr ? 'facturé − dépenses' : 'billed − expenses')}
+          <KpiTile accent="emerald" icon={<Wallet className="h-3.5 w-3.5" />} label={isFr ? 'Écart net' : 'Net'} value={money(net)} sub={cur.billed ? `${Math.round((net / cur.billed) * 100)}% ${isFr ? 'du facturé' : 'of billed'}` : (isFr ? 'facturé − dépenses' : 'billed − expenses')}
             delta={<DeltaChip delta={kpiDelta(net, prevNet)} unit="%" vsLabel={vs} isFr={isFr} />} />
-          <KpiTile label={isFr ? 'Heures chauffeurs' : 'Driver hours'} value={`${cur.hours} h`} sub={isFr ? 'travaux terminés' : 'completed jobs'}
+          <KpiTile accent="violet" icon={<Clock className="h-3.5 w-3.5" />} label={isFr ? 'Heures chauffeurs' : 'Driver hours'} value={`${cur.hours} h`} sub={isFr ? 'travaux terminés' : 'completed jobs'}
             delta={<DeltaChip delta={kpiDelta(cur.hours, prev.hours)} unit="%" vsLabel={vs} isFr={isFr} />} />
         </div>
       </section>
@@ -350,6 +356,7 @@ export function DashboardPage() {
       <section className="grid lg:grid-cols-3 gap-4 sm:gap-5">
         <ChartCard
           className="lg:col-span-2"
+          accent="#2563EB"
           title={isFr ? "Aujourd'hui" : 'Today'}
           subtitle={pipelineTotal ? `${pipelineTotal} ${isFr ? 'travaux prévus aujourd’hui' : 'jobs scheduled today'}` : isFr ? 'Aucun travail prévu aujourd’hui' : 'No jobs scheduled today'}
           action={<button type="button" onClick={() => navigate(`${base}/map`)} className="text-[11px] font-semibold text-[#2563EB] hover:underline cursor-pointer">{isFr ? 'Carte en direct' : 'Live map'}</button>}
@@ -417,6 +424,7 @@ export function DashboardPage() {
         </ChartCard>
 
         <ChartCard
+          accent="#0d9488"
           title={isFr ? 'Disponibilité de la flotte' : 'Fleet availability'}
           subtitle={`${utilization}% ${isFr ? 'des camions en mission' : 'of trucks on a job'}`}
           table={<DataTable head={[isFr ? 'Statut' : 'Status', isFr ? 'Camions' : 'Trucks']} rows={fleetSlices.map((s) => [s.label, s.value])} />}
@@ -431,6 +439,7 @@ export function DashboardPage() {
         <div className="grid lg:grid-cols-3 gap-4 sm:gap-5">
           <ChartCard
             className="lg:col-span-2"
+            accent="#4f46e5"
             title={isFr ? 'Travaux par jour' : 'Jobs per day'}
             subtitle={isFr ? 'Par date de service · annulés exclus' : 'By service date · cancelled excluded'}
             action={<div className="hidden sm:flex items-center gap-3 text-[11px] mr-1">
@@ -445,6 +454,7 @@ export function DashboardPage() {
           </ChartCard>
 
           <ChartCard
+            accent="#db2777"
             title={isFr ? 'Répartition par client' : 'Jobs by client'}
             subtitle={isFr ? 'Part des travaux de la période' : 'Share of jobs in the period'}
             table={<DataTable head={['Client', isFr ? 'Travaux' : 'Jobs']} rows={clientSlices.map((s) => [s.label, s.value])} />}
@@ -456,6 +466,7 @@ export function DashboardPage() {
 
           <ChartCard
             className="lg:col-span-2"
+            accent="#059669"
             title={isFr ? 'Facturation vs dépenses' : 'Billing vs expenses'}
             subtitle={isFr ? 'Par semaine (lundi) · factures refusées exclues' : 'Per week (Monday) · rejected bills excluded'}
             action={<div className="hidden sm:flex items-center gap-3 text-[11px] mr-1">
@@ -472,6 +483,7 @@ export function DashboardPage() {
           </ChartCard>
 
           <ChartCard
+            accent="#7c3aed"
             title={isFr ? 'Heures par chauffeur' : 'Hours by driver'}
             subtitle={isFr ? `Travaux terminés · ${cur.hours} h au total` : `Completed jobs · ${cur.hours} h total`}
             table={<DataTable head={[isFr ? 'Chauffeur' : 'Driver', isFr ? 'Heures' : 'Hours', isFr ? 'Travaux' : 'Jobs']} rows={trends.driverHours.map((d) => [d.name, d.hours, d.jobs])} />}

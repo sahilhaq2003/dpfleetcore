@@ -22,7 +22,7 @@ import {
 import { ResponsiveContainer, BarChart, Bar, XAxis, YAxis, Tooltip } from 'recharts';
 import { apiFetch, ApiClientError } from '../../services/api/client.ts';
 import { useAuthStore } from '../../stores/authStore.ts';
-import { DataLoadingCard } from '../../components/ui/WorkspacePrimitives.tsx';
+import { CARD_ACCENT, DataLoadingCard } from '../../components/ui/WorkspacePrimitives.tsx';
 import { NotificationCenter } from '../../components/ui/NotificationCenter.tsx';
 
 export function PlatformShell({ children }: { children: ReactNode }) {
@@ -307,14 +307,15 @@ export function PlatformDashboardPage() {
 
       <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3">
         {[
-          { label: isFr ? 'Demandes totales' : 'Total Apps', val: data?.kpis.totalApplications ?? 0 },
-          { label: isFr ? 'En attente' : 'Pending', val: data?.kpis.pendingApplications ?? 0 },
-          { label: isFr ? 'Entreprises actives' : 'Active Companies', val: data?.kpis.activeCompanies ?? 0 },
-          { label: isFr ? 'Suspendues' : 'Suspended', val: data?.kpis.suspendedCompanies ?? 0 },
-          { label: isFr ? 'Total camions' : 'Total Trucks', val: data?.kpis.totalTrucks ?? 0 },
-          { label: isFr ? 'Total chauffeurs' : 'Total Drivers', val: data?.kpis.totalDrivers ?? 0 },
+          { label: isFr ? 'Demandes totales' : 'Total Apps', val: data?.kpis.totalApplications ?? 0, accent: 'blue' as const },
+          { label: isFr ? 'En attente' : 'Pending', val: data?.kpis.pendingApplications ?? 0, accent: 'amber' as const },
+          { label: isFr ? 'Entreprises actives' : 'Active Companies', val: data?.kpis.activeCompanies ?? 0, accent: 'emerald' as const },
+          { label: isFr ? 'Suspendues' : 'Suspended', val: data?.kpis.suspendedCompanies ?? 0, accent: 'rose' as const },
+          { label: isFr ? 'Total camions' : 'Total Trucks', val: data?.kpis.totalTrucks ?? 0, accent: 'teal' as const },
+          { label: isFr ? 'Total chauffeurs' : 'Total Drivers', val: data?.kpis.totalDrivers ?? 0, accent: 'violet' as const },
         ].map((k) => (
-          <div key={k.label} className="rounded-xl border border-[var(--border)] bg-[var(--surface)] p-3.5 sm:p-4">
+          <div key={k.label} className={`relative overflow-hidden rounded-xl border ${CARD_ACCENT[k.accent].card} p-3.5 sm:p-4 hover:shadow-md transition-shadow`}>
+            <span className={`absolute inset-x-0 top-0 h-[3px] ${CARD_ACCENT[k.accent].bar}`} aria-hidden />
             <div className="text-[11px] text-[var(--text-muted)]">{k.label}</div>
             <div className="text-2xl font-bold tabular-nums mt-1">{k.val}</div>
           </div>

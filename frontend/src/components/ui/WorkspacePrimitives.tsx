@@ -112,16 +112,43 @@ export function CollapsibleFormPanel({
   );
 }
 
-export function KpiStrip({ items }: { items: Array<{ label: string; value: string | number; hint?: string }> }) {
+/**
+ * Soft, professional card accents shared across pages: a light wash of the colour, a matching
+ * border, a thin top bar and a tinted icon badge. Works in light and dark mode.
+ */
+export type CardAccent = 'blue' | 'teal' | 'indigo' | 'orange' | 'emerald' | 'violet' | 'rose' | 'amber' | 'sky' | 'slate';
+export const CARD_ACCENT: Record<CardAccent, { card: string; bar: string; icon: string; hex: string }> = {
+  blue: { hex: '#2563EB', card: 'bg-gradient-to-br from-[#2563EB]/[0.07] to-[var(--surface)] border-[#2563EB]/20 dark:from-[#2563EB]/[0.14]', bar: 'bg-[#2563EB]', icon: 'bg-[#2563EB]/10 text-[#2563EB] dark:text-[#7aa7ff]' },
+  teal: { hex: '#0d9488', card: 'bg-gradient-to-br from-[#0d9488]/[0.07] to-[var(--surface)] border-[#0d9488]/20 dark:from-[#0d9488]/[0.14]', bar: 'bg-[#0d9488]', icon: 'bg-[#0d9488]/10 text-[#0f766e] dark:text-[#5eead4]' },
+  indigo: { hex: '#4f46e5', card: 'bg-gradient-to-br from-[#4f46e5]/[0.07] to-[var(--surface)] border-[#4f46e5]/20 dark:from-[#4f46e5]/[0.14]', bar: 'bg-[#4f46e5]', icon: 'bg-[#4f46e5]/10 text-[#4338ca] dark:text-[#a5b4fc]' },
+  orange: { hex: '#ea580c', card: 'bg-gradient-to-br from-[#ea580c]/[0.06] to-[var(--surface)] border-[#ea580c]/20 dark:from-[#ea580c]/[0.13]', bar: 'bg-[#ea580c]', icon: 'bg-[#ea580c]/10 text-[#c2410c] dark:text-[#fdba74]' },
+  emerald: { hex: '#059669', card: 'bg-gradient-to-br from-[#059669]/[0.07] to-[var(--surface)] border-[#059669]/20 dark:from-[#059669]/[0.14]', bar: 'bg-[#059669]', icon: 'bg-[#059669]/10 text-[#047857] dark:text-[#6ee7b7]' },
+  violet: { hex: '#7c3aed', card: 'bg-gradient-to-br from-[#7c3aed]/[0.07] to-[var(--surface)] border-[#7c3aed]/20 dark:from-[#7c3aed]/[0.14]', bar: 'bg-[#7c3aed]', icon: 'bg-[#7c3aed]/10 text-[#6d28d9] dark:text-[#c4b5fd]' },
+  rose: { hex: '#e11d48', card: 'bg-gradient-to-br from-[#e11d48]/[0.06] to-[var(--surface)] border-[#e11d48]/20 dark:from-[#e11d48]/[0.13]', bar: 'bg-[#e11d48]', icon: 'bg-[#e11d48]/10 text-[#be123c] dark:text-[#fda4af]' },
+  amber: { hex: '#d97706', card: 'bg-gradient-to-br from-[#d97706]/[0.07] to-[var(--surface)] border-[#d97706]/20 dark:from-[#d97706]/[0.13]', bar: 'bg-[#d97706]', icon: 'bg-[#d97706]/10 text-[#b45309] dark:text-[#fcd34d]' },
+  sky: { hex: '#0284c7', card: 'bg-gradient-to-br from-[#0284c7]/[0.07] to-[var(--surface)] border-[#0284c7]/20 dark:from-[#0284c7]/[0.14]', bar: 'bg-[#0284c7]', icon: 'bg-[#0284c7]/10 text-[#0369a1] dark:text-[#7dd3fc]' },
+  slate: { hex: '#64748b', card: 'bg-gradient-to-br from-[#64748b]/[0.07] to-[var(--surface)] border-[#64748b]/20 dark:from-[#64748b]/[0.14]', bar: 'bg-[#64748b]', icon: 'bg-[#64748b]/10 text-[#475569] dark:text-[#cbd5e1]' },
+};
+/** Default order when a strip of cards doesn't pick its own colours. */
+export const ACCENT_CYCLE: CardAccent[] = ['blue', 'teal', 'indigo', 'amber', 'violet', 'emerald', 'rose', 'sky'];
+
+export function KpiStrip({ items }: { items: Array<{ label: string; value: string | number; hint?: string; accent?: CardAccent; icon?: ReactNode }> }) {
   return (
     <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
-      {items.map((item) => (
-        <div key={item.label} className="rounded-2xl border border-[var(--border)] bg-[var(--surface)] px-4 py-3.5 shadow-2xs">
-          <div className="text-[11px] font-semibold uppercase tracking-wide text-[var(--text-muted)]">{item.label}</div>
+      {items.map((item, i) => {
+        const c = CARD_ACCENT[item.accent ?? ACCENT_CYCLE[i % ACCENT_CYCLE.length]!];
+        return (
+        <div key={item.label} className={`relative overflow-hidden rounded-2xl border ${c.card} px-4 py-3.5 shadow-2xs hover:shadow-md transition-shadow`}>
+          <span className={`absolute inset-x-0 top-0 h-[3px] ${c.bar}`} aria-hidden />
+          <div className="flex items-center justify-between gap-2">
+            <div className="text-[11px] font-semibold uppercase tracking-wide text-[var(--text-muted)]">{item.label}</div>
+            {item.icon && <span className={`h-7 w-7 shrink-0 rounded-lg flex items-center justify-center ${c.icon}`}>{item.icon}</span>}
+          </div>
           <div className="text-xl font-extrabold font-mono mt-1 text-[var(--text)]">{item.value}</div>
           {item.hint && <div className="text-[11px] text-[var(--text-muted)] mt-0.5">{item.hint}</div>}
         </div>
-      ))}
+        );
+      })}
     </div>
   );
 }

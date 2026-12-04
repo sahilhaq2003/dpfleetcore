@@ -3,6 +3,7 @@ import { Wrench, Plus, CheckCircle2, Download, ShieldCheck } from 'lucide-react'
 import { apiFetch } from '../services/api/client.ts';
 import { useAuthStore } from '../stores/authStore.ts';
 import { StatusBadge } from '../components/ui/StatusBadge.tsx';
+import { CARD_ACCENT } from '../components/ui/WorkspacePrimitives.tsx';
 
 // ── 1. Garage & Maintenance Dashboard (Image 5 inspired) ───────────────────
 export function GaragePage() {
@@ -70,13 +71,14 @@ export function GaragePage() {
 
       <div className="grid grid-cols-2 md:grid-cols-5 gap-3">
         {[
-          { label: isFr ? 'Total bons' : 'Total Work Orders', val: workOrders.length },
-          { label: isFr ? 'Ouverts' : 'Open', val: workOrders.filter((w) => w.status === 'OPEN').length },
-          { label: isFr ? 'En cours' : 'In Progress', val: workOrders.filter((w) => w.status === 'IN_PROGRESS').length },
-          { label: isFr ? 'Attente pièces' : 'Waiting Parts', val: workOrders.filter((w) => w.status === 'WAITING_FOR_PARTS').length },
-          { label: isFr ? 'Coût total (CAD)' : 'Total Cost (CAD)', val: `$${totalCost.toFixed(2)}` },
+          { label: isFr ? 'Total bons' : 'Total Work Orders', val: workOrders.length, accent: 'blue' as const },
+          { label: isFr ? 'Ouverts' : 'Open', val: workOrders.filter((w) => w.status === 'OPEN').length, accent: 'amber' as const },
+          { label: isFr ? 'En cours' : 'In Progress', val: workOrders.filter((w) => w.status === 'IN_PROGRESS').length, accent: 'sky' as const },
+          { label: isFr ? 'Attente pièces' : 'Waiting Parts', val: workOrders.filter((w) => w.status === 'WAITING_FOR_PARTS').length, accent: 'orange' as const },
+          { label: isFr ? 'Coût total (CAD)' : 'Total Cost (CAD)', val: `$${totalCost.toFixed(2)}`, accent: 'emerald' as const },
         ].map((k) => (
-          <div key={k.label} className="rounded-xl border border-[var(--border)] bg-[var(--surface)] p-4">
+          <div key={k.label} className={`relative overflow-hidden rounded-xl border ${CARD_ACCENT[k.accent].card} p-4 hover:shadow-md transition-shadow`}>
+            <span className={`absolute inset-x-0 top-0 h-[3px] ${CARD_ACCENT[k.accent].bar}`} aria-hidden />
             <div className="text-[11px] text-[var(--text-muted)]">{k.label}</div>
             <div className="text-xl font-bold tabular-nums mt-1">{k.val}</div>
           </div>

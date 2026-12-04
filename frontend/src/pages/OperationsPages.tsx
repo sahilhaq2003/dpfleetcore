@@ -33,6 +33,8 @@ import {
   SearchFilterBar,
   SearchableSelect,
   secondaryBtn,
+  ACCENT_CYCLE,
+  CARD_ACCENT,
 } from '../components/ui/WorkspacePrimitives.tsx';
 import { optimizeUpload } from '../utils/optimizeUpload.ts';
 
@@ -2687,8 +2689,9 @@ export function ReportsAnalyticsPage() {
               [fr ? 'Factures Gaz+Autre' : 'Gas + Other Bills', `$${data.kpis.approvedGasOtherTotal.toFixed(2)}`],
               [fr ? 'Litres carburant' : 'Gas Litres', `${data.kpis.gasLitres} L`],
               [fr ? 'Heures finalisées' : 'Finalized Work Hrs', `${data.kpis.finalizedDriverWorkHours} h`],
-            ].map(([label, val]) => (
-              <div key={String(label)} className="rounded-2xl border border-[var(--border)] bg-[var(--surface)] p-4 shadow-2xs">
+            ].map(([label, val], i) => (
+              <div key={String(label)} className={`relative overflow-hidden rounded-2xl border ${CARD_ACCENT[ACCENT_CYCLE[i % ACCENT_CYCLE.length]!].card} p-4 shadow-2xs hover:shadow-md transition-shadow`}>
+                <span className={`absolute inset-x-0 top-0 h-[3px] ${CARD_ACCENT[ACCENT_CYCLE[i % ACCENT_CYCLE.length]!].bar}`} aria-hidden />
                 <div className="text-[11px] font-semibold uppercase tracking-wide text-[var(--text-muted)]">{label}</div>
                 <div className="text-lg font-extrabold font-mono mt-1">{val}</div>
               </div>
