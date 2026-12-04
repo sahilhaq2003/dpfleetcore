@@ -294,7 +294,8 @@ export function JobBillsSheetTable({ bills, fr, currency, onViewDocument, taxes,
   const editorClass = 'block w-full min-w-0 bg-white px-2 py-1 text-[12px] text-black outline-none ring-2 ring-inset ring-[#2563EB]';
 
   return (
-    <div className="rounded-lg border border-[#BFBFBF] bg-white text-black shadow-sm">
+    // dp-no-stack: the spreadsheet keeps its Excel layout (sideways scroll) on phones too.
+    <div className="dp-no-stack rounded-lg border border-[#BFBFBF] bg-white text-black shadow-sm">
       {/* Sheet toolbar: search with column category + edit toggle */}
       <div className="flex flex-wrap items-center gap-2 border-b border-[#D9D9D9] bg-[#F8FAFC] px-2 py-2 rounded-t-lg text-xs">
         <div className="relative flex-1 min-w-[180px]">

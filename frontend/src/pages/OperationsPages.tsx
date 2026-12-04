@@ -918,7 +918,7 @@ export function BillsPage({ category }: { category: 'job' | 'gas' | 'other' }) {
           <div>
             <h2 className="text-sm font-bold">{fr ? 'Feuille de facturation' : 'Billing spreadsheet'}</h2>
           </div>
-          <div className="flex items-center gap-2">
+          <div className="flex items-center gap-2 max-lg:flex-wrap">
             <div className="inline-flex rounded-lg border border-[var(--border)] p-0.5 text-xs" role="group" aria-label={fr ? 'Affichage' : 'View'}>
               {(['sheet', 'list'] as const).map((view) => (
                 <button
@@ -1370,9 +1370,10 @@ export function WeeklyTimesheetsPage() {
                   {w.proofDocuments!.map((proof) => <button key={proof.id} type="button" onClick={() => void openTimesheetProof(proof.id)} className="text-[11px] font-semibold text-blue-700 underline cursor-pointer">{proof.originalName}</button>)}
                 </div>
               )}
-              <div className="grid sm:grid-cols-7 gap-2">
+              <div className="grid grid-cols-4 sm:grid-cols-7 gap-2">
                 {w.days.map((d) => (
-                  <div key={d.id} className="rounded-xl border border-[var(--border)] bg-[var(--bg)]/40 p-2.5 text-[11px]">
+                  <div key={d.id} className="rounded-xl border border-[var(--border)] bg-[var(--bg)]/40 p-2 sm:p-2.5 text-[11px] min-w-0">
+                    {/* phones: 4 compact day tiles per row; sm and up unchanged (7 per row) */}
                     <div className="font-semibold">{d.dayName?.slice(0, 3) ?? d.date.slice(5, 10)}</div>
                     <div className="font-mono font-bold mt-0.5">{(d.netWorkSec / 3600).toFixed(2)}h</div>
                     {d.travelSec > 0 && <div className="font-mono text-[10px] text-[var(--text-muted)]">T:{(d.travelSec / 3600).toFixed(1)}h</div>}

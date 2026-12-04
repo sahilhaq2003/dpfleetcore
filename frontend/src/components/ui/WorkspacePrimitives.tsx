@@ -401,6 +401,7 @@ export function SearchableSelect({
     <div ref={rootRef} className="relative">
       <button
         type="button"
+        data-select-trigger=""
         onClick={() => setOpen((o) => !o)}
         className="w-full flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg border border-[var(--border)] bg-[var(--surface)] text-left text-xs text-[var(--text)] hover:border-[#2563EB]/60 focus:outline-none focus:ring-2 focus:ring-[#2563EB]/20 transition cursor-pointer"
       >

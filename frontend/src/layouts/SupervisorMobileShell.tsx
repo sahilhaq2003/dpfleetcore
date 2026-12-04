@@ -3,7 +3,7 @@
  * dark header, content, and a floating pill tab bar: Home · Fleet · Maintenance · Account.
  * Desktop supervisors keep the regular AppShell.
  */
-import { useState, type ReactNode } from 'react';
+import { useRef, useState, type ReactNode } from 'react';
 import { NavLink, useLocation, useNavigate } from 'react-router';
 import { motion } from 'framer-motion';
 import { Bell, Globe, KeyRound, LayoutDashboard, LogOut, Truck, User, Wrench } from 'lucide-react';
@@ -15,6 +15,7 @@ import { InstallMobileAppCard } from '../components/ui/InstallMobileApp.tsx';
 import { PullToRefreshIndicator } from '../components/ui/PullToRefreshIndicator.tsx';
 import { haptic, useHideOnScroll, useKeyboardOpen, usePullToRefresh } from '../hooks/useMobileGestures.ts';
 import { requestPageRefresh } from '../hooks/pageRefresh.ts';
+import { useStackedTables } from '../hooks/useStackedTables.ts';
 
 export function SupervisorMobileShell({ children }: { children: ReactNode }) {
   const { user, locale, setLocale } = useAuthStore();
@@ -35,6 +36,8 @@ export function SupervisorMobileShell({ children }: { children: ReactNode }) {
   });
   const keyboardOpen = useKeyboardOpen();
   const navHidden = useHideOnScroll() || keyboardOpen;
+  const mainRef = useRef<HTMLElement>(null);
+  useStackedTables(mainRef);
 
   const tabs = [
     { to: `${base}/dashboard`, icon: LayoutDashboard, label: isFr ? 'Accueil' : 'Home' },
@@ -73,7 +76,7 @@ export function SupervisorMobileShell({ children }: { children: ReactNode }) {
         )}
       </header>
 
-      <main className="px-3 pt-4 pb-28 overscroll-y-contain">
+      <main ref={mainRef} className="px-3 pt-4 pb-28 overscroll-y-contain">
         <div key={`${pathname}#${pageKey}`} className="dp-page-enter">{children}</div>
       </main>
       <PullToRefreshIndicator pull={ptr.pull} refreshing={ptr.refreshing} ready={ptr.ready} isFr={isFr} />

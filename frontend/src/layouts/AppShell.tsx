@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { motion } from 'framer-motion';
 import { haptic, useHideOnScroll, useKeyboardOpen, usePullToRefresh } from '../hooks/useMobileGestures.ts';
 import { PullToRefreshIndicator } from '../components/ui/PullToRefreshIndicator.tsx';
+import { useStackedTables } from '../hooks/useStackedTables.ts';
 import { useLocation, useNavigate } from 'react-router';
 import {
   LayoutDashboard,
@@ -136,6 +137,7 @@ export function AppShell({ children }: { children: ReactNode }) {
   // Phones only: pull down to refresh, and the bottom bar hides while scrolling down.
   const mainRef = useRef<HTMLElement>(null);
   const ptr = usePullToRefresh(refreshPage, mainRef);
+  useStackedTables(mainRef);
   const keyboardOpen = useKeyboardOpen();
   const navHidden = useHideOnScroll(mainRef) || keyboardOpen;
 
