@@ -1246,7 +1246,11 @@ export function DriverPwaPage({ standalone = false }: { standalone?: boolean }) 
         </AnimatePresence>
 
         {/* Scrollable Middle Content */}
-        <main className="flex-1 min-h-0 px-4 pt-4 pb-36 space-y-4 overflow-y-auto overscroll-y-contain no-scrollbar">
+        {/* Vertical scrolling only: overflow-y alone makes the browser allow sideways scrolling too, so a
+            wide native field (long job name in a select, iOS date picker) let the page slide left/right.
+            touch-pan-y also stops sideways swipes; fields and grid cells may shrink to the screen.
+            Phone / tablet widths only (max-lg:) — the desktop view is unchanged. */}
+        <main className="flex-1 min-h-0 px-4 pt-4 pb-36 space-y-4 overflow-y-auto overscroll-y-contain no-scrollbar max-lg:min-w-0 max-lg:overflow-x-hidden max-lg:overscroll-contain max-lg:touch-pan-y max-lg:[&_input]:min-w-0 max-lg:[&_input]:max-w-full max-lg:[&_select]:min-w-0 max-lg:[&_select]:max-w-full max-lg:[&_textarea]:max-w-full max-lg:[&_.grid>*]:min-w-0">
           {/* TAB 1: JOBS */}
           {tab === 'jobs' && (
             <div className="space-y-3.5">
