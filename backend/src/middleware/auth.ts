@@ -34,7 +34,8 @@ declare global {
 export function mapCompanyRoleToVeloceRole(roleKey: string | null, isPlatformAdmin = false): VeloceRole {
   if (isPlatformAdmin || roleKey === 'SUPER_ADMIN') return 'super_admin';
   if (roleKey === 'ADMIN' || roleKey === 'COMPANY_OWNER' || roleKey === 'COMPANY_ADMIN') return 'admin';
-  if (roleKey === 'DISPATCHER' || roleKey === 'DISPATCHER_ADMIN' || roleKey === 'OFFICE_STAFF' || roleKey === 'GARAGE_SUPERVISOR') return 'dispatcher';
+  if (roleKey === 'DISPATCHER' || roleKey === 'DISPATCHER_ADMIN' || roleKey === 'OFFICE_STAFF') return 'dispatcher';
+  if (roleKey === 'GARAGE_SUPERVISOR') return 'supervisor';
   if (roleKey === 'DRIVER') return 'driver';
   if (roleKey === 'CLIENT') return 'client';
   if (roleKey === 'REPORT_VIEWER' || roleKey === 'MANAGEMENT') return 'report_viewer';

@@ -6,6 +6,7 @@ import { useAuthStore } from '../stores/authStore.ts';
 import { AppShell } from '../layouts/AppShell.tsx';
 import { LoginPage } from '../pages/LoginPage.tsx';
 import { DashboardPage } from '../pages/DashboardPage.tsx';
+import { SupervisorDashboardPage } from '../pages/SupervisorDashboardPage.tsx';
 import { DispatchPage } from '../pages/DispatchPage.tsx';
 import { ClientsPage, DriversPage, TrucksPage } from '../pages/MasterDataPages.tsx';
 import { DriverPwaPage } from '../pages/DriverPwaPage.tsx';
@@ -48,6 +49,20 @@ function CompanyWorkspaceRoutes() {
     return <DriverPwaPage standalone />;
   }
   if (user.role === 'client') return <ClientRequestsPage portal />;
+
+  // Fleet & maintenance supervisor: own dashboard, Fleet and Maintenance only.
+  if (user.role === 'supervisor') {
+    return (
+      <AppShell>
+        <Routes>
+          <Route path="dashboard" element={<SupervisorDashboardPage />} />
+          <Route path="trucks" element={<TrucksPage />} />
+          <Route path="maintenance" element={<MaintenancePage />} />
+          <Route path="*" element={<Navigate to="dashboard" replace />} />
+        </Routes>
+      </AppShell>
+    );
+  }
 
   return (
     <Routes>

@@ -2833,8 +2833,17 @@ export function AppSettingsBrandingPage() {
   }
 
   const assignableRoles = user?.role === 'super_admin'
-    ? ['super_admin', 'admin', 'dispatcher', 'driver', 'client', 'report_viewer']
-    : ['dispatcher', 'driver', 'client', 'report_viewer'];
+    ? ['super_admin', 'admin', 'dispatcher', 'supervisor', 'driver', 'client', 'report_viewer']
+    : ['dispatcher', 'supervisor', 'driver', 'client', 'report_viewer'];
+  const roleLabel = (r: string) => ({
+    super_admin: fr ? 'Super administrateur' : 'Super admin',
+    admin: fr ? 'Administrateur' : 'Admin',
+    dispatcher: fr ? 'Répartiteur' : 'Dispatcher',
+    supervisor: fr ? 'Superviseur (flotte et entretien)' : 'Supervisor (fleet & maintenance)',
+    driver: fr ? 'Chauffeur' : 'Driver',
+    client: 'Client',
+    report_viewer: fr ? 'Lecteur de rapports' : 'Report viewer',
+  } as Record<string, string>)[r] ?? r;
 
   return (
     <div className="space-y-5 max-w-7xl mx-auto">
@@ -2861,8 +2870,13 @@ export function AppSettingsBrandingPage() {
           <div>
             <label className={fieldLabel}>{fr ? 'Rôle *' : 'Role *'}</label>
             <select className={fieldSelect} value={newUser.role} onChange={(e) => setNewUser({ ...newUser, role: e.target.value })}>
-              {assignableRoles.map((r) => <option key={r} value={r}>{r}</option>)}
+              {assignableRoles.map((r) => <option key={r} value={r}>{roleLabel(r)}</option>)}
             </select>
+            {newUser.role === 'supervisor' && (
+              <p className="mt-1 text-[10px] text-[var(--text-muted)]">
+                {fr ? 'Accès : tableau de bord flotte, camions et entretien seulement.' : 'Access: fleet dashboard, trucks and maintenance only.'}
+              </p>
+            )}
           </div>
           <div className="sm:col-span-4 flex justify-end gap-2 pt-2 border-t border-[var(--border)]">
             <button type="button" onClick={() => setUserFormOpen(false)} className={secondaryBtn}>{fr ? 'Annuler' : 'Cancel'}</button>
@@ -2942,7 +2956,7 @@ export function AppSettingsBrandingPage() {
                 <strong className="text-sm">{u.displayName}</strong> <span className="font-mono text-[var(--text-muted)]">({u.email})</span>
               </div>
               <div className="flex items-center gap-2">
-                <span className="px-2.5 py-0.5 rounded-full bg-[var(--bg)] border border-[var(--border)] font-mono">{u.role}</span>
+                <span className="px-2.5 py-0.5 rounded-full bg-[var(--bg)] border border-[var(--border)]">{roleLabel(u.role)}</span>
                 <span className={u.active ? 'text-emerald-600 font-semibold' : 'text-red-600'}>{u.active ? 'active' : 'inactive'}</span>
               </div>
             </div>

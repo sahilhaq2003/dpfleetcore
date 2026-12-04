@@ -1318,13 +1318,13 @@ const maintenanceInput = maintenanceBase.superRefine((value, ctx) => {
   if (value.serviceType === 'Other' && !value.serviceDescription?.trim()) ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['serviceDescription'], message: 'Description is required for Other service type' });
   if (value.unavailableStart && value.unavailableEnd && new Date(value.unavailableEnd) <= new Date(value.unavailableStart)) ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['unavailableEnd'], message: 'Unavailability end must be after start' });
 });
-operationsRouter.get('/maintenance-records', requireAuth, requireTenant, requireAbility('dispatch'), async (req, res, next) => {
+operationsRouter.get('/maintenance-records', requireAuth, requireTenant, requireAbility('maintenance'), async (req, res, next) => {
   try { res.json({ items: await prisma.maintenanceRecord.findMany({ where: { companyId: req.tenant!.companyId }, orderBy: { serviceDate: 'desc' } }) }); } catch (error) { next(error); }
 });
-operationsRouter.post('/maintenance-records', requireAuth, requireTenant, requireAbility('dispatch'), async (req, res, next) => {
+operationsRouter.post('/maintenance-records', requireAuth, requireTenant, requireAbility('maintenance'), async (req, res, next) => {
   try { const body = maintenanceInput.parse(req.body); res.status(201).json(await prisma.maintenanceRecord.create({ data: { id: ulid(), companyId: req.tenant!.companyId, ...body, serviceDate: new Date(`${body.serviceDate}T00:00:00.000Z`), nextServiceDate: body.nextServiceDate ? new Date(`${body.nextServiceDate}T00:00:00.000Z`) : null, unavailableStart: body.unavailableStart ? new Date(body.unavailableStart) : null, unavailableEnd: body.unavailableEnd ? new Date(body.unavailableEnd) : null } })); } catch (error) { next(error); }
 });
-operationsRouter.patch('/maintenance-records/:id', requireAuth, requireTenant, requireAbility('dispatch'), async (req, res, next) => {
+operationsRouter.patch('/maintenance-records/:id', requireAuth, requireTenant, requireAbility('maintenance'), async (req, res, next) => {
   try { const body = maintenanceBase.partial().parse(req.body); const recordId = id.parse(req.params.id); const found = await prisma.maintenanceRecord.findFirst({ where: { id: recordId, companyId: req.tenant!.companyId } }); if (!found) throw new AppError(404, 'MAINTENANCE_NOT_FOUND', 'maintenance.notFound'); const data: Prisma.MaintenanceRecordUpdateInput = { ...body, ...(body.serviceDate ? { serviceDate: new Date(`${body.serviceDate}T00:00:00.000Z`) } : {}), ...(body.nextServiceDate !== undefined ? { nextServiceDate: body.nextServiceDate ? new Date(`${body.nextServiceDate}T00:00:00.000Z`) : null } : {}), ...(body.unavailableStart !== undefined ? { unavailableStart: body.unavailableStart ? new Date(body.unavailableStart) : null } : {}), ...(body.unavailableEnd !== undefined ? { unavailableEnd: body.unavailableEnd ? new Date(body.unavailableEnd) : null } : {}) }; res.json(await prisma.maintenanceRecord.update({ where: { id: found.id }, data })); } catch (error) { next(error); }
 });
 

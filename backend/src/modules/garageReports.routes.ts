@@ -4,7 +4,7 @@ import { ulid } from 'ulid';
 import { z } from 'zod';
 import { prisma } from '../config/prisma.ts';
 import { workOrderStep, type WorkOrderAction, type WorkOrderStatus } from '../domain/status/workflows.ts';
-import { requireAuth, requirePermission, requireTenant } from '../middleware/auth.ts';
+import { requireAbility, requireAuth, requirePermission, requireTenant } from '../middleware/auth.ts';
 import { AppError } from '../middleware/errorHandler.ts';
 import { writeAudit } from '../services/audit.ts';
 import { buildDashboardTrends, expiryState, needsDriver, previousPeriodEnd, todayPipeline, TREND_DAYS, type TrendDays } from '../domain/reports/trends.ts';
@@ -204,6 +204,108 @@ garageReportsRouter.get('/reports/dashboard-attention', requireAuth, requireTena
       expiring: { expired: expiring.filter((e) => e.state === 'expired').length, soon: expiring.filter((e) => e.state === 'soon').length, items: expiring.slice(0, 6) },
       maintenanceDue,
       fleet: { total: trucks.length, available: fleet.AVAILABLE ?? 0, assigned: fleet.ASSIGNED ?? 0, garage: fleet.IN_GARAGE ?? 0, outOfService: fleet.OUT_OF_SERVICE ?? 0 },
+    });
+  } catch (err) {
+    next(err);
+  }
+});
+
+/**
+ * Fleet & maintenance dashboard (supervisor home, also available to staff): truck availability,
+ * trucks off the road, truck documents to renew, work orders, maintenance due and costs.
+ * Only fleet data — no jobs, bills, drivers or clients.
+ */
+garageReportsRouter.get('/reports/fleet-dashboard', requireAuth, requireTenant, requireAbility('fleet'), async (req, res, next) => {
+  try {
+    const companyId = req.tenant!.companyId;
+    const company = await prisma.company.findUnique({ where: { id: companyId }, select: { timeZone: true } });
+    const tz = company?.timeZone && isValidTimeZone(company.timeZone) ? company.timeZone : 'America/Toronto';
+    const today = localDateKey(Date.now(), tz);
+    const day = (offset: number) => { const d = new Date(`${today}T00:00:00.000Z`); d.setUTCDate(d.getUTCDate() + offset); return d; };
+    const key = (d: Date | null) => (d ? d.toISOString().slice(0, 10) : null);
+    const monthStart = new Date(`${today.slice(0, 7)}-01T00:00:00.000Z`);
+
+    const [trucks, workOrders, completedThisMonth, records] = await Promise.all([
+      prisma.truck.findMany({
+        where: { companyId, active: true },
+        select: { id: true, unitNumber: true, plate: true, status: true, registrationExpiry: true, insuranceExpiry: true, make: true, model: true, odometerKm: true },
+        orderBy: { unitNumber: 'asc' },
+      }),
+      prisma.maintenanceWorkOrder.findMany({
+        where: { companyId, status: { not: 'COMPLETED' } },
+        select: { id: true, number: true, status: true, reportedIssue: true, enteredAt: true, expectedReturnAt: true, truck: { select: { id: true, unitNumber: true, plate: true } } },
+        orderBy: { enteredAt: 'desc' },
+        take: 50,
+      }),
+      prisma.maintenanceWorkOrder.findMany({
+        where: { companyId, status: 'COMPLETED', completedAt: { gte: monthStart } },
+        select: { totalCost: true },
+      }),
+      prisma.maintenanceRecord.findMany({
+        where: { companyId, OR: [{ status: 'open' }, { nextServiceDate: { gte: day(-30), lte: day(30) } }, { serviceDate: { gte: monthStart } }] },
+        select: { id: true, vehicleId: true, serviceType: true, serviceDescription: true, serviceDate: true, nextServiceDate: true, cost: true, status: true, provider: true },
+        orderBy: { serviceDate: 'desc' },
+      }),
+    ]);
+
+    const truckById = new Map(trucks.map((t) => [t.id, t]));
+    const fleet = { AVAILABLE: 0, ASSIGNED: 0, IN_GARAGE: 0, OUT_OF_SERVICE: 0 } as Record<string, number>;
+    for (const t of trucks) fleet[String(t.status)] = (fleet[String(t.status)] ?? 0) + 1;
+
+    const expiring: Array<{ kind: 'registration' | 'insurance'; truckId: string; unitNumber: string; plate: string; date: string; state: 'expired' | 'soon' }> = [];
+    for (const t of trucks) {
+      for (const [kind, d] of [['registration', t.registrationExpiry], ['insurance', t.insuranceExpiry]] as const) {
+        const state = expiryState(key(d), today);
+        if (state) expiring.push({ kind, truckId: t.id, unitNumber: t.unitNumber, plate: t.plate, date: key(d)!, state });
+      }
+    }
+    expiring.sort((a, b) => a.date.localeCompare(b.date));
+
+    const woCounts = { OPEN: 0, IN_PROGRESS: 0, WAITING_FOR_PARTS: 0 } as Record<string, number>;
+    for (const w of workOrders) woCounts[w.status] = (woCounts[w.status] ?? 0) + 1;
+
+    const due = records
+      .filter((r) => r.nextServiceDate && key(r.nextServiceDate)! <= key(day(14))!)
+      .map((r) => ({
+        id: r.id,
+        truckId: r.vehicleId,
+        unitNumber: truckById.get(r.vehicleId)?.unitNumber ?? '—',
+        service: r.serviceType === 'Other' && r.serviceDescription ? r.serviceDescription : r.serviceType,
+        date: key(r.nextServiceDate)!,
+        overdue: key(r.nextServiceDate)! < today,
+      }))
+      .sort((a, b) => a.date.localeCompare(b.date));
+
+    const recordCostThisMonth = records
+      .filter((r) => r.serviceDate >= monthStart)
+      .reduce((sum, r) => sum + Number(r.cost ?? 0), 0);
+    const workOrderCostThisMonth = completedThisMonth.reduce((sum, w) => sum + Number(w.totalCost ?? 0), 0);
+
+    res.json({
+      today,
+      fleet: { total: trucks.length, available: fleet.AVAILABLE ?? 0, assigned: fleet.ASSIGNED ?? 0, garage: fleet.IN_GARAGE ?? 0, outOfService: fleet.OUT_OF_SERVICE ?? 0 },
+      offRoad: trucks
+        .filter((t) => t.status === TruckStatus.IN_GARAGE || t.status === TruckStatus.OUT_OF_SERVICE)
+        .map((t) => ({ id: t.id, unitNumber: t.unitNumber, plate: t.plate, status: String(t.status), make: t.make, model: t.model })),
+      expiring: { expired: expiring.filter((e) => e.state === 'expired').length, soon: expiring.filter((e) => e.state === 'soon').length, items: expiring.slice(0, 10) },
+      workOrders: {
+        open: woCounts.OPEN ?? 0,
+        inProgress: woCounts.IN_PROGRESS ?? 0,
+        waitingParts: woCounts.WAITING_FOR_PARTS ?? 0,
+        completedThisMonth: completedThisMonth.length,
+        items: workOrders.slice(0, 8).map((w) => ({
+          id: w.id, number: w.number, status: w.status, reportedIssue: w.reportedIssue,
+          enteredAt: w.enteredAt.toISOString(), expectedReturnAt: w.expectedReturnAt?.toISOString() ?? null,
+          truck: w.truck,
+        })),
+      },
+      maintenance: {
+        openRecords: records.filter((r) => r.status === 'open').length,
+        overdue: due.filter((d) => d.overdue).length,
+        dueSoon: due.filter((d) => !d.overdue).length,
+        due: due.slice(0, 8),
+      },
+      costThisMonth: Math.round((recordCostThisMonth + workOrderCostThisMonth) * 100) / 100,
     });
   } catch (err) {
     next(err);

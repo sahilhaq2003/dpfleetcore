@@ -159,7 +159,7 @@ export function AppShell({ children }: { children: ReactNode }) {
   const allNavItems: Array<{ to: string; icon: typeof LayoutDashboard; fr: string; en: string; ability: Ability; badge?: number; badgeTone?: string }> = [
     { to: `${base}/dashboard`, icon: LayoutDashboard, fr: 'Tableau de bord', en: 'Dashboard', ability: 'dashboard' },
     { to: `${base}/dispatch`, icon: CalendarRange, fr: 'Répartition', en: 'Dispatch Board', ability: 'dispatch', badge: counts?.jobs },
-    { to: `${base}/trucks`, icon: Truck, fr: 'Camions', en: 'Fleet', ability: 'dispatch', badge: counts?.trucks },
+    { to: `${base}/trucks`, icon: Truck, fr: 'Camions', en: 'Fleet', ability: 'fleet', badge: counts?.trucks },
     { to: `${base}/drivers`, icon: Users, fr: 'Chauffeurs', en: 'Drivers', ability: 'dispatch', badge: counts?.drivers },
     { to: `${base}/clients`, icon: Building2, fr: 'Clients', en: 'Clients', ability: 'dispatch', badge: counts?.clients },
     { to: `${base}/bills/job`, icon: FileCheck2, fr: 'Factures travail', en: 'Job Bills', ability: 'dispatch', badge: counts?.recentJobBills, badgeTone: 'bg-amber-500/20 text-amber-600' },
@@ -167,7 +167,7 @@ export function AppShell({ children }: { children: ReactNode }) {
     { to: `${base}/bills/other`, icon: FileCheck2, fr: 'Autres factures', en: 'Other Bills', ability: 'dispatch', badge: counts?.recentOtherBills, badgeTone: 'bg-amber-500/20 text-amber-600' },
     { to: `${base}/timesheets`, icon: Clock, fr: 'Feuilles de temps', en: 'Timesheets', ability: 'approve_timesheets', badge: counts?.pendingTimesheets, badgeTone: 'bg-blue-500/20 text-blue-600' },
     { to: `${base}/recycle-bin`, icon: Trash2, fr: 'Corbeille', en: 'Recycle Bin', ability: 'delete_jobs' },
-    { to: `${base}/maintenance`, icon: Wrench, fr: 'Entretien', en: 'Maintenance', ability: 'dispatch', badge: counts?.openWorkOrders, badgeTone: 'bg-amber-500/20 text-amber-600' },
+    { to: `${base}/maintenance`, icon: Wrench, fr: 'Entretien', en: 'Maintenance', ability: 'maintenance', badge: counts?.openWorkOrders, badgeTone: 'bg-amber-500/20 text-amber-600' },
     { to: `${base}/documents`, icon: FileCheck2, fr: 'Documents', en: 'Documents', ability: 'upload_documents' },
     { to: `${base}/map`, icon: Smartphone, fr: 'Carte en direct', en: 'Live Map', ability: 'live_map' },
     { to: `${base}/reports`, icon: BarChart3, fr: 'Rapports & Exports', en: 'Reports & Exports', ability: 'view_reports' },
@@ -215,8 +215,10 @@ export function AppShell({ children }: { children: ReactNode }) {
   const mobileBottomTabs = [
     { to: `${base}/dashboard`, icon: LayoutDashboard, fr: 'Accueil', en: 'Overview', ability: 'dashboard' as Ability },
     { to: `${base}/dispatch`, icon: CalendarRange, fr: 'Répart.', en: 'Dispatch', ability: 'dispatch' as Ability, badge: counts?.jobs },
-    { to: `${base}/trucks`, icon: Truck, fr: 'Flotte', en: 'Fleet', ability: 'dispatch' as Ability, badge: counts?.trucks },
+    { to: `${base}/trucks`, icon: Truck, fr: 'Flotte', en: 'Fleet', ability: 'fleet' as Ability, badge: counts?.trucks },
     { to: `${base}/map`, icon: MapPin, fr: 'Carte', en: 'Map', ability: 'live_map' as Ability },
+    // Fleet supervisors (no dispatch) get Maintenance in the bottom bar instead of Dispatch/Map.
+    ...(can('dispatch') ? [] : [{ to: `${base}/maintenance`, icon: Wrench, fr: 'Entretien', en: 'Maintenance', ability: 'maintenance' as Ability, badge: counts?.openWorkOrders }]),
   ].filter((t) => can(t.ability));
 
   return (
@@ -265,6 +267,7 @@ export function AppShell({ children }: { children: ReactNode }) {
               {isFr ? 'Actions rapides' : 'Quick Actions'}
             </div>
             <div className="space-y-1.5">
+              {can('dispatch') && (
               <button
                 type="button"
                 onClick={() => navigate(`${base}/dispatch`, { state: { newJob: Date.now() } })}
@@ -273,7 +276,9 @@ export function AppShell({ children }: { children: ReactNode }) {
                 <Plus className="h-3.5 w-3.5" />
                 <span>{isFr ? 'Nouveau travail' : 'New Job'}</span>
               </button>
+              )}
               <div className="grid grid-cols-2 gap-1.5 text-[11px]">
+                {can('maintenance') && (
                 <button
                   type="button"
                   onClick={() => navigate(`${base}/maintenance`)}
@@ -282,6 +287,8 @@ export function AppShell({ children }: { children: ReactNode }) {
                   <Wrench className="h-3 w-3 text-[var(--text-muted)]" />
                   <span className="truncate">{isFr ? 'Entretien' : 'Maintenance'}</span>
                 </button>
+                )}
+                {can('view_reports') && (
                 <button
                   type="button"
                   onClick={() => void quickExportExcel()}
@@ -290,6 +297,7 @@ export function AppShell({ children }: { children: ReactNode }) {
                   <Download className="h-3 w-3 text-[var(--text-muted)]" />
                   <span className="truncate">{isFr ? 'Export CSV' : 'Export CSV'}</span>
                 </button>
+                )}
               </div>
             </div>
           </div>
@@ -598,6 +606,7 @@ export function AppShell({ children }: { children: ReactNode }) {
                 </select>
               )}
               <div className="grid grid-cols-2 gap-2 text-xs">
+                {can('dispatch') && (
                 <button
                   type="button"
                   onClick={() => {
@@ -609,6 +618,8 @@ export function AppShell({ children }: { children: ReactNode }) {
                   <Plus className="h-4 w-4" />
                   <span>{isFr ? 'Nouveau travail' : 'New Job'}</span>
                 </button>
+                )}
+                {can('maintenance') && (
                 <button
                   type="button"
                   onClick={() => {
@@ -620,6 +631,8 @@ export function AppShell({ children }: { children: ReactNode }) {
                   <Wrench className="h-3.5 w-3.5 text-[var(--text-muted)]" />
                   <span className="truncate">{isFr ? 'Entretien' : 'Maintenance'}</span>
                 </button>
+                )}
+                {can('view_reports') && (
                 <button
                   type="button"
                   onClick={() => {
@@ -631,6 +644,7 @@ export function AppShell({ children }: { children: ReactNode }) {
                   <Download className="h-3.5 w-3.5 text-[var(--text-muted)]" />
                   <span className="truncate">Export CSV</span>
                 </button>
+                )}
               </div>
             </div>
 

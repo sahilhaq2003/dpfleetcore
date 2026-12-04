@@ -48,7 +48,7 @@ export const DEFAULT_ROLE_PERMISSIONS: Record<Role, readonly Permission[]> = {
     'documents.upload.own', 'documents.read.own', 'timesheets.read.own', 'timesheets.submit.own',
   ],
   GARAGE_SUPERVISOR: [
-    'fleet.read', 'fleet.status.change', 'maintenance.manage', 'trucks.release', 'schedule.read', 'masterdata.read',
+    'fleet.read', 'fleet.status.change', 'maintenance.manage', 'trucks.release', 'trucks.manage', 'schedule.read', 'masterdata.read',
   ],
   MANAGEMENT: ['jobs.read.all', 'reports.read', 'exports.create', 'audit.read', 'fleet.read', 'timesheets.read.all', 'masterdata.read'],
 };

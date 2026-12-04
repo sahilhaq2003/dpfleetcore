@@ -24,6 +24,7 @@ const VELOCE_TO_ROLE_KEY: Record<VeloceRole, RoleKey> = {
   super_admin: RoleKey.SUPER_ADMIN,
   admin: RoleKey.ADMIN,
   dispatcher: RoleKey.DISPATCHER,
+  supervisor: RoleKey.GARAGE_SUPERVISOR,
   driver: RoleKey.DRIVER,
   client: RoleKey.CLIENT,
   report_viewer: RoleKey.REPORT_VIEWER,
@@ -578,6 +579,15 @@ adminRouter.get('/search', requireAuth, requireTenant, async (req, res, next) =>
     const q = String(req.query.q ?? '').trim();
     if (!q) {
       res.json({ jobs: [], clients: [], drivers: [], trucks: [], tickets: [], workOrders: [] });
+      return;
+    }
+    // Fleet & maintenance supervisors only search trucks and work orders.
+    if (req.principal!.veloceRole === 'supervisor') {
+      const [trucks, workOrders] = await Promise.all([
+        prisma.truck.findMany({ where: { companyId, OR: [{ unitNumber: { contains: q } }, { plate: { contains: q } }], active: true }, take: 5, select: { id: true, unitNumber: true, plate: true, status: true } }),
+        prisma.maintenanceWorkOrder.findMany({ where: { companyId, OR: [{ number: { contains: q } }, { reportedIssue: { contains: q } }] }, take: 5, select: { id: true, number: true, status: true } }),
+      ]);
+      res.json({ jobs: [], clients: [], drivers: [], trucks, tickets: [], workOrders });
       return;
     }
     const [jobs, clients, drivers, trucks, tickets, workOrders] = await Promise.all([
