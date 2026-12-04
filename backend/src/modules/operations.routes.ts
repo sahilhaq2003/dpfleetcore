@@ -32,10 +32,31 @@ export const operationsRouter = Router();
 
 const ALLOWED_MIME = new Set(['image/jpeg', 'image/png', 'image/webp', 'application/pdf']);
 const STORAGE_ROOT = path.resolve(process.cwd(), 'storage');
+const MAX_BILL_ATTACHMENTS = 20;
 const uploadFile = multer({
   storage: multer.memoryStorage(),
   limits: { fileSize: 12 * 1024 * 1024 },
 });
+
+type BillAttachmentRow = {
+  id: string;
+  billReceiptId: string;
+  originalName: string;
+  filePath: string;
+  mimeType: string;
+  fileSize: number;
+  createdAt: Date;
+};
+
+async function billAttachments(billIds: string[]): Promise<BillAttachmentRow[]> {
+  if (!billIds.length) return [];
+  return prisma.$queryRaw<BillAttachmentRow[]>`
+    SELECT id, billReceiptId, originalName, filePath, mimeType, fileSize, createdAt
+    FROM bill_receipt_attachments
+    WHERE billReceiptId IN (${Prisma.join(billIds)})
+    ORDER BY createdAt ASC
+  `;
+}
 
 function formatCsv(headers: readonly string[], rows: ReadonlyArray<ReadonlyArray<string | number>>): string {
   const esc = (v: string | number) => {
@@ -1146,11 +1167,12 @@ operationsRouter.get('/bills', requireAuth, requireTenant, async (req, res, next
     const driverIds = [...new Set(items.map((item) => item.driverId).filter((value): value is string => Boolean(value)))];
     const jobIds = [...new Set(items.map((item) => item.jobId).filter((value): value is string => Boolean(value)))];
     const vehicleIds = [...new Set(items.map((item) => item.vehicleId).filter((value): value is string => Boolean(value)))];
-    const [drivers, jobs, vehicles, auditLogs] = await Promise.all([
+    const [drivers, jobs, vehicles, auditLogs, attachments] = await Promise.all([
       prisma.driver.findMany({ where: { companyId: req.tenant!.companyId, id: { in: driverIds } }, select: { id: true, fullName: true } }),
       prisma.job.findMany({ where: { companyId: req.tenant!.companyId, id: { in: jobIds } }, select: { id: true, jobNumber: true, title: true, serviceDate: true } }),
       prisma.truck.findMany({ where: { companyId: req.tenant!.companyId, id: { in: vehicleIds } }, select: { id: true, unitNumber: true, plate: true } }),
       prisma.billAuditLog.findMany({ where: { billReceiptId: { in: items.map((item) => item.id) } }, orderBy: { createdAt: 'asc' }, select: { billReceiptId: true, action: true, createdAt: true, reason: true } }),
+      billAttachments(items.map((item) => item.id)),
     ]);
     const driverMap = new Map(drivers.map((item) => [item.id, item]));
     const jobMap = new Map(jobs.map((item) => [item.id, item]));
@@ -1160,6 +1182,7 @@ operationsRouter.get('/bills', requireAuth, requireTenant, async (req, res, next
       driver: item.driverId ? driverMap.get(item.driverId) ?? null : null,
       job: item.jobId ? jobMap.get(item.jobId) ?? null : null,
       vehicle: item.vehicleId ? vehicleMap.get(item.vehicleId) ?? null : null,
+      attachments: attachments.filter((attachment) => attachment.billReceiptId === item.id),
       auditTrail: auditLogs.filter((log) => log.billReceiptId === item.id),
       wasEdited: auditLogs.some((log) => log.billReceiptId === item.id && log.action === 'updated'),
     })) });
@@ -1287,7 +1310,10 @@ operationsRouter.patch('/bills/:id', requireAuth, requireTenant, async (req, res
 
 // ── Secure Bill Receipt & Driver Proof File Upload / Download (§13) ────────
 // Registered BEFORE /bills/:id/:action so POST /bills/:id/upload is not shadowed.
-operationsRouter.post('/bills/:id/upload', requireAuth, requireTenant, uploadFile.single('file'), async (req, res, next) => {
+operationsRouter.post('/bills/:id/upload', requireAuth, requireTenant, uploadFile.fields([
+  { name: 'file', maxCount: 1 },
+  { name: 'files', maxCount: MAX_BILL_ATTACHMENTS },
+]), async (req, res, next) => {
   try {
     const billId = id.parse(req.params.id);
     const companyId = req.tenant!.companyId;
@@ -1299,20 +1325,74 @@ operationsRouter.post('/bills/:id/upload', requireAuth, requireTenant, uploadFil
     if (req.principal!.veloceRole !== 'driver' && !req.principal!.abilities.has('upload_documents')) {
       throw new AppError(403, 'FORBIDDEN', 'auth.forbidden');
     }
-    const file = (req as unknown as { file?: { originalname: string; mimetype: string; size: number; buffer: Buffer } }).file;
-    if (!file || !ALLOWED_MIME.has(file.mimetype)) {
+    type Uploaded = { originalname: string; mimetype: string; size: number; buffer: Buffer };
+    const groups = (req as unknown as { files?: Record<string, Uploaded[]> }).files ?? {};
+    const files = [...(groups.file ?? []), ...(groups.files ?? [])];
+    if (!files.length || files.some((file) => !ALLOWED_MIME.has(file.mimetype))) {
       throw new AppError(400, 'INVALID_FILE', 'document.invalidFileType');
     }
-    const ext = file.mimetype === 'application/pdf' ? '.pdf' : file.mimetype === 'image/png' ? '.png' : file.mimetype === 'image/webp' ? '.webp' : '.jpg';
-    const relKey = path.join('companies', companyId, 'bills', `${bill.id}${ext}`);
-    const fullPath = path.resolve(STORAGE_ROOT, relKey);
-    await fs.mkdir(path.dirname(fullPath), { recursive: true });
-    await fs.writeFile(fullPath, file.buffer);
-    const updated = await prisma.billReceipt.update({
-      where: { id: bill.id },
-      data: { originalName: file.originalname.slice(0, 255), filePath: relKey, mimeType: file.mimetype, fileSize: file.size },
-    });
-    res.json(updated);
+    const countRows = await prisma.$queryRaw<Array<{ count: bigint }>>`
+      SELECT COUNT(*) AS count FROM bill_receipt_attachments WHERE billReceiptId = ${bill.id}
+    `;
+    const existingCount = countRows[0]?.count ?? 0n;
+    if (Number(existingCount) + files.length > MAX_BILL_ATTACHMENTS) {
+      throw new AppError(400, 'TOO_MANY_FILES', 'document.tooManyFiles', { max: MAX_BILL_ATTACHMENTS });
+    }
+    const stored: BillAttachmentRow[] = [];
+    try {
+      for (const file of files) {
+        const attachmentId = ulid();
+        const ext = file.mimetype === 'application/pdf' ? '.pdf' : file.mimetype === 'image/png' ? '.png' : file.mimetype === 'image/webp' ? '.webp' : '.jpg';
+        const relKey = path.join('companies', companyId, 'bills', bill.id, `${attachmentId}${ext}`);
+        const fullPath = path.resolve(STORAGE_ROOT, relKey);
+        await fs.mkdir(path.dirname(fullPath), { recursive: true });
+        await fs.writeFile(fullPath, file.buffer);
+        stored.push({ id: attachmentId, billReceiptId: bill.id, originalName: file.originalname.slice(0, 255), filePath: relKey, mimeType: file.mimetype, fileSize: file.size, createdAt: new Date() });
+      }
+      await prisma.$transaction(async (tx) => {
+        // A bill that already had its single receipt (from before multi-file uploads): keep that file
+        // as the first attachment so it isn't hidden once more files are added.
+        if (Number(existingCount) === 0 && bill.filePath && bill.mimeType) {
+          await tx.$executeRaw`
+            INSERT INTO bill_receipt_attachments (id, billReceiptId, originalName, filePath, mimeType, fileSize, createdAt)
+            VALUES (${ulid()}, ${bill.id}, ${(bill.originalName ?? 'receipt').slice(0, 255)}, ${bill.filePath}, ${bill.mimeType}, ${bill.fileSize ?? 0}, ${bill.createdAt})
+          `;
+        }
+        for (const attachment of stored) await tx.$executeRaw`
+          INSERT INTO bill_receipt_attachments (id, billReceiptId, originalName, filePath, mimeType, fileSize, createdAt)
+          VALUES (${attachment.id}, ${attachment.billReceiptId}, ${attachment.originalName}, ${attachment.filePath}, ${attachment.mimeType}, ${attachment.fileSize}, ${attachment.createdAt})
+        `;
+        // The bill's main document stays the first file (legacy receipt if any, else the first upload).
+        if (!bill.filePath) {
+          const first = stored[0]!;
+          await tx.billReceipt.update({ where: { id: bill.id }, data: { originalName: first.originalName, filePath: first.filePath, mimeType: first.mimeType, fileSize: first.fileSize } });
+        }
+      });
+    } catch (error) {
+      await Promise.all(stored.map((attachment) => fs.unlink(path.resolve(STORAGE_ROOT, attachment.filePath)).catch(() => undefined)));
+      throw error;
+    }
+    res.json({ ...(await prisma.billReceipt.findUniqueOrThrow({ where: { id: bill.id } })), attachments: await billAttachments([bill.id]) });
+  } catch (error) { next(error); }
+});
+
+operationsRouter.get('/bills/:id/attachments/:attachmentId/file', requireAuth, requireTenant, async (req, res, next) => {
+  try {
+    const billId = id.parse(req.params.id);
+    const attachmentId = id.parse(req.params.attachmentId);
+    const companyId = req.tenant!.companyId;
+    const bill = await prisma.billReceipt.findFirst({ where: { id: billId, companyId } });
+    if (!bill) throw new AppError(404, 'BILL_NOT_FOUND', 'bill.notFound');
+    if (req.principal!.veloceRole === 'driver' && bill.driverId !== req.principal!.driverId) throw new AppError(403, 'FORBIDDEN', 'auth.forbidden');
+    if (req.principal!.veloceRole !== 'driver' && !req.principal!.abilities.has('dispatch') && !req.principal!.abilities.has('view_reports')) throw new AppError(403, 'FORBIDDEN', 'auth.forbidden');
+    const [attachment] = await prisma.$queryRaw<BillAttachmentRow[]>`
+      SELECT id, billReceiptId, originalName, filePath, mimeType, fileSize, createdAt
+      FROM bill_receipt_attachments WHERE id = ${attachmentId} AND billReceiptId = ${bill.id} LIMIT 1
+    `;
+    if (!attachment) throw new AppError(404, 'FILE_NOT_FOUND', 'document.notFound');
+    res.setHeader('Content-Type', attachment.mimeType);
+    res.setHeader('Content-Disposition', `inline; filename="${attachment.originalName.replaceAll('"', '')}"`);
+    res.sendFile(path.resolve(STORAGE_ROOT, attachment.filePath));
   } catch (error) { next(error); }
 });
 
@@ -1346,6 +1426,7 @@ operationsRouter.delete('/bills/:id', requireAuth, requireTenant, async (req, re
     if (!isDriverOwner && !isStaff) {
       throw new AppError(403, 'FORBIDDEN', 'auth.forbidden');
     }
+    const attachments = await billAttachments([bill.id]);
     await prisma.$transaction([
       prisma.billAuditLog.deleteMany({ where: { billReceiptId: bill.id } }),
       prisma.billReceipt.delete({ where: { id: bill.id } }),
@@ -1354,6 +1435,7 @@ operationsRouter.delete('/bills/:id', requireAuth, requireTenant, async (req, re
       const fullPath = path.resolve(STORAGE_ROOT, bill.filePath);
       await fs.unlink(fullPath).catch(() => undefined);
     }
+    await Promise.all(attachments.map((attachment) => fs.unlink(path.resolve(STORAGE_ROOT, attachment.filePath)).catch(() => undefined)));
     await writeAudit({ req, action: 'BILL_DELETED', entityType: 'BillReceipt', entityId: bill.id, previousValue: bill });
     res.status(204).end();
   } catch (error) { next(error); }

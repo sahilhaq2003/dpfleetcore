@@ -149,6 +149,7 @@ interface BillRow {
   createdAt?: string;
   updatedAt?: string;
   wasEdited?: boolean;
+  attachments?: Array<{ id: string; originalName: string; mimeType: string; fileSize: number; createdAt: string }>;
 }
 
 const GAS_CARDS = ['SuperPass', 'PETRO', 'AMEX', 'VISA', 'TD VISA', 'MasterCard', 'Cash', 'Other'];
@@ -225,7 +226,8 @@ export function DriverPwaPage({ standalone = false }: { standalone?: boolean }) 
   const [cardNumber, setCardNumber] = useState('');
   const [paidBridge, setPaidBridge] = useState(false);
   const [billNotes, setBillNotes] = useState('');
-  const [billFile, setBillFile] = useState<File | null>(null);
+  const [billFiles, setBillFiles] = useState<File[]>([]);
+  const addBillFiles = (files: File[]) => setBillFiles((current) => [...current, ...files].slice(0, 20));
   const [editBillId, setEditBillId] = useState<string | null>(null);
   const [confirmDeleteBillId, setConfirmDeleteBillId] = useState<string | null>(null);
   const [deletingBillId, setDeletingBillId] = useState<string | null>(null);
@@ -841,16 +843,18 @@ export function DriverPwaPage({ standalone = false }: { standalone?: boolean }) 
         }),
       });
 
-      if (billFile) {
+      if (billFiles.length) {
         const fd = new FormData();
-        fd.append('file', await optimizeUpload(billFile));
+        const optimized = await Promise.all(billFiles.map((file) => optimizeUpload(file)));
+        for (const file of optimized) fd.append('files', file);
         const apiBase = (import.meta.env.VITE_API_BASE_URL as string | undefined) ?? 'http://localhost:5000';
-        await fetch(`${apiBase}/api/v1/bills/${created.id}/upload`, {
+        const upload = await fetch(`${apiBase}/api/v1/bills/${created.id}/upload`, {
           method: 'POST',
           credentials: 'include',
           headers: { Authorization: `Bearer ${accessToken}` },
           body: fd,
         });
+        if (!upload.ok) throw new Error(`Receipt upload failed (${upload.status})`);
       }
 
       setBillNumber('');
@@ -859,7 +863,7 @@ export function DriverPwaPage({ standalone = false }: { standalone?: boolean }) 
       setQuantityValue('');
       setLitres('');
       setBillNotes('');
-      setBillFile(null);
+      setBillFiles([]);
       setEditBillId(null);
       setBillFormOpen(false);
       showToast(editBillId ? (isFr ? 'Facture modifiée; la révision est visible au bureau.' : 'Bill updated; the revision is visible to the office.') : (isFr ? 'Facture ajoutée avec succès !' : 'Bill submitted successfully!'));
@@ -1637,7 +1641,7 @@ export function DriverPwaPage({ standalone = false }: { standalone?: boolean }) 
 
                     <div className="space-y-2">
                       <label className="block text-xs font-semibold text-zinc-600">
-                        {isFr ? 'Reçu (Caméra ou Galerie / PDF)' : 'Receipt (Camera or Gallery / PDF)'}
+                        {isFr ? 'Reçus (jusqu’à 20 images / PDF)' : 'Receipts (up to 20 images / PDFs)'}
                       </label>
                       <div className="grid grid-cols-2 gap-2">
                         <label className="flex items-center justify-center gap-1.5 rounded-2xl border-2 border-dashed border-zinc-300 bg-zinc-50 hover:bg-zinc-100 py-3 px-3 text-xs font-semibold text-zinc-800 cursor-pointer">
@@ -1648,7 +1652,7 @@ export function DriverPwaPage({ standalone = false }: { standalone?: boolean }) 
                             accept="image/*"
                             capture="environment"
                             className="hidden"
-                            onChange={(e) => setBillFile(e.target.files?.[0] ?? null)}
+                            onChange={(e) => { addBillFiles(Array.from(e.target.files ?? [])); e.target.value = ''; }}
                           />
                         </label>
                         <label className="flex items-center justify-center gap-1.5 rounded-2xl border-2 border-dashed border-zinc-300 bg-zinc-50 hover:bg-zinc-100 py-3 px-3 text-xs font-semibold text-zinc-800 cursor-pointer">
@@ -1657,22 +1661,31 @@ export function DriverPwaPage({ standalone = false }: { standalone?: boolean }) 
                           <input
                             type="file"
                             accept="image/*,application/pdf"
+                            multiple
                             className="hidden"
-                            onChange={(e) => setBillFile(e.target.files?.[0] ?? null)}
+                            onChange={(e) => { addBillFiles(Array.from(e.target.files ?? [])); e.target.value = ''; }}
                           />
                         </label>
                       </div>
-                      {billFile && (
-                        <div className="flex items-center justify-between gap-2 rounded-xl border border-emerald-200 bg-emerald-50 px-3 py-2 text-xs text-emerald-800">
-                          <span className="truncate font-medium">{billFile.name}</span>
-                          <button
-                            type="button"
-                            onClick={() => setBillFile(null)}
-                            aria-label="Remove file"
-                            className="p-1 rounded-lg hover:bg-emerald-100 text-emerald-700 cursor-pointer shrink-0"
-                          >
-                            <X className="h-3.5 w-3.5" />
-                          </button>
+                      {billFiles.length > 0 && (
+                        <div className="space-y-1.5">
+                          <div className="flex items-center justify-between text-[10px] font-bold text-emerald-700">
+                            <span>{isFr ? `${billFiles.length} fichier(s) sélectionné(s)` : `${billFiles.length} file(s) selected`}</span>
+                            <span>{billFiles.length}/20</span>
+                          </div>
+                          {billFiles.map((file, index) => (
+                            <div key={`${file.name}-${file.lastModified}-${index}`} className="flex items-center justify-between gap-2 rounded-xl border border-emerald-200 bg-emerald-50 px-3 py-2 text-xs text-emerald-800">
+                              <span className="truncate font-medium">{index + 1}. {file.name}</span>
+                              <button
+                                type="button"
+                                onClick={() => setBillFiles((current) => current.filter((_, i) => i !== index))}
+                                aria-label={isFr ? 'Retirer le fichier' : 'Remove file'}
+                                className="p-1 rounded-lg hover:bg-emerald-100 text-emerald-700 cursor-pointer shrink-0"
+                              >
+                                <X className="h-3.5 w-3.5" />
+                              </button>
+                            </div>
+                          ))}
                         </div>
                       )}
                     </div>

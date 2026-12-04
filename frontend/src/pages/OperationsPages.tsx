@@ -393,6 +393,7 @@ interface BillItem {
   status: string;
   rejectionReason: string | null;
   filePath: string | null;
+  attachments?: Array<{ id: string; originalName: string; mimeType: string; fileSize: number; createdAt: string }>;
   driverId: string | null;
   jobId: string | null;
   driver: { id: string; fullName: string } | null;
@@ -522,6 +523,7 @@ export function BillsPage({ category }: { category: 'job' | 'gas' | 'other' }) {
   const [error, setError] = useState('');
   const [docPreview, setDocPreview] = useState<{
     bill: BillItem;
+    attachmentIndex: number;
     url: string | null;
     mime: string;
     loading: boolean;
@@ -664,26 +666,30 @@ export function BillsPage({ category }: { category: 'job' | 'gas' | 'other' }) {
     return () => window.removeEventListener('keydown', onKey);
   }, [Boolean(docPreview)]);
 
-  async function viewReceipt(bill: BillItem) {
+  async function viewReceipt(bill: BillItem, attachmentIndex = 0) {
     if (!accessToken) return;
     setDocPreview((cur) => {
       if (cur?.url) URL.revokeObjectURL(cur.url);
-      return { bill, url: null, mime: '', loading: true };
+      return { bill, attachmentIndex, url: null, mime: '', loading: true };
     });
     try {
-      const res = await fetch(`${apiBase}/api/v1/bills/${bill.id}/file`, {
+      const attachment = bill.attachments?.[attachmentIndex];
+      const endpoint = attachment
+        ? `/api/v1/bills/${bill.id}/attachments/${attachment.id}/file`
+        : `/api/v1/bills/${bill.id}/file`;
+      const res = await fetch(`${apiBase}${endpoint}`, {
         credentials: 'include',
         headers: { Authorization: `Bearer ${accessToken}` },
       });
       if (!res.ok) {
-        setDocPreview({ bill, url: null, mime: '', loading: false, error: fr ? 'Impossible de charger le document.' : 'Could not load document.' });
+        setDocPreview({ bill, attachmentIndex, url: null, mime: '', loading: false, error: fr ? 'Impossible de charger le document.' : 'Could not load document.' });
         return;
       }
       const blob = await res.blob();
       const url = URL.createObjectURL(blob);
-      setDocPreview({ bill, url, mime: blob.type || res.headers.get('content-type') || '', loading: false });
+      setDocPreview({ bill, attachmentIndex, url, mime: blob.type || res.headers.get('content-type') || '', loading: false });
     } catch {
-      setDocPreview({ bill, url: null, mime: '', loading: false, error: fr ? 'Erreur réseau lors du chargement.' : 'Network error loading document.' });
+      setDocPreview({ bill, attachmentIndex, url: null, mime: '', loading: false, error: fr ? 'Erreur réseau lors du chargement.' : 'Network error loading document.' });
     }
   }
 
@@ -952,6 +958,16 @@ export function BillsPage({ category }: { category: 'job' | 'gas' | 'other' }) {
               disabled={downloading}
               onClick={async () => {
                 if (!accessToken) return;
+                // Without a job filter this also adds rows for every completed job that has no bill yet.
+                const okToRun = await appConfirm({
+                  title: fr ? 'Remplir depuis la répartition ?' : 'Fill from dispatch?',
+                  message: billJobFilter
+                    ? (fr ? 'La facture de ce travail est complétée depuis la répartition (créée si elle n’existe pas). Rien de ce qui a été saisi n’est remplacé.' : 'This job’s bill is filled from dispatch (created if it doesn’t exist). Nothing anyone typed is replaced.')
+                    : (fr ? 'Toutes les factures sont reliées à leur travail et leurs champs vides complétés. Chaque travail terminé sans facture reçoit une nouvelle ligne dans la feuille. Rien de ce qui a été saisi n’est remplacé.' : 'All bills are linked to their job and their empty fields filled. Every completed job without a bill gets a new row in the spreadsheet. Nothing anyone typed is replaced.'),
+                  confirmLabel: fr ? 'Remplir' : 'Fill',
+                  cancelLabel: fr ? 'Annuler' : 'Cancel',
+                });
+                if (!okToRun) return;
                 try {
                   const r = await apiFetch<{ checked: number; filled: number; linked: number; created: number }>('/api/v1/bills/fill-from-dispatch', {
                     method: 'POST',
@@ -1119,10 +1135,23 @@ export function BillsPage({ category }: { category: 'job' | 'gas' | 'other' }) {
                 )}
               </div>
               <div className="flex items-center gap-2 shrink-0">
+                {(docPreview.bill.attachments?.length ?? 0) > 1 && (
+                  <div className="inline-flex items-center gap-1 rounded-lg border border-[var(--border)] bg-[var(--surface)] px-1 py-0.5 text-xs font-semibold">
+                    <button type="button" disabled={docPreview.attachmentIndex <= 0 || docPreview.loading}
+                      onClick={() => void viewReceipt(docPreview.bill, docPreview.attachmentIndex - 1)}
+                      aria-label={fr ? 'Fichier précédent' : 'Previous file'}
+                      className="px-2 py-1 rounded-md hover:bg-[var(--bg)] disabled:opacity-40 cursor-pointer">‹</button>
+                    <span className="tabular-nums">{docPreview.attachmentIndex + 1} / {docPreview.bill.attachments!.length}</span>
+                    <button type="button" disabled={docPreview.attachmentIndex >= docPreview.bill.attachments!.length - 1 || docPreview.loading}
+                      onClick={() => void viewReceipt(docPreview.bill, docPreview.attachmentIndex + 1)}
+                      aria-label={fr ? 'Fichier suivant' : 'Next file'}
+                      className="px-2 py-1 rounded-md hover:bg-[var(--bg)] disabled:opacity-40 cursor-pointer">›</button>
+                  </div>
+                )}
                 {docPreview.url && (
                   <a
                     href={docPreview.url}
-                    download={`bill-${docPreview.bill.billNumber || docPreview.bill.id}`}
+                    download={docPreview.bill.attachments?.[docPreview.attachmentIndex]?.originalName ?? `bill-${docPreview.bill.billNumber || docPreview.bill.id}`}
                     className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-[var(--border)] bg-[var(--surface)] text-xs font-semibold hover:bg-[var(--bg)]"
                   >
                     <Download className="h-3.5 w-3.5" />

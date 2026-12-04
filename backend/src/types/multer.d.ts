@@ -10,6 +10,8 @@ declare module 'multer' {
   }
   interface MulterInstance {
     single(fieldName: string): RequestHandler;
+    /** Several named file fields (e.g. one "file" and up to N "files"). */
+    fields(fields: ReadonlyArray<{ name: string; maxCount?: number }>): RequestHandler;
   }
   interface MulterFactory {
     (options?: { storage?: unknown; limits?: { fileSize?: number } }): MulterInstance;

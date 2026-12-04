@@ -1774,11 +1774,27 @@ model BillReceipt {
   createdAt         DateTime @default(now()) @db.DateTime(3)
   updatedAt         DateTime @updatedAt @db.DateTime(3)
 
+  attachments       BillReceiptAttachment[]
+
   @@index([companyId, receiptCategory, status, billDate])
   @@index([companyId, partnerName])
   @@index([jobId])
   @@index([driverId])
   @@map("bill_receipts")
+}
+
+model BillReceiptAttachment {
+  id            String      @id @db.Char(26)
+  billReceiptId String      @db.Char(26)
+  billReceipt   BillReceipt @relation(fields: [billReceiptId], references: [id], onDelete: Cascade)
+  originalName  String      @db.VarChar(255)
+  filePath      String      @db.VarChar(500)
+  mimeType      String      @db.VarChar(64)
+  fileSize      Int
+  createdAt     DateTime    @default(now()) @db.DateTime(3)
+
+  @@index([billReceiptId, createdAt])
+  @@map("bill_receipt_attachments")
 }
 
 model BillAuditLog {
