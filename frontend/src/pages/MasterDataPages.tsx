@@ -36,6 +36,8 @@ const LICENCE_CLASSES = [
 export function TrucksPage() {
   const { accessToken, locale } = useAuthStore();
   const isFr = locale === 'fr-CA';
+  /** Track-on-map only for users with the live map (not fleet & maintenance supervisors). */
+  const canTrack = useAuthStore((s) => Boolean(s.user?.abilities?.includes('live_map')));
   const [items, setItems] = useState<
     Array<{
       id: string;
@@ -467,6 +469,7 @@ export function TrucksPage() {
                     <td className="hidden lg:table-cell p-2.5"><StatusBadge status={t.status} locale={locale} /></td>
                     <td className="p-2.5">
                       <div className="flex flex-wrap justify-end gap-1">
+                        {canTrack && (
                         <Link
                           to={`../map?vehicle=${encodeURIComponent(t.id)}`}
                           relative="path"
@@ -476,6 +479,7 @@ export function TrucksPage() {
                         >
                           <RouteIcon className="h-3.5 w-3.5" />
                         </Link>
+                        )}
                         {t.status !== 'IN_GARAGE' && (
                           <button type="button" onClick={() => void truckAction(t.id, 'enter-garage')} title={isFr ? 'Envoyer au garage' : 'Send to garage'} aria-label="Garage" className={`${iconBtn} border-[var(--border)] hover:bg-[var(--bg)]`}>
                             <Wrench className="h-3.5 w-3.5" />
