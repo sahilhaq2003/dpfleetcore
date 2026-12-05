@@ -2,8 +2,9 @@
  * Switch "fleet partners" on for FMJ Transport ONLY (owner colours Abdul = red, Elie = purple,
  * partner ownership on trucks, partner SUPPLIER on job bills). Every other company keeps it off.
  *
- * Safety: the tenant is resolved only through pro@fmjtransport.ca; dry-run by default; writing
- * needs --apply --confirm=<companyId printed by the dry-run>. Idempotent (re-running changes nothing).
+ * Safety: the tenant is resolved through its company-scoped FMJ setting (the original email is
+ * only a legacy fallback); dry-run by default; writing needs --apply --confirm=<companyId printed
+ * by the dry-run>. Idempotent (re-running changes nothing).
  *
  *   npx tsx scripts/enable-fmj-partners.ts                                  # preview
  *   npx tsx scripts/enable-fmj-partners.ts --apply --confirm=<companyId>    # write

@@ -1,5 +1,6 @@
 import { Router } from 'express';
 import { CompanyStatus, RoleKey } from '@prisma/client';
+import argon2 from 'argon2';
 import { ulid } from 'ulid';
 import { z } from 'zod';
 import { env } from '../config/env.ts';
@@ -8,10 +9,12 @@ import { requireAuth, requirePlatformAdmin } from '../middleware/auth.ts';
 import { AppError } from '../middleware/errorHandler.ts';
 import { writePlatformAudit } from '../services/audit.ts';
 import { generateSecureToken, sha256Hex } from '../utils/jwt.ts';
-import { sendApplicationApprovedEmail } from '../services/email.ts';
+import { sendAccountUpdatedEmail, sendApplicationApprovedEmail, sendLoginEmailChangedNoticeEmail } from '../services/email.ts';
 import { primaryZoneForCountry } from '../domain/time/countryZones.ts';
 
 export const platformRouter = Router();
+
+const COMPANY_ADMIN_ROLES: RoleKey[] = [RoleKey.COMPANY_OWNER, RoleKey.COMPANY_ADMIN, RoleKey.ADMIN];
 
 platformRouter.use('/platform', requireAuth, requirePlatformAdmin);
 
@@ -496,7 +499,11 @@ platformRouter.get('/platform/companies', async (req, res, next) => {
       },
       include: {
         entitlement: true,
-        memberships: { where: { roleKey: RoleKey.COMPANY_OWNER }, include: { user: { select: { email: true, displayName: true } } }, take: 1 },
+        memberships: {
+          where: { roleKey: { in: COMPANY_ADMIN_ROLES } },
+          include: { user: { select: { id: true, email: true, displayName: true, active: true } } },
+          orderBy: { createdAt: 'asc' },
+        },
         _count: { select: { memberships: true } },
       },
       orderBy: { createdAt: 'desc' },
@@ -512,12 +519,112 @@ platformRouter.get('/platform/companies', async (req, res, next) => {
         return {
           ...c,
           usage: { users: c._count.memberships, trucks, drivers, jobs },
-          owner: c.memberships[0]?.user ?? null,
+          owner: c.memberships.find((membership) => membership.roleKey === RoleKey.COMPANY_OWNER)?.user ?? null,
+          adminAccounts: c.memberships.map((membership) => ({ ...membership.user, roleKey: membership.roleKey })),
         };
       }),
     );
 
     res.json({ items });
+  } catch (err) {
+    next(err);
+  }
+});
+
+/**
+ * Change a tenant administrator's login credentials without replacing the user or membership.
+ * All company data, entitlements, settings and feature flags remain attached to companyId/userId.
+ */
+platformRouter.patch('/platform/companies/:companyId/admin-accounts/:userId/credentials', async (req, res, next) => {
+  try {
+    const companyId = String(req.params.companyId);
+    const userId = String(req.params.userId);
+    const body = z.object({
+      email: z.string().trim().email().max(254).optional(),
+      password: z.string().min(8).max(128).optional(),
+    }).refine((value) => value.email !== undefined || value.password !== undefined, {
+      message: 'Email or password is required',
+    }).parse(req.body);
+
+    const membership = await prisma.companyMembership.findUnique({
+      where: { companyId_userId: { companyId, userId } },
+      include: { user: true, company: { select: { legalName: true, tradingName: true } } },
+    });
+    if (!membership || !COMPANY_ADMIN_ROLES.includes(membership.roleKey)) {
+      throw new AppError(404, 'ADMIN_ACCOUNT_NOT_FOUND', 'user.notFound');
+    }
+
+    const email = body.email?.toLowerCase();
+    const emailChanged = Boolean(email && email !== membership.user.email?.toLowerCase());
+    if (!emailChanged && !body.password) {
+      throw new AppError(400, 'NO_CREDENTIAL_CHANGES', 'validation.noChanges');
+    }
+    if (emailChanged) {
+      const taken = await prisma.user.findFirst({ where: { email, NOT: { id: userId } }, select: { id: true } });
+      if (taken) throw new AppError(409, 'EMAIL_ALREADY_IN_USE', 'user.emailAlreadyExists');
+    }
+
+    await prisma.$transaction(async (tx) => {
+      await tx.user.update({
+        where: { id: userId },
+        data: {
+          ...(emailChanged ? { email, emailVerifiedAt: new Date() } : {}),
+          ...(body.password ? {
+            passwordHash: await argon2.hash(body.password, { type: argon2.argon2id }),
+            mustChangePassword: true,
+            failedLoginCount: 0,
+            lockedUntil: null,
+          } : {}),
+        },
+      });
+      await tx.authSession.updateMany({
+        where: { userId, revokedAt: null },
+        data: { revokedAt: new Date(), revokedReason: 'CREDENTIALS_CHANGED_BY_PLATFORM_ADMIN' },
+      });
+      await writePlatformAudit({
+        req,
+        companyId,
+        action: 'COMPANY_ADMIN_CREDENTIALS_UPDATED',
+        entityType: 'User',
+        entityId: userId,
+        previousValue: { email: membership.user.email, roleKey: membership.roleKey },
+        newValue: { email: emailChanged ? email : membership.user.email, passwordReset: Boolean(body.password), roleKey: membership.roleKey },
+      }, tx);
+    });
+
+    const companyName = membership.company.tradingName || membership.company.legalName;
+    const destination = emailChanged ? email! : membership.user.email;
+    const changes = [
+      ...(emailChanged ? [{ label: 'Login email', value: email! }] : []),
+      ...(body.password ? [{ label: 'Password', value: 'Reset by the Platform Super Admin' }] : []),
+    ];
+    let emailSent: boolean | null = null;
+    if (destination && changes.length) {
+      emailSent = await sendAccountUpdatedEmail({
+        to: destination,
+        name: membership.user.displayName,
+        companyName,
+        changes,
+        newPassword: body.password ?? null,
+      }).catch(() => false);
+      if (emailChanged && membership.user.email) {
+        await sendLoginEmailChangedNoticeEmail({
+          to: membership.user.email,
+          driverName: membership.user.displayName,
+          companyName,
+          newEmail: email!,
+        }).catch(() => false);
+      }
+    }
+
+    res.json({
+      id: userId,
+      email: emailChanged ? email : membership.user.email,
+      companyId,
+      membershipId: membership.id,
+      emailSent,
+      credentialsChanged: true,
+    });
   } catch (err) {
     next(err);
   }

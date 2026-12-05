@@ -18,6 +18,7 @@ import {
   Menu,
   X,
   Bell,
+  KeyRound,
 } from 'lucide-react';
 import { ResponsiveContainer, BarChart, Bar, XAxis, YAxis, Tooltip } from 'recharts';
 import { apiFetch, ApiClientError } from '../../services/api/client.ts';
@@ -637,12 +638,23 @@ export function PlatformCompaniesPage() {
     slug: string;
     country: string;
     status: string;
-    owner: { email: string; displayName: string } | null;
+    owner: { id: string; email: string | null; displayName: string; active: boolean } | null;
+    adminAccounts: Array<{ id: string; email: string | null; displayName: string; active: boolean; roleKey: string }>;
     usage: { users: number; trucks: number; drivers: number; jobs: number };
     entitlement: { planName: string; maxTrucks: number | null } | null;
   }>>([]);
 
   const [initialLoading, setInitialLoading] = useState(true);
+  const [credentialEditor, setCredentialEditor] = useState<{
+    companyId: string;
+    companyName: string;
+    userId: string;
+    email: string;
+    originalEmail: string;
+    password: string;
+  } | null>(null);
+  const [credentialBusy, setCredentialBusy] = useState(false);
+  const [credentialMessage, setCredentialMessage] = useState<{ tone: 'success' | 'danger'; text: string } | null>(null);
 
   async function load() {
     if (!accessToken) return;
@@ -651,6 +663,81 @@ export function PlatformCompaniesPage() {
     setInitialLoading(false);
   }
   useEffect(() => { void load(); }, [accessToken]);
+
+  function editAdminCredentials(company: (typeof items)[number]) {
+    const account = company.adminAccounts[0];
+    if (!account) return;
+    setCredentialEditor({
+      companyId: company.id,
+      companyName: company.legalName,
+      userId: account.id,
+      email: account.email ?? '',
+      originalEmail: account.email ?? '',
+      password: '',
+    });
+    setCredentialMessage(null);
+  }
+
+  function chooseAdminAccount(company: (typeof items)[number], userId: string) {
+    const account = company.adminAccounts.find((candidate) => candidate.id === userId);
+    if (!account) return;
+    setCredentialEditor((current) => current ? {
+      ...current,
+      userId: account.id,
+      email: account.email ?? '',
+      originalEmail: account.email ?? '',
+      password: '',
+    } : current);
+    setCredentialMessage(null);
+  }
+
+  async function saveAdminCredentials() {
+    if (!accessToken || !credentialEditor) return;
+    const email = credentialEditor.email.trim().toLowerCase();
+    const emailChanged = email !== credentialEditor.originalEmail.toLowerCase();
+    if (!emailChanged && !credentialEditor.password) {
+      setCredentialMessage({ tone: 'danger', text: isFr ? 'Modifiez le courriel ou entrez un nouveau mot de passe.' : 'Change the email or enter a new password.' });
+      return;
+    }
+    setCredentialBusy(true);
+    setCredentialMessage(null);
+    try {
+      const result = await apiFetch<{ email: string | null; emailSent: boolean | null }>(
+        `/api/v1/platform/companies/${credentialEditor.companyId}/admin-accounts/${credentialEditor.userId}/credentials`,
+        {
+          method: 'PATCH',
+          token: accessToken,
+          body: JSON.stringify({
+            ...(emailChanged ? { email } : {}),
+            ...(credentialEditor.password ? { password: credentialEditor.password } : {}),
+          }),
+        },
+      );
+      const delivery = result.emailSent === false
+        ? (isFr ? ' Le courriel de notification n’a pas pu être envoyé.' : ' The notification email could not be sent.')
+        : '';
+      setCredentialMessage({
+        tone: 'success',
+        text: (isFr
+          ? 'Identifiants mis à jour. Les données, fonctions et paramètres de l’entreprise sont inchangés.'
+          : 'Credentials updated. The company’s data, features and settings are unchanged.') + delivery,
+      });
+      setCredentialEditor((current) => current ? {
+        ...current,
+        email: result.email ?? current.email,
+        originalEmail: result.email ?? current.email,
+        password: '',
+      } : current);
+      await load();
+    } catch (error) {
+      setCredentialMessage({
+        tone: 'danger',
+        text: error instanceof ApiClientError ? error.code : (isFr ? 'Échec de la mise à jour.' : 'Update failed.'),
+      });
+    } finally {
+      setCredentialBusy(false);
+    }
+  }
 
   async function action(id: string, kind: 'suspend' | 'reactivate') {
     if (!accessToken) return;
@@ -673,6 +760,44 @@ export function PlatformCompaniesPage() {
   return (
     <div className="space-y-4 sm:space-y-5 max-w-7xl mx-auto">
       <h1 className="text-lg sm:text-xl font-bold">{isFr ? 'Registre des entreprises (Tenants)' : 'Company Register (Tenants)'}</h1>
+
+      {credentialEditor && (() => {
+        const company = items.find((candidate) => candidate.id === credentialEditor.companyId);
+        return (
+          <div className="rounded-xl border border-[#2563EB]/35 bg-[var(--surface)] p-4 space-y-3 shadow-sm">
+            <div className="flex items-start justify-between gap-3">
+              <div>
+                <div className="flex items-center gap-2 font-bold text-sm"><KeyRound className="h-4 w-4 text-[#2563EB]" />{isFr ? 'Identifiants administrateur' : 'Administrator credentials'}</div>
+                <div className="text-[11px] text-[var(--text-muted)] mt-1">{credentialEditor.companyName} · {isFr ? 'le compte et l’entreprise conservent leurs identifiants internes' : 'the account and company keep their internal IDs'}</div>
+              </div>
+              <button type="button" onClick={() => { setCredentialEditor(null); setCredentialMessage(null); }} className="p-1 rounded-lg hover:bg-[var(--bg)] cursor-pointer" aria-label={isFr ? 'Fermer' : 'Close'}><X className="h-4 w-4" /></button>
+            </div>
+            <div className="grid sm:grid-cols-3 gap-3">
+              <div>
+                <label className="block text-[11px] font-semibold mb-1">{isFr ? 'Compte administrateur' : 'Administrator account'}</label>
+                <select value={credentialEditor.userId} onChange={(event) => company && chooseAdminAccount(company, event.target.value)} className="w-full rounded-lg border border-[var(--border)] bg-transparent px-3 py-2 text-xs">
+                  {(company?.adminAccounts ?? []).map((account) => <option key={account.id} value={account.id}>{account.displayName} · {account.roleKey}</option>)}
+                </select>
+              </div>
+              <div>
+                <label className="block text-[11px] font-semibold mb-1">{isFr ? 'Nouveau courriel de connexion' : 'New login email'}</label>
+                <input type="email" required value={credentialEditor.email} onChange={(event) => setCredentialEditor({ ...credentialEditor, email: event.target.value })} className="w-full rounded-lg border border-[var(--border)] bg-transparent px-3 py-2 text-xs" />
+              </div>
+              <div>
+                <label className="block text-[11px] font-semibold mb-1">{isFr ? 'Nouveau mot de passe (optionnel)' : 'New password (optional)'}</label>
+                <input type="password" minLength={8} autoComplete="new-password" placeholder={isFr ? '8 caractères minimum' : 'Minimum 8 characters'} value={credentialEditor.password} onChange={(event) => setCredentialEditor({ ...credentialEditor, password: event.target.value })} className="w-full rounded-lg border border-[var(--border)] bg-transparent px-3 py-2 text-xs" />
+              </div>
+            </div>
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <p className="text-[10px] text-[var(--text-muted)]">{isFr ? 'La modification déconnecte ce compte de tous les appareils. Les données et fonctions restent liées à l’entreprise.' : 'The change signs this account out on every device. Data and features remain attached to the company.'}</p>
+              <button type="button" disabled={credentialBusy || credentialEditor.password.length > 0 && credentialEditor.password.length < 8} onClick={() => void saveAdminCredentials()} className="px-4 py-2 rounded-lg bg-[#2563EB] text-white text-xs font-semibold disabled:opacity-50 cursor-pointer">
+                {credentialBusy ? (isFr ? 'Enregistrement…' : 'Saving…') : (isFr ? 'Mettre à jour' : 'Update credentials')}
+              </button>
+            </div>
+            {credentialMessage && <p className={`text-xs ${credentialMessage.tone === 'success' ? 'text-[var(--success)]' : 'text-[var(--danger)]'}`}>{credentialMessage.text}</p>}
+          </div>
+        );
+      })()}
 
       {/* Mobile Tenant Cards (hidden on md+ desktop) */}
       {initialLoading ? (
@@ -709,6 +834,9 @@ export function PlatformCompaniesPage() {
               </div>
             </div>
             <div className="pt-1 border-t border-[var(--border)] flex justify-end gap-2">
+              <button type="button" disabled={!c.adminAccounts.length} onClick={() => editAdminCredentials(c)} className="px-3 py-1.5 rounded-lg border border-[#2563EB]/50 text-[#2563EB] font-semibold disabled:opacity-40 cursor-pointer">
+                <KeyRound className="h-3.5 w-3.5 inline mr-1" />{isFr ? 'Connexion admin' : 'Admin login'}
+              </button>
               {c.status === 'ACTIVE' && (
                 <button type="button" onClick={() => void action(c.id, 'suspend')} className="px-3 py-1.5 rounded-lg border border-amber-500/50 text-amber-600 font-semibold cursor-pointer">
                   <PauseCircle className="h-3.5 w-3.5 inline mr-1" />{isFr ? 'Suspendre' : 'Suspend'}
@@ -741,6 +869,9 @@ export function PlatformCompaniesPage() {
                 <td className="p-3 font-mono tabular-nums">{c.usage.users} / {c.usage.trucks} / {c.usage.drivers} / {c.usage.jobs}</td>
                 <td className="p-3"><span className="px-2 py-0.5 rounded-full bg-[var(--bg)] font-semibold">{c.status}</span></td>
                 <td className="p-3 text-right space-x-1.5">
+                  <button type="button" disabled={!c.adminAccounts.length} onClick={() => editAdminCredentials(c)} className="px-2.5 py-1 rounded border border-[#2563EB]/50 text-[#2563EB] disabled:opacity-40 cursor-pointer">
+                    <KeyRound className="h-3.5 w-3.5 inline mr-1" />{isFr ? 'Connexion' : 'Credentials'}
+                  </button>
                   {c.status === 'ACTIVE' && (
                     <button type="button" onClick={() => void action(c.id, 'suspend')} className="px-2.5 py-1 rounded border border-amber-500/50 text-amber-600 cursor-pointer">
                       <PauseCircle className="h-3.5 w-3.5 inline mr-1" />{isFr ? 'Suspendre' : 'Suspend'}

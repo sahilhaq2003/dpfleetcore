@@ -1,7 +1,12 @@
 import { prisma } from '../config/prisma.ts';
 
-const FMJ_ADMIN_EMAIL = 'pro@fmjtransport.ca';
-const FMJ_ADMIN_ROLES = ['COMPANY_OWNER', 'COMPANY_ADMIN', 'ADMIN'] as const;
+export const JOB_NUMBER_FORMAT_KEY = 'job_number_format';
+export const FMJ_JOB_NUMBER_FORMAT = 'FMJ';
+
+/** Kept as a small pure helper so the tenant feature switch is easy to verify. */
+export function usesFmjJobNumbers(value: unknown): boolean {
+  return typeof value === 'string' && value.toUpperCase() === FMJ_JOB_NUMBER_FORMAT;
+}
 
 /** Compact daily dispatch prefix: 2026-11-30 -> VF-261130-. */
 export function compactJobNumberPrefix(serviceDate: string): string {
@@ -46,16 +51,13 @@ export async function nextCompactJobNumber(
   parsedReference?: string | null,
   originalMessage?: string | null,
 ): Promise<string> {
-  const fmjMembership = await prisma.companyMembership.findFirst({
-    where: {
-      companyId,
-      status: 'ACTIVE',
-      roleKey: { in: [...FMJ_ADMIN_ROLES] },
-      user: { email: FMJ_ADMIN_EMAIL },
-    },
-    select: { id: true },
+  // Feature behavior belongs to the company, not to a mutable login email. This setting survives
+  // owner/admin email and password changes because it is keyed by the immutable companyId.
+  const jobNumberFormat = await prisma.companySetting.findUnique({
+    where: { companyId_key: { companyId, key: JOB_NUMBER_FORMAT_KEY } },
+    select: { value: true },
   });
-  if (fmjMembership) {
+  if (usesFmjJobNumbers(jobNumberFormat?.value)) {
     const fromMessage = fmjJobNumberFromMessage(serviceDate, parsedReference, originalMessage);
     if (fromMessage) {
       const duplicate = await prisma.job.findFirst({ where: { companyId, jobNumber: fromMessage, deletedAt: undefined }, select: { id: true } });
