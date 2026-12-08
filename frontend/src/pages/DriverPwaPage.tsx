@@ -65,6 +65,9 @@ import { browserLabel, detectBrowser, installSteps } from '../utils/browserDetec
 
 const PW_PROMPT_DISMISSED_KEY = 'dpfc_pw_prompt_dismissed';
 const PERM_PROMPT_SNOOZED_KEY = 'dpfc_perm_prompt_snoozed';
+const PERM_PROMPT_DONE_KEY = 'dpfc.driver.permPromptDone';
+/** Job statuses where the driver is on the road or on site, so location must be shared. */
+const ACTIVE_TRIP_STATUSES = ['en_route', 'arrived', 'working', 'on_break'];
 const INSTALL_PROMPT_SNOOZED_KEY = 'dpfc_install_prompt_snoozed';
 const INSTALL_PROMPT_NEVER_KEY = 'dpfc_install_prompt_never';
 import { buildGoogleMapsDirectionsUrl } from '../utils/googleMaps.ts';
@@ -459,6 +462,18 @@ export function DriverPwaPage({ standalone = false }: { standalone?: boolean }) 
     } catch { /* private mode */ }
   };
   const [permBusy, setPermBusy] = useState(false);
+  // The permissions popup opens by itself only once per device. After the driver answers it (Allow or
+  // Later) it stays closed; they can reopen it from Profile → GPS sharing. Drivers who already opted in
+  // before this change count as answered.
+  const [permPromptDone, setPermPromptDone] = useState(() => {
+    try { return localStorage.getItem(PERM_PROMPT_DONE_KEY) === '1' || localStorage.getItem(LOCATION_OPT_IN_KEY) === '1'; } catch { return false; }
+  });
+  const markPermPromptDone = () => {
+    setPermPromptDone(true);
+    try { localStorage.setItem(PERM_PROMPT_DONE_KEY, '1'); } catch { /* private mode */ }
+  };
+  // Opened on purpose (Profile → "How to turn it on", or a refusal that needs the steps shown).
+  const [permSheetManual, setPermSheetManual] = useState(false);
 
   /**
    * Asks the Geolocation API for a real position and records the outcome. TIMEOUT and
@@ -574,8 +589,12 @@ export function DriverPwaPage({ standalone = false }: { standalone?: boolean }) 
     };
   }, []);
 
-  // GPS only starts silently when already allowed, or after the driver opted in once (never auto-prompts on first launch).
-  const trackingAllowed = locationPerm === 'granted' || (locationOptIn && locationPerm === 'prompt');
+  // A job is being driven or worked: location sharing must be on.
+  const hasActiveTrip = jobs.some((j) => ACTIVE_TRIP_STATUSES.includes(j.status));
+  // GPS runs whenever the phone has already granted access. When the phone would ask again (iOS
+  // home-screen apps often forget the answer), it only starts once the driver has opted in AND a job
+  // is under way — so drivers aren't asked at every app launch, and sharing starts with the job.
+  const trackingAllowed = locationPerm === 'granted' || (locationOptIn && locationPerm === 'prompt' && hasActiveTrip);
 
   // Re-render the Profile GPS card every 5 s while it is visible, so "Live" / "x s ago" stay current.
   const [gpsNow, setGpsNow] = useState(() => Date.now());
@@ -589,7 +608,7 @@ export function DriverPwaPage({ standalone = false }: { standalone?: boolean }) 
     if (locationPerm === 'unsupported') return 'unsupported';
     if (locationPerm === 'loading') return 'checking';
     if (locationPerm === 'denied') return 'blocked';
-    if (!trackingAllowed) return 'off';
+    if (!trackingAllowed) return locationOptIn && locationPerm === 'prompt' ? 'standby' : 'off';
     const sentAt = gpsSentAtRef.current;
     const fixAt = gpsFixAtRef.current;
     if (sentAt && gpsNow - sentAt < LIVE_WINDOW_MS) return 'live';
@@ -601,6 +620,8 @@ export function DriverPwaPage({ standalone = false }: { standalone?: boolean }) 
 
   async function enableDevicePermissions() {
     setPermBusy(true);
+    markPermPromptDone();
+    setPermSheetManual(false);
     try {
       try { localStorage.setItem(LOCATION_OPT_IN_KEY, '1'); } catch { /* private mode */ }
       setLocationOptIn(true);
@@ -609,6 +630,8 @@ export function DriverPwaPage({ standalone = false }: { standalone?: boolean }) 
         if (!result.ok && (result.reason === 'timeout' || result.reason === 'unavailable')) {
           showGpsWarning(geoFailureMessage(result.reason, isFr, isIos));
         }
+        // Refused: keep the popup open so the driver sees how to turn it on.
+        if (!result.ok && (result.reason === 'denied' || result.reason === 'no-response')) setPermSheetManual(true);
       }
       if (notifPerm === 'default') {
         if (accessToken) await subscribeToWebPush(accessToken).catch(() => undefined);
@@ -623,7 +646,14 @@ export function DriverPwaPage({ standalone = false }: { standalone?: boolean }) 
   const needsLocation = locationPerm === 'prompt' || locationPerm === 'denied';
   const needsNotifications = notifPerm === 'default' || notifPerm === 'denied';
   const blocked = locationPerm === 'denied' || notifPerm === 'denied';
-  const showPermissionCard = !permCardHidden && (needsLocation || needsNotifications) && !(locationOptIn && !blocked && notifPerm !== 'default');
+  const showPermissionCard =
+    permSheetManual ||
+    (!permPromptDone && !permCardHidden && (needsLocation || needsNotifications) && !(locationOptIn && !blocked && notifPerm !== 'default'));
+  const closePermissionSheet = () => {
+    markPermPromptDone();
+    setPermSheetManual(false);
+    setPermCardHidden(true);
+  };
 
   useEffect(() => {
     if (!accessToken || !trackingAllowed) return;
@@ -727,6 +757,25 @@ export function DriverPwaPage({ standalone = false }: { standalone?: boolean }) 
 
   useLiveRefresh(() => loadAll(true), 10_000, Boolean(accessToken));
 
+  /**
+   * Starting a job turns location sharing on by itself — no separate "turn on" tap. The GPS watch
+   * starts as soon as the job list shows the trip under way. If the phone blocks location, the
+   * driver gets one short notice instead of a popup.
+   */
+  function ensureLocationSharingForTrip() {
+    if (!locationOptIn) {
+      try { localStorage.setItem(LOCATION_OPT_IN_KEY, '1'); } catch { /* private mode */ }
+      setLocationOptIn(true);
+    }
+    if (locationPerm === 'denied') {
+      showGpsWarning(
+        isFr
+          ? 'La localisation est bloquée sur ce téléphone : le répartiteur ne voit pas votre position. Profil → Partage GPS pour l’activer.'
+          : 'Location is blocked on this phone, so dispatch can’t see you. Go to Profile → GPS sharing to turn it on.',
+      );
+    }
+  }
+
   async function advanceJob(job: DriverJob, alreadyConfirmed = false) {
     if (!accessToken || !job.nextDriverStatus) return;
     if (job.nextDriverStatus === 'en_route' && !alreadyConfirmed) {
@@ -763,6 +812,7 @@ export function DriverPwaPage({ standalone = false }: { standalone?: boolean }) 
       });
       setStepNote((prev) => ({ ...prev, [job.id]: '' }));
       setNoteOpenId(null);
+      if (ACTIVE_TRIP_STATUSES.includes(job.nextDriverStatus)) ensureLocationSharingForTrip();
       if (lastCoordsRef.current) {
         lastPingAtRef.current = Date.now();
         void sendGpsPing(lastCoordsRef.current.lat, lastCoordsRef.current.lng, lastCoordsRef.current.accuracy, 'TIME_EVENT', job.id);
@@ -2057,7 +2107,7 @@ export function DriverPwaPage({ standalone = false }: { standalone?: boolean }) 
                 }
                 now={gpsNow}
                 onTurnOn={() => {
-                  if (gpsShareState === 'blocked') setPermCardHidden(false);
+                  if (gpsShareState === 'blocked') setPermSheetManual(true);
                   else void enableDevicePermissions();
                 }}
               />
@@ -2181,7 +2231,7 @@ export function DriverPwaPage({ standalone = false }: { standalone?: boolean }) 
               onEnable={() => void enableDevicePermissions()}
               onRecheck={() => void checkLocationAgain()}
               onReload={() => window.location.reload()}
-              onLater={() => setPermCardHidden(true)}
+              onLater={closePermissionSheet}
             />
           )
         )}

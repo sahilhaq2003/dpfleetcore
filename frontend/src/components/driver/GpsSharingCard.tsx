@@ -10,7 +10,7 @@ import { MapPin } from 'lucide-react';
  * - checking   reading the permission
  * - unsupported this browser has no location support
  */
-export type GpsShareState = 'live' | 'stale' | 'searching' | 'offline' | 'off' | 'blocked' | 'checking' | 'unsupported';
+export type GpsShareState = 'live' | 'stale' | 'searching' | 'offline' | 'standby' | 'off' | 'blocked' | 'checking' | 'unsupported';
 
 export const LIVE_WINDOW_MS = 120_000;
 
@@ -70,6 +70,14 @@ export function GpsSharingCard({
       text: isFr
         ? 'Position trouvée, mais elle n’arrive pas au répartiteur. Vérifiez votre connexion Internet.'
         : 'Your position is found but isn’t reaching dispatch. Check your internet connection.',
+    },
+    standby: {
+      badge: isFr ? 'Prêt' : 'Ready',
+      tone: 'bg-blue-100 text-blue-700',
+      dot: 'bg-blue-500',
+      text: isFr
+        ? 'Le partage démarre automatiquement quand vous commencez à conduire vers un travail.'
+        : 'Sharing starts automatically when you start driving to a job.',
     },
     off: {
       badge: isFr ? 'Désactivé' : 'Off',
