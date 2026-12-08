@@ -7,7 +7,7 @@ import { useAuthStore } from '../../stores/authStore.ts';
 
 const BANNER_KEY = 'dpfc_app_banner_dismissed';
 
-function useInstallFlow() {
+export function useInstallFlow() {
   const role = useAuthStore((s) => s.user?.role);
   const isFr = useAuthStore((s) => s.locale) === 'fr-CA';
   const { canInstall, installed } = useInstallPrompt();

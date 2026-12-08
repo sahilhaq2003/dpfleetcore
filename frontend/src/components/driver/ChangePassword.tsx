@@ -50,11 +50,19 @@ export function ChangePasswordCard({
   isFr,
   open,
   onOpenChange,
+  embedded = false,
 }: {
   isFr: boolean;
   open: boolean;
   onOpenChange: (open: boolean) => void;
+  /** Render only the form (no card or open/close header), themed for light and dark — used on the Profile page. */
+  embedded?: boolean;
 }) {
+  // Dark-mode classes only in embedded mode; the driver app's card stays white.
+  const dk = (cls: string) => (embedded ? ` ${cls}` : '');
+  const inputCls = input + dk('dark:bg-[var(--bg)] dark:border-[var(--border)] dark:text-[var(--text)]');
+  const labelCls = 'block text-xs font-semibold text-zinc-700' + dk('dark:text-[var(--text)]');
+  const helpCls = 'text-xs text-zinc-600 leading-relaxed' + dk('dark:text-[var(--text-muted)]');
   const { accessToken, refreshToken, user } = useAuthStore();
   const [step, setStep] = useState<'start' | 'verify' | 'done'>('start');
   const [sentTo, setSentTo] = useState('');
@@ -135,7 +143,11 @@ export function ChangePasswordCard({
   const pwMatch = confirmPassword.length > 0 && newPassword === confirmPassword;
 
   return (
-    <div id="driver-change-password" className="rounded-3xl border border-zinc-200 bg-white p-5 shadow-sm space-y-4 scroll-mt-4">
+    <div
+      id={embedded ? undefined : 'driver-change-password'}
+      className={embedded ? 'space-y-4' : 'rounded-3xl border border-zinc-200 bg-white p-5 shadow-sm space-y-4 scroll-mt-4'}
+    >
+      {!embedded && (
       <button
         type="button"
         onClick={() => {
@@ -162,12 +174,13 @@ export function ChangePasswordCard({
           <span className="shrink-0 text-xs font-semibold text-[#2563EB]">{open ? (isFr ? 'Fermer' : 'Close') : isFr ? 'Ouvrir' : 'Open'}</span>
         )}
       </button>
+      )}
 
-      {open && (
-        <div className="space-y-4 border-t border-zinc-100 pt-4">
+      {(open || embedded) && (
+        <div className={embedded ? 'space-y-4 max-w-md' : 'space-y-4 border-t border-zinc-100 pt-4'}>
           {step === 'start' && (
             <>
-              <p className="text-xs text-zinc-600 leading-relaxed">
+              <p className={helpCls}>
                 {isFr
                   ? `Nous enverrons un code de vérification à 6 chiffres à ${user?.email ?? 'votre courriel'}. Entrez-le ensuite avec votre nouveau mot de passe.`
                   : `We’ll send a 6-digit verification code to ${user?.email ?? 'your email'}. Then enter it together with your new password.`}
@@ -181,11 +194,11 @@ export function ChangePasswordCard({
 
           {step === 'verify' && (
             <form onSubmit={confirm} className="space-y-3.5">
-              <p className="text-xs text-zinc-600 leading-relaxed">
+              <p className={helpCls}>
                 {isFr ? `Code envoyé à ${sentTo}. Il expire dans 10 minutes.` : `Code sent to ${sentTo}. It expires in 10 minutes.`}
               </p>
               <label className="block space-y-1.5">
-                <span className="block text-xs font-semibold text-zinc-700">{isFr ? 'Code de vérification' : 'Verification code'}</span>
+                <span className={labelCls}>{isFr ? 'Code de vérification' : 'Verification code'}</span>
                 <input
                   type="text"
                   inputMode="numeric"
@@ -195,11 +208,11 @@ export function ChangePasswordCard({
                   value={otp}
                   onChange={(e) => setOtp(e.target.value.replace(/\D/g, '').slice(0, 6))}
                   placeholder="000000"
-                  className={`${input} font-mono tracking-[0.4em] text-center text-base`}
+                  className={`${inputCls} font-mono tracking-[0.4em] text-center text-base`}
                 />
               </label>
               <label className="block space-y-1.5">
-                <span className="block text-xs font-semibold text-zinc-700">{isFr ? 'Nouveau mot de passe' : 'New password'}</span>
+                <span className={labelCls}>{isFr ? 'Nouveau mot de passe' : 'New password'}</span>
                 <div className="relative">
                   <input
                     type={showPassword ? 'text' : 'password'}
@@ -208,7 +221,7 @@ export function ChangePasswordCard({
                     minLength={8}
                     value={newPassword}
                     onChange={(e) => setNewPassword(e.target.value)}
-                    className={`${input} pr-10`}
+                    className={`${inputCls} pr-10`}
                   />
                   <button
                     type="button"
@@ -221,7 +234,7 @@ export function ChangePasswordCard({
                 </div>
               </label>
               <label className="block space-y-1.5">
-                <span className="block text-xs font-semibold text-zinc-700">{isFr ? 'Confirmer le mot de passe' : 'Confirm new password'}</span>
+                <span className={labelCls}>{isFr ? 'Confirmer le mot de passe' : 'Confirm new password'}</span>
                 <input
                   type={showPassword ? 'text' : 'password'}
                   autoComplete="new-password"
@@ -229,7 +242,7 @@ export function ChangePasswordCard({
                   minLength={8}
                   value={confirmPassword}
                   onChange={(e) => setConfirmPassword(e.target.value)}
-                  className={input}
+                  className={inputCls}
                 />
               </label>
               <ul className="space-y-1 text-[11px]">
