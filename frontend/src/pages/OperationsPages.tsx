@@ -3,7 +3,8 @@ import { Fragment, useEffect, useRef, useState, type FormEvent } from 'react';
 import maplibregl from 'maplibre-gl';
 import 'maplibre-gl/dist/maplibre-gl.css';
 import { io } from 'socket.io-client';
-import { Download, Printer, ExternalLink, Upload, CheckCircle2, FileText, ShieldCheck, Users, LogOut, Globe, Truck, Eye, X, Loader2, Percent, Pencil, Trash2, Route as RouteIcon, MapPin as MapPinIcon } from 'lucide-react';
+import { Download, Printer, ExternalLink, Upload, CheckCircle2, FileText, ShieldCheck, Users, LogOut, Globe, Truck, Eye, X, Loader2, Percent, Pencil, Trash2, Route as RouteIcon, MapPin as MapPinIcon, UserRound } from 'lucide-react';
+import { ProfilePage } from './ProfilePage.tsx';
 import { apiFetch, ApiClientError } from '../services/api/client.ts';
 import { useLiveRefresh } from '../hooks/useLiveRefresh.ts';
 import { useAuthStore } from '../stores/authStore.ts';
@@ -79,6 +80,7 @@ export function ClientRequestsPage({ portal = false }: { portal?: boolean }) {
   const [initialLoading, setInitialLoading] = useState(true);
   const [clients, setClients] = useState<Array<{ id: string; name: string }>>([]);
   const [formOpen, setFormOpen] = useState(portal);
+  const [profileOpen, setProfileOpen] = useState(false);
   const [statusFilter, setStatusFilter] = useState('');
   const [reqSearchQ, setReqSearchQ] = useState('');
   const [error, setError] = useState('');
@@ -193,6 +195,14 @@ export function ClientRequestsPage({ portal = false }: { portal?: boolean }) {
             </div>
           </div>
           <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={() => setProfileOpen((v) => !v)}
+              className={`px-2.5 py-1.5 rounded-lg text-xs font-semibold flex items-center gap-1 cursor-pointer ${profileOpen ? 'bg-white text-[#0F172A]' : 'bg-white/10 hover:bg-white/15'}`}
+            >
+              {profileOpen ? <FileText className="h-3.5 w-3.5" /> : <UserRound className="h-3.5 w-3.5" />}
+              {profileOpen ? (fr ? 'Mes demandes' : 'My requests') : fr ? 'Profil' : 'Profile'}
+            </button>
             <button type="button" onClick={() => setLocale(fr ? 'en-CA' : 'fr-CA')} className="px-2.5 py-1.5 rounded-lg bg-white/10 hover:bg-white/15 text-xs font-semibold flex items-center gap-1 cursor-pointer">
               <Globe className="h-3.5 w-3.5" /> {fr ? 'EN' : 'FR'}
             </button>
@@ -202,6 +212,11 @@ export function ClientRequestsPage({ portal = false }: { portal?: boolean }) {
           </div>
         </header>
       )}
+    {portal && profileOpen ? (
+      <div className="p-6">
+        <ProfilePage showInstall={false} />
+      </div>
+    ) : (
     <div className={`space-y-5 max-w-7xl mx-auto ${portal ? 'p-6' : ''}`}>
       <PageHeader
         title={portal ? (fr ? 'Portail client' : 'Client Portal') : fr ? 'Demandes clients' : 'Client Requests'}
@@ -358,6 +373,7 @@ export function ClientRequestsPage({ portal = false }: { portal?: boolean }) {
       </div>
       )}
     </div>
+    )}
     </div>
   );
 }

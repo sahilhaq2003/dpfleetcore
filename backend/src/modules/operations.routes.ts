@@ -2015,6 +2015,17 @@ operationsRouter.get('/profile/avatar', requireAuth, async (req, res, next) => {
     res.status(404).end();
   } catch (error) { next(error); }
 });
+
+operationsRouter.delete('/profile/avatar', requireAuth, async (req, res, next) => {
+  try {
+    const userId = req.principal!.userId;
+    const avatarDir = path.join(STORAGE_ROOT, 'avatars');
+    await Promise.all(
+      Object.keys(AVATAR_EXT_MIME).map((e) => fs.unlink(path.join(avatarDir, `${userId}.${e}`)).catch(() => undefined)),
+    );
+    res.json({ ok: true });
+  } catch (error) { next(error); }
+});
 const jobBillExportQuery = z.object({
   from: dateOnly.optional(),
   to: dateOnly.optional(),

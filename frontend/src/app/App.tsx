@@ -1,6 +1,7 @@
 import { AppDialogHost } from '../components/ui/AppDialog';
 import { useEffect, useState } from 'react';
-import { SupervisorAccountPage, SupervisorMobileShell } from '../layouts/SupervisorMobileShell.tsx';
+import { SupervisorMobileShell } from '../layouts/SupervisorMobileShell.tsx';
+import { ProfilePage } from '../pages/ProfilePage.tsx';
 import { useAppManifest } from '../utils/appManifest.ts';
 import { BrowserRouter, Navigate, Route, Routes } from 'react-router';
 import { AppSplashScreen } from '../components/ui/AppSplashScreen.tsx';
@@ -78,7 +79,8 @@ function CompanyWorkspaceRoutes() {
         <Route path="dashboard" element={<SupervisorDashboardPage />} />
         <Route path="trucks" element={<TrucksPage />} />
         <Route path="maintenance" element={<MaintenancePage />} />
-        <Route path="account" element={isMobile ? <SupervisorAccountPage /> : <Navigate to="../dashboard" relative="path" replace />} />
+        <Route path="account" element={<ProfilePage />} />
+        <Route path="profile" element={<Navigate to="../account" relative="path" replace />} />
         <Route path="*" element={<Navigate to="dashboard" replace />} />
       </Routes>
     );
@@ -111,6 +113,8 @@ function CompanyWorkspaceRoutes() {
               <Route path="reports" element={<ReportsAnalyticsPage />} />
               <Route path="settings" element={<AppSettingsBrandingPage />} />
               <Route path="onboarding" element={<OnboardingPage />} />
+              <Route path="account" element={<ProfilePage />} />
+              <Route path="profile" element={<Navigate to="../account" relative="path" replace />} />
               <Route path="*" element={<Navigate to="dashboard" replace />} />
             </Routes>
           </AppShell>
@@ -136,6 +140,7 @@ function PlatformPortalRoutes() {
         <Route path="companies" element={<PlatformCompaniesPage />} />
         <Route path="audit" element={<PlatformAuditPage />} />
         <Route path="system-health" element={<PlatformAuditPage />} />
+        <Route path="profile" element={<ProfilePage showInstall={false} />} />
         <Route path="*" element={<Navigate to="dashboard" replace />} />
       </Routes>
     </PlatformShell>

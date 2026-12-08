@@ -33,6 +33,8 @@ import {
   Trash2,
   Handshake,
   RefreshCw,
+  KeyRound,
+  UserRound,
 } from 'lucide-react';
 import { apiFetch } from '../services/api/client.ts';
 import { useLiveRefresh } from '../hooks/useLiveRefresh.ts';
@@ -42,6 +44,7 @@ import { NotificationCenter } from '../components/ui/NotificationCenter.tsx';
 import { useFleetPartners } from '../features/fleet/useFleetPartners.ts';
 import { signOut } from '../components/ui/LoadingDots.tsx';
 import { InstallMobileAppButton } from '../components/ui/InstallMobileApp.tsx';
+import { MyAvatar } from '../components/ui/UserAvatar.tsx';
 import type { Ability } from '../shared/rbac/abilities.ts';
 
 interface SearchResults {
@@ -194,7 +197,12 @@ export function AppShell({ children }: { children: ReactNode }) {
     { to: `${base}/settings`, icon: Settings, fr: 'Paramètres & Audit', en: 'Settings & Audit', ability: 'settings' },
     { to: `${base}/driver`, icon: Smartphone, fr: 'Portail chauffeur', en: 'Driver Portal', ability: 'driver_portal' },
   ];
-  const navItems = allNavItems.filter((item) => can(item.ability));
+  // Every role gets a Profile page (details + password reset with an emailed OTP).
+  const profilePath = `${base}/account`;
+  const navItems = [
+    ...allNavItems.filter((item) => can(item.ability)),
+    { to: profilePath, icon: UserRound, fr: 'Profil', en: 'Profile', ability: 'dashboard' as Ability },
+  ];
 
   async function handleSwitchCompany(companyId: string) {
     if (!accessToken) return;
@@ -494,15 +502,21 @@ export function AppShell({ children }: { children: ReactNode }) {
               >
                 {dark ? <Sun className="h-4 w-4" /> : <Moon className="h-4 w-4" />}
               </button>
-              <div className="hidden lg:flex items-center gap-2 pl-2 border-l border-[var(--border)]">
-                <div className="h-8 w-8 rounded-full bg-[var(--primary)] text-white text-xs font-semibold flex items-center justify-center">
-                  {(user?.displayName ?? 'VF').slice(0, 2).toUpperCase()}
-                </div>
-                <div className="leading-tight">
-                  <div className="text-xs font-medium">{user?.displayName}</div>
-                  <div className="text-[11px] text-[var(--text-muted)]">{user?.role}</div>
-                </div>
-              </div>
+              <button
+                  type="button"
+                  onClick={() => navigate(profilePath)}
+                  title={isFr ? 'Mon profil' : 'My profile'}
+                  className="hidden lg:flex items-center gap-2 pl-2 pr-2 py-1 border-l border-[var(--border)] rounded-r-lg hover:bg-[var(--bg)] text-left cursor-pointer"
+                >
+                  <MyAvatar />
+                  <div className="leading-tight">
+                    <div className="text-xs font-medium">{user?.displayName}</div>
+                    <div className="text-[11px] text-[var(--text-muted)]">{isFr ? 'Profil' : 'Profile'}</div>
+                  </div>
+                  {user?.mustChangePassword && (
+                    <KeyRound className="h-3.5 w-3.5 text-amber-600" aria-label={isFr ? 'Mot de passe temporaire' : 'Temporary password'} />
+                  )}
+                </button>
               <button
                 type="button"
                 onClick={handleLogout}

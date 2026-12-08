@@ -6,12 +6,10 @@
 import { useRef, useState, type ReactNode } from 'react';
 import { NavLink, useLocation, useNavigate } from 'react-router';
 import { motion } from 'framer-motion';
-import { Bell, Globe, KeyRound, LayoutDashboard, LogOut, Truck, User, Wrench } from 'lucide-react';
+import { Bell, Globe, KeyRound, LayoutDashboard, Truck, User, Wrench } from 'lucide-react';
 import { useAuthStore } from '../stores/authStore.ts';
 import { NotificationCenter } from '../components/ui/NotificationCenter.tsx';
-import { signOut } from '../components/ui/LoadingDots.tsx';
-import { ChangePasswordCard } from '../components/driver/ChangePassword.tsx';
-import { InstallMobileAppCard } from '../components/ui/InstallMobileApp.tsx';
+import { MyAvatar } from '../components/ui/UserAvatar.tsx';
 import { PullToRefreshIndicator } from '../components/ui/PullToRefreshIndicator.tsx';
 import { haptic, useHideOnScroll, useKeyboardOpen, usePullToRefresh } from '../hooks/useMobileGestures.ts';
 import { requestPageRefresh } from '../hooks/pageRefresh.ts';
@@ -43,10 +41,9 @@ export function SupervisorMobileShell({ children }: { children: ReactNode }) {
     { to: `${base}/dashboard`, icon: LayoutDashboard, label: isFr ? 'Accueil' : 'Home' },
     { to: `${base}/trucks`, icon: Truck, label: isFr ? 'Flotte' : 'Fleet' },
     { to: `${base}/maintenance`, icon: Wrench, label: isFr ? 'Entretien' : 'Service' },
-    { to: `${base}/account`, icon: User, label: isFr ? 'Compte' : 'Account' },
+    { to: `${base}/account`, icon: User, label: isFr ? 'Profil' : 'Profile' },
   ];
   const active = tabs.find((t) => pathname === t.to || pathname.startsWith(`${t.to}/`));
-  const initials = (user?.displayName ?? '?').split(/\s+/).map((p) => p[0]).slice(0, 2).join('').toUpperCase();
 
   return (
     <div className="min-h-[100dvh] bg-zinc-100 dark:bg-[var(--bg)] text-[var(--text)]">
@@ -56,7 +53,9 @@ export function SupervisorMobileShell({ children }: { children: ReactNode }) {
         style={{ paddingTop: 'env(safe-area-inset-top)' }}
       >
         <div className="px-4 pt-3 pb-3.5 flex items-center gap-3">
-          <span className="h-10 w-10 shrink-0 rounded-2xl bg-white/10 border border-white/15 flex items-center justify-center text-sm font-extrabold">{initials}</span>
+          <button type="button" onClick={() => navigate(`${base}/account`)} aria-label={isFr ? 'Mon profil' : 'My profile'} className="shrink-0 rounded-full cursor-pointer">
+            <MyAvatar className="h-10 w-10 text-sm border border-white/15" fallbackClassName="bg-white/10 text-white" />
+          </button>
           <div className="min-w-0 flex-1">
             <div className="text-[10px] uppercase tracking-[0.14em] text-white/60 truncate">{company}</div>
             <div className="text-[15px] font-bold leading-tight truncate">{active?.label === (isFr ? 'Accueil' : 'Home') ? (isFr ? 'Flotte et entretien' : 'Fleet & Maintenance') : active?.label ?? 'DP FleetCore'}</div>
@@ -71,7 +70,7 @@ export function SupervisorMobileShell({ children }: { children: ReactNode }) {
         </div>
         {user?.mustChangePassword && !pathname.startsWith(`${base}/account`) && (
           <button type="button" onClick={() => navigate(`${base}/account`)} className="w-full bg-amber-400/95 text-amber-950 text-[11px] font-bold px-4 py-1.5 flex items-center justify-center gap-1.5 cursor-pointer">
-            <KeyRound className="h-3.5 w-3.5" /> {isFr ? 'Mot de passe temporaire : changez-le dans Compte' : 'Temporary password: change it in Account'}
+            <KeyRound className="h-3.5 w-3.5" /> {isFr ? 'Mot de passe temporaire : changez-le dans Profil' : 'Temporary password: change it in Profile'}
           </button>
         )}
       </header>
@@ -104,48 +103,6 @@ export function SupervisorMobileShell({ children }: { children: ReactNode }) {
       </div>
 
       <NotificationCenter open={notifOpen} onClose={() => setNotifOpen(false)} onUnreadChange={setUnread} />
-    </div>
-  );
-}
-
-/** Account tab of the supervisor app: profile, password, install, language, sign out. */
-export function SupervisorAccountPage() {
-  const { user, locale, setLocale, accessToken } = useAuthStore();
-  const isFr = locale === 'fr-CA';
-  const [pwOpen, setPwOpen] = useState(Boolean(user?.mustChangePassword));
-  const company = user?.activeCompany?.tradingName || user?.activeCompany?.legalName || '';
-  return (
-    <div className="max-w-md mx-auto space-y-3">
-      <div className="rounded-3xl bg-white border border-zinc-200 p-4 dark:bg-[var(--surface)] dark:border-[var(--border)]">
-        <div className="text-[11px] font-semibold uppercase tracking-wide text-zinc-500">{isFr ? 'Profil' : 'Profile'}</div>
-        <div className="mt-1 text-lg font-extrabold text-zinc-900 dark:text-[var(--text)]">{user?.displayName}</div>
-        <div className="text-xs text-zinc-500 break-all">{user?.email}</div>
-        <div className="mt-3 flex flex-wrap gap-1.5 text-[11px]">
-          <span className="rounded-full bg-violet-100 text-violet-800 px-2.5 py-1 font-semibold">{isFr ? 'Superviseur flotte et entretien' : 'Fleet & maintenance supervisor'}</span>
-          {company && <span className="rounded-full bg-zinc-100 text-zinc-700 px-2.5 py-1 font-semibold">{company}</span>}
-        </div>
-      </div>
-
-      <ChangePasswordCard isFr={isFr} open={pwOpen} onOpenChange={setPwOpen} />
-
-      <InstallMobileAppCard />
-
-      <div className="rounded-2xl bg-white border border-zinc-200 p-4 flex items-center justify-between gap-3 dark:bg-[var(--surface)] dark:border-[var(--border)]">
-        <div>
-          <div className="text-sm font-bold text-zinc-900 dark:text-[var(--text)]">{isFr ? 'Langue' : 'Language'}</div>
-          <div className="text-[11px] text-zinc-500">{isFr ? 'Français (Canada)' : 'English (Canada)'}</div>
-        </div>
-        <div className="inline-flex rounded-xl border border-zinc-200 p-0.5 text-xs font-semibold">
-          {(['en-CA', 'fr-CA'] as const).map((l) => (
-            <button key={l} type="button" onClick={() => setLocale(l)} className={`px-3 py-1.5 rounded-lg cursor-pointer ${locale === l ? 'bg-[#0F172A] text-white' : 'text-zinc-600'}`}>{l === 'en-CA' ? 'EN' : 'FR'}</button>
-          ))}
-        </div>
-      </div>
-
-      <button type="button" onClick={() => void signOut(accessToken)}
-        className="w-full py-3 px-4 rounded-2xl bg-red-50 border border-red-200 text-red-700 text-sm font-bold flex items-center justify-center gap-2 cursor-pointer">
-        <LogOut className="h-4 w-4" /> {isFr ? 'Déconnexion' : 'Sign out'}
-      </button>
     </div>
   );
 }

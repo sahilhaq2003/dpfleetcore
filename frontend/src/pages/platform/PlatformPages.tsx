@@ -19,6 +19,7 @@ import {
   X,
   Bell,
   KeyRound,
+  UserRound,
 } from 'lucide-react';
 import { ResponsiveContainer, BarChart, Bar, XAxis, YAxis, Tooltip } from 'recharts';
 import { apiFetch, ApiClientError } from '../../services/api/client.ts';
@@ -99,7 +100,10 @@ export function PlatformShell({ children }: { children: ReactNode }) {
               <span className="px-1.5 py-0.5 rounded-full bg-red-600 text-white text-[10px] font-bold">{unread}</span>
             )}
           </button>
-          <div className="text-slate-400 truncate">{user?.email}</div>
+          <button type="button" onClick={() => { setMobileMenuOpen(false); navigate('/platform/profile'); }} className={`w-full py-2 px-3 rounded-xl flex items-center gap-2 text-left cursor-pointer ${pathname === '/platform/profile' ? 'bg-white text-zinc-900' : 'bg-slate-800/60 hover:bg-slate-800 text-slate-200'}`}>
+            <UserRound className="h-3.5 w-3.5 shrink-0" />
+            <span className="min-w-0"><span className="block font-semibold">{isFr ? 'Mon profil' : 'My profile'}</span><span className="block truncate text-[10px] opacity-70">{user?.email}</span></span>
+          </button>
           <div className="flex gap-2">
             <button type="button" onClick={() => setLocale(isFr ? 'en-CA' : 'fr-CA')} className="flex-1 py-1.5 rounded bg-slate-800 text-slate-200 flex items-center justify-center gap-1 cursor-pointer">
               <Globe className="h-3.5 w-3.5" /> {isFr ? 'EN' : 'FR'}
@@ -249,7 +253,10 @@ export function PlatformShell({ children }: { children: ReactNode }) {
             </nav>
 
             <div className="p-3.5 border-t border-slate-800 space-y-2.5 text-xs">
-              <div className="text-slate-400 truncate">{user?.email}</div>
+              <button type="button" onClick={() => { setMobileMenuOpen(false); navigate('/platform/profile'); }} className={`w-full py-2 px-3 rounded-xl flex items-center gap-2 text-left cursor-pointer ${pathname === '/platform/profile' ? 'bg-white text-zinc-900' : 'bg-slate-800/60 hover:bg-slate-800 text-slate-200'}`}>
+            <UserRound className="h-3.5 w-3.5 shrink-0" />
+            <span className="min-w-0"><span className="block font-semibold">{isFr ? 'Mon profil' : 'My profile'}</span><span className="block truncate text-[10px] opacity-70">{user?.email}</span></span>
+          </button>
               <div className="flex gap-2">
                 <button type="button" onClick={() => setLocale(isFr ? 'en-CA' : 'fr-CA')} className="flex-1 py-2 rounded-xl bg-slate-800 text-slate-200 flex items-center justify-center gap-1.5 font-semibold cursor-pointer">
                   <Globe className="h-3.5 w-3.5" /> {isFr ? 'EN' : 'FR'}
