@@ -36,6 +36,7 @@ import {
   MessageSquare,
   Package,
   Lock,
+  SlidersHorizontal,
 } from 'lucide-react';
 import { apiFetch, ApiClientError } from '../services/api/client.ts';
 import { useLiveRefresh } from '../hooks/useLiveRefresh.ts';
@@ -162,6 +163,30 @@ interface BillRow {
   attachments?: Array<{ id: string; originalName: string; mimeType: string; fileSize: number; createdAt: string }>;
 }
 
+type DatePreset = 'all' | 'today' | 'tomorrow' | 'week' | 'month' | 'last30' | 'custom';
+type DateFilter = { preset: DatePreset; from: string; to: string };
+const NO_DATE_FILTER: DateFilter = { preset: 'all', from: '', to: '' };
+function dayKeyLocal(d: Date): string {
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+}
+/** Does a YYYY-MM-DD day fall inside the chosen period (weeks run Monday → Sunday)? */
+function inDateFilter(day: string, f: DateFilter): boolean {
+  if (f.preset === 'all') return true;
+  const d = day.slice(0, 10);
+  const now = new Date();
+  const today = dayKeyLocal(now);
+  if (f.preset === 'today') return d === today;
+  if (f.preset === 'tomorrow') { const t = new Date(now); t.setDate(t.getDate() + 1); return d === dayKeyLocal(t); }
+  if (f.preset === 'week') {
+    const start = new Date(now); start.setDate(now.getDate() - ((now.getDay() + 6) % 7));
+    const end = new Date(start); end.setDate(start.getDate() + 6);
+    return d >= dayKeyLocal(start) && d <= dayKeyLocal(end);
+  }
+  if (f.preset === 'month') return d.slice(0, 7) === today.slice(0, 7);
+  if (f.preset === 'last30') { const start = new Date(now); start.setDate(now.getDate() - 29); return d >= dayKeyLocal(start) && d <= today; }
+  return (!f.from || d >= f.from) && (!f.to || d <= f.to);
+}
+
 const GAS_CARDS = ['SuperPass', 'PETRO', 'AMEX', 'VISA', 'TD VISA', 'MasterCard', 'Cash', 'Other'];
 const SIMPLE_DRIVER_STEPS = [
   { key: 'en_route', en: 'On the Way', fr: 'En route' },
@@ -214,6 +239,16 @@ export function DriverPwaPage({ standalone = false }: { standalone?: boolean }) 
   const [jobScope, setJobScope] = useState<'active' | 'completed' | 'all'>('active');
   const [activeSort, setActiveSort] = useState<'soonest' | 'latest' | 'status' | 'client'>('soonest');
   const [jobSearch, setJobSearch] = useState('');
+  const [jobDateFilter, setJobDateFilter] = useState<DateFilter>(NO_DATE_FILTER);
+  const [jobClientFilter, setJobClientFilter] = useState('');
+  const [jobStatusFilter, setJobStatusFilter] = useState('');
+  const [jobFiltersOpen, setJobFiltersOpen] = useState(false);
+  const [billSearch, setBillSearch] = useState('');
+  const [billCategoryFilter, setBillCategoryFilter] = useState<'' | 'job' | 'gas' | 'other'>('');
+  const [billStatusFilter, setBillStatusFilter] = useState('');
+  const [billDateFilter, setBillDateFilter] = useState<DateFilter>(NO_DATE_FILTER);
+  const [sheetStatusFilter, setSheetStatusFilter] = useState('');
+  const [sheetMonthFilter, setSheetMonthFilter] = useState('');
   const [jobs, setJobs] = useState<DriverJob[]>([]);
   const [bills, setBills] = useState<BillRow[]>([]);
   const [sheets, setSheets] = useState<WeeklySheet[]>([]);
@@ -1241,13 +1276,18 @@ export function DriverPwaPage({ standalone = false }: { standalone?: boolean }) 
     .filter((j) => {
       if (jobScope === 'active' && !isActiveStatus(j.status)) return false;
       if (jobScope === 'completed' && !isCompletedStatus(j.status)) return false;
+      if (!inDateFilter(j.serviceDate, jobDateFilter)) return false;
+      if (jobClientFilter && (j.clientNameSnapshot?.trim() || '—') !== jobClientFilter) return false;
+      if (jobStatusFilter && (jobStatusFilter === 'working' ? !['working', 'on_break'].includes(j.status) : j.status !== jobStatusFilter)) return false;
       if (jobSearch.trim()) {
         const q = jobSearch.toLowerCase();
         return (
           j.jobNumber.toLowerCase().includes(q) ||
           (j.title ?? '').toLowerCase().includes(q) ||
           (j.clientNameSnapshot ?? '').toLowerCase().includes(q) ||
-          (j.location ?? '').toLowerCase().includes(q)
+          (j.location ?? '').toLowerCase().includes(q) ||
+          (j.materialText ?? '').toLowerCase().includes(q) ||
+          (j.assignedVehicle?.unitNumber ?? '').toLowerCase().includes(q)
         );
       }
       return true;
@@ -1255,7 +1295,7 @@ export function DriverPwaPage({ standalone = false }: { standalone?: boolean }) 
     .sort((a, b) => {
       const aKey = `${a.serviceDate.slice(0, 10)} ${a.startTime ?? '00:00'}`;
       const bKey = `${b.serviceDate.slice(0, 10)} ${b.startTime ?? '00:00'}`;
-      if (jobScope === 'active') {
+      {
         if (activeSort === 'soonest') return aKey.localeCompare(bKey);
         if (activeSort === 'latest') return bKey.localeCompare(aKey);
         if (activeSort === 'status') {
@@ -1278,6 +1318,70 @@ export function DriverPwaPage({ standalone = false }: { standalone?: boolean }) 
     .sort((a, b) => b.serviceDate.localeCompare(a.serviceDate) || b.jobNumber.localeCompare(a.jobNumber));
   /** Reference shown for a job: date – client – job number. */
   const jobRef = (j: DriverJob) => `${j.serviceDate.slice(0, 10)} – ${jobClientName(j)} – ${j.jobNumber}`;
+  const jobsInScope = jobs.filter((j) => (jobScope === 'active' ? isActiveStatus(j.status) : jobScope === 'completed' ? isCompletedStatus(j.status) : true));
+  const jobClientOptions = [...new Set(jobsInScope.map((j) => j.clientNameSnapshot?.trim() || '—'))].sort((a, b) => a.localeCompare(b));
+  const jobStatusOptions: Array<[string, string, string]> = (
+    jobScope === 'active'
+      ? [['assigned', 'À accepter', 'To accept'], ['accepted', 'Accepté', 'Accepted'], ['en_route', 'En route', 'On the way'], ['working', 'En travail', 'Working']]
+      : jobScope === 'completed'
+        ? [['completed', 'Terminé', 'Completed'], ['approved', 'Approuvé', 'Approved'], ['closed', 'Fermé', 'Closed']]
+        : [['assigned', 'À accepter', 'To accept'], ['accepted', 'Accepté', 'Accepted'], ['en_route', 'En route', 'On the way'], ['working', 'En travail', 'Working'], ['completed', 'Terminé', 'Completed'], ['approved', 'Approuvé', 'Approved'], ['closed', 'Fermé', 'Closed'], ['cancelled', 'Annulé', 'Cancelled']]
+  ) as Array<[string, string, string]>;
+  const jobFilterCount = (jobDateFilter.preset !== 'all' ? 1 : 0) + (jobClientFilter ? 1 : 0) + (jobStatusFilter ? 1 : 0);
+  const clearJobFilters = () => { setJobDateFilter(NO_DATE_FILTER); setJobClientFilter(''); setJobStatusFilter(''); setJobSearch(''); };
+
+  const filteredBills = bills
+    .filter((b) => {
+      if (billCategoryFilter && b.receiptCategory !== billCategoryFilter) return false;
+      if (billStatusFilter && b.status !== billStatusFilter) return false;
+      if (!inDateFilter(b.billDate, billDateFilter)) return false;
+      const q = billSearch.trim().toLowerCase();
+      if (!q) return true;
+      return [b.job?.jobNumber, b.job?.title, b.billNumber, b.vendor, b.billType, b.amount].some((v) => (v ?? '').toLowerCase().includes(q));
+    });
+  const billStatusOptions = [...new Set(bills.map((b) => b.status))].sort();
+  const billFilterCount = (billCategoryFilter ? 1 : 0) + (billStatusFilter ? 1 : 0) + (billDateFilter.preset !== 'all' ? 1 : 0) + (billSearch.trim() ? 1 : 0);
+  const clearBillFilters = () => { setBillCategoryFilter(''); setBillStatusFilter(''); setBillDateFilter(NO_DATE_FILTER); setBillSearch(''); };
+
+  const filteredSheets = sheets.filter((sh) =>
+    (!sheetStatusFilter || (sh.status ?? 'draft').toLowerCase() === sheetStatusFilter) &&
+    (!sheetMonthFilter || sh.weekStart.slice(0, 7) === sheetMonthFilter || sh.weekEnd.slice(0, 7) === sheetMonthFilter));
+  const sheetStatusOptions = [...new Set(sheets.map((sh) => (sh.status ?? 'draft').toLowerCase()))].sort();
+  const sheetMonthOptions = [...new Set(sheets.flatMap((sh) => [sh.weekStart.slice(0, 7), sh.weekEnd.slice(0, 7)]))].sort().reverse();
+  const statusText = (st: string) => st.replace(/_/g, ' ').replace(/^\w/, (c) => c.toUpperCase());
+
+  const filterSelect = 'w-full text-xs font-semibold text-slate-900 bg-white border border-zinc-200 rounded-xl px-2.5 py-2 focus:outline-none focus:ring-2 focus:ring-[#2563EB]/20 focus:border-[#2563EB]';
+  /** Period picker used by every list: presets plus a custom from → to range. */
+  const renderDateFilter = (f: DateFilter, set: (next: DateFilter) => void, label: string) => (
+    <div className="space-y-1.5">
+      <select aria-label={label} value={f.preset} onChange={(e) => set({ ...f, preset: e.target.value as DatePreset })} className={filterSelect}>
+        <option value="all">{isFr ? 'Toutes les dates' : 'All dates'}</option>
+        <option value="today">{isFr ? 'Aujourd’hui' : 'Today'}</option>
+        <option value="tomorrow">{isFr ? 'Demain' : 'Tomorrow'}</option>
+        <option value="week">{isFr ? 'Cette semaine' : 'This week'}</option>
+        <option value="month">{isFr ? 'Ce mois-ci' : 'This month'}</option>
+        <option value="last30">{isFr ? '30 derniers jours' : 'Last 30 days'}</option>
+        <option value="custom">{isFr ? 'Période…' : 'Date range…'}</option>
+      </select>
+      {f.preset === 'custom' && (
+        <div className="grid grid-cols-2 gap-1.5">
+          <input type="date" aria-label={isFr ? 'Du' : 'From'} value={f.from} onChange={(e) => set({ ...f, from: e.target.value })} className={filterSelect} />
+          <input type="date" aria-label={isFr ? 'Au' : 'To'} value={f.to} onChange={(e) => set({ ...f, to: e.target.value })} className={filterSelect} />
+        </div>
+      )}
+    </div>
+  );
+  const renderResultLine = (shown: number, total: number, active: number, clear: () => void) => (
+    <div className="flex items-center justify-between px-1 text-[11px] text-slate-500">
+      <span>{isFr ? `${shown} sur ${total}` : `Showing ${shown} of ${total}`}</span>
+      {active > 0 && (
+        <button type="button" onClick={clear} className="font-semibold text-[#2563EB] cursor-pointer">
+          {isFr ? 'Effacer les filtres' : 'Clear filters'}
+        </button>
+      )}
+    </div>
+  );
+
   const activeCount = jobs.filter((j) => isActiveStatus(j.status)).length;
   const completedCount = jobs.filter((j) => isCompletedStatus(j.status)).length;
   const currentWeekHours = sheets[0] ? (sheets[0].totalNetWorkSec / 3600).toFixed(1) : '0.0';
@@ -1407,7 +1511,7 @@ export function DriverPwaPage({ standalone = false }: { standalone?: boolean }) 
                   <button
                     key={sc.id}
                     type="button"
-                    onClick={() => setJobScope(sc.id)}
+                    onClick={() => { setJobScope(sc.id); setJobStatusFilter(''); setJobClientFilter(''); }}
                     className={`flex-1 py-2 px-1.5 rounded-xl text-xs font-semibold cursor-pointer transition inline-flex items-center justify-center gap-1.5 ${
                       jobScope === sc.id ? 'bg-[#0F172A] text-white shadow-xs' : 'text-slate-600'
                     }`}
@@ -1430,19 +1534,44 @@ export function DriverPwaPage({ standalone = false }: { standalone?: boolean }) 
                   <input
                     value={jobSearch}
                     onChange={(e) => setJobSearch(e.target.value)}
-                    placeholder={isFr ? 'Rechercher un travail ou lieu…' : 'Search job, client, or site…'}
-                    className={`${mobileInput} pl-10 bg-white`}
+                    placeholder={isFr ? 'Rechercher travail, client, lieu, camion…' : 'Search job, client, site, truck…'}
+                    className={`${mobileInput} pl-10 pr-24 bg-white`}
                   />
+                  <button
+                    type="button"
+                    onClick={() => setJobFiltersOpen((v) => !v)}
+                    aria-expanded={jobFiltersOpen}
+                    className={`absolute right-2 top-1/2 -translate-y-1/2 inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl text-[11px] font-bold cursor-pointer ${jobFilterCount ? 'bg-[#2563EB] text-white' : 'bg-slate-100 text-slate-700'}`}
+                  >
+                    <SlidersHorizontal className="h-3.5 w-3.5" />
+                    {isFr ? 'Filtres' : 'Filters'}{jobFilterCount ? ` · ${jobFilterCount}` : ''}
+                  </button>
                 </div>
 
-                {jobScope === 'active' && (
+                {jobFiltersOpen && (
+                  <div className="grid grid-cols-2 gap-2 bg-white rounded-2xl border border-zinc-200 p-2.5">
+                    <div className="col-span-2">{renderDateFilter(jobDateFilter, setJobDateFilter, isFr ? 'Filtrer par date' : 'Filter by date')}</div>
+                    <select aria-label={isFr ? 'Filtrer par client' : 'Filter by client'} value={jobClientFilter} onChange={(e) => setJobClientFilter(e.target.value)} className={filterSelect}>
+                      <option value="">{isFr ? 'Tous les clients' : 'All clients'}</option>
+                      {jobClientOptions.map((c) => <option key={c} value={c}>{c}</option>)}
+                    </select>
+                    <select aria-label={isFr ? 'Filtrer par statut' : 'Filter by status'} value={jobStatusFilter} onChange={(e) => setJobStatusFilter(e.target.value)} className={filterSelect}>
+                      <option value="">{isFr ? 'Tous les statuts' : 'All statuses'}</option>
+                      {jobStatusOptions.map(([v, fr, en]) => <option key={v} value={v}>{isFr ? fr : en}</option>)}
+                    </select>
+                  </div>
+                )}
+
+                {(jobFilterCount > 0 || jobSearch.trim()) && renderResultLine(filteredJobs.length, jobsInScope.length, jobFilterCount + (jobSearch.trim() ? 1 : 0), clearJobFilters)}
+
+                {(
                   <div className="flex items-center justify-between gap-2 bg-white rounded-2xl border border-zinc-200 px-3 py-2">
                     <div className="flex items-center gap-1.5 text-xs font-semibold text-slate-600 shrink-0">
                       <ArrowUpDown className="h-3.5 w-3.5 text-[#2563EB]" />
                       <span>{isFr ? 'Trier par' : 'Sort by'}</span>
                     </div>
                     <select
-                      aria-label={isFr ? 'Trier les travaux actifs' : 'Sort active jobs'}
+                      aria-label={isFr ? 'Trier les travaux' : 'Sort jobs'}
                       value={activeSort}
                       onChange={(e) => setActiveSort(e.target.value as 'soonest' | 'latest' | 'status' | 'client')}
                       className="text-xs font-semibold text-slate-900 bg-slate-50 border border-slate-200 rounded-xl px-2.5 py-1.5 focus:outline-none focus:ring-2 focus:ring-[#2563EB]/20 focus:border-[#2563EB]"
@@ -1660,7 +1789,13 @@ export function DriverPwaPage({ standalone = false }: { standalone?: boolean }) 
                 <div className="rounded-3xl border border-zinc-200 bg-white p-10 text-center space-y-2">
                   <Truck className="h-8 w-8 mx-auto text-zinc-300" />
                   <div className="font-bold text-sm text-zinc-700">{isFr ? 'Aucun travail trouvé' : 'No jobs in this view'}</div>
-                  <p className="text-xs text-zinc-500">{isFr ? 'Les travaux assignés par votre répartiteur apparaîtront ici.' : 'Jobs assigned by your dispatcher will appear here.'}</p>
+                  {jobFilterCount > 0 || jobSearch.trim() ? (
+                    <button type="button" onClick={clearJobFilters} className="text-xs font-semibold text-[#2563EB] cursor-pointer">
+                      {isFr ? 'Aucun résultat pour ces filtres — effacer les filtres' : 'Nothing matches these filters — clear filters'}
+                    </button>
+                  ) : (
+                    <p className="text-xs text-zinc-500">{isFr ? 'Les travaux assignés par votre répartiteur apparaîtront ici.' : 'Jobs assigned by your dispatcher will appear here.'}</p>
+                  )}
                 </div>
               )}
             </div>
@@ -1872,8 +2007,45 @@ export function DriverPwaPage({ standalone = false }: { standalone?: boolean }) 
                 )}
               </AnimatePresence>
 
+              {bills.length > 0 && (
+                <div className="space-y-2">
+                  <div className="relative">
+                    <Search className="h-4 w-4 text-zinc-400 absolute left-3.5 top-3.5" />
+                    <input
+                      value={billSearch}
+                      onChange={(e) => setBillSearch(e.target.value)}
+                      placeholder={isFr ? 'Rechercher travail, # billet, fournisseur…' : 'Search job, bill #, vendor…'}
+                      className={`${mobileInput} pl-10 bg-white`}
+                    />
+                  </div>
+                  <div className="flex items-center gap-1.5 bg-white p-1 rounded-2xl border border-zinc-200">
+                    {([['', isFr ? 'Toutes' : 'All'], ['job', isFr ? 'Travail' : 'Job'], ['gas', isFr ? 'Carburant' : 'Gas'], ['other', isFr ? 'Autres' : 'Other']] as const).map(([v, label]) => (
+                      <button
+                        key={v || 'all'}
+                        type="button"
+                        onClick={() => setBillCategoryFilter(v)}
+                        className={`flex-1 py-1.5 rounded-xl text-xs font-semibold cursor-pointer transition inline-flex items-center justify-center gap-1 ${billCategoryFilter === v ? 'bg-[#0F172A] text-white' : 'text-slate-600'}`}
+                      >
+                        {label}
+                        <span className={`px-1.5 py-0.5 rounded-full text-[10px] font-bold leading-none ${billCategoryFilter === v ? 'bg-white/20' : 'bg-slate-100'}`}>
+                          {v ? bills.filter((b) => b.receiptCategory === v).length : bills.length}
+                        </span>
+                      </button>
+                    ))}
+                  </div>
+                  <div className="grid grid-cols-2 gap-2">
+                    {renderDateFilter(billDateFilter, setBillDateFilter, isFr ? 'Filtrer par date' : 'Filter by date')}
+                    <select aria-label={isFr ? 'Filtrer par statut' : 'Filter by status'} value={billStatusFilter} onChange={(e) => setBillStatusFilter(e.target.value)} className={`${filterSelect} self-start`}>
+                      <option value="">{isFr ? 'Tous les statuts' : 'All statuses'}</option>
+                      {billStatusOptions.map((st) => <option key={st} value={st}>{statusText(st)}</option>)}
+                    </select>
+                  </div>
+                  {billFilterCount > 0 && renderResultLine(filteredBills.length, bills.length, billFilterCount, clearBillFilters)}
+                </div>
+              )}
+
               <div className="space-y-2.5">
-                {bills.map((b) => (
+                {filteredBills.map((b) => (
                   <div key={b.id} className="rounded-2xl border border-zinc-200 bg-white p-3.5 text-xs space-y-2.5 shadow-2xs">
                     <div className="flex justify-between items-center gap-2">
                       <div className="min-w-0">
@@ -1932,6 +2104,11 @@ export function DriverPwaPage({ standalone = false }: { standalone?: boolean }) 
                     {isFr ? 'Aucune facture soumise.' : 'No bills submitted yet.'}
                   </div>
                 )}
+                {bills.length > 0 && filteredBills.length === 0 && (
+                  <button type="button" onClick={clearBillFilters} className="w-full rounded-3xl border border-zinc-200 bg-white p-8 text-center text-xs font-semibold text-[#2563EB] cursor-pointer">
+                    {isFr ? 'Aucune facture pour ces filtres — effacer les filtres' : 'No bills match these filters — clear filters'}
+                  </button>
+                )}
               </div>
             </div>
           )}
@@ -1961,7 +2138,25 @@ export function DriverPwaPage({ standalone = false }: { standalone?: boolean }) 
                   : 'Hours come from your completed jobs. Edit any day if needed, then submit the week yourself.'}
               </p>
 
-              {sheets.map((s) => (
+              {sheets.length > 1 && (
+                <div className="space-y-2">
+                  <div className="grid grid-cols-2 gap-2">
+                    <select aria-label={isFr ? 'Filtrer par mois' : 'Filter by month'} value={sheetMonthFilter} onChange={(e) => setSheetMonthFilter(e.target.value)} className={filterSelect}>
+                      <option value="">{isFr ? 'Tous les mois' : 'All months'}</option>
+                      {sheetMonthOptions.map((m) => (
+                        <option key={m} value={m}>{new Date(`${m}-01T12:00:00`).toLocaleDateString(locale, { month: 'long', year: 'numeric' })}</option>
+                      ))}
+                    </select>
+                    <select aria-label={isFr ? 'Filtrer par statut' : 'Filter by status'} value={sheetStatusFilter} onChange={(e) => setSheetStatusFilter(e.target.value)} className={filterSelect}>
+                      <option value="">{isFr ? 'Tous les statuts' : 'All statuses'}</option>
+                      {sheetStatusOptions.map((st) => <option key={st} value={st}>{statusText(st)}</option>)}
+                    </select>
+                  </div>
+                  {(sheetMonthFilter || sheetStatusFilter) && renderResultLine(filteredSheets.length, sheets.length, (sheetMonthFilter ? 1 : 0) + (sheetStatusFilter ? 1 : 0), () => { setSheetMonthFilter(''); setSheetStatusFilter(''); })}
+                </div>
+              )}
+
+              {filteredSheets.map((s) => (
                 <div key={s.id} className="rounded-3xl border border-zinc-200 bg-white p-4 space-y-3.5 shadow-sm text-xs">
                   <div className="flex items-center justify-between">
                     <div>
