@@ -8,7 +8,8 @@ export type JobActor = 'staff' | 'driver' | 'management' | 'super_admin';
 const NORMAL_TRANSITIONS: Readonly<Record<JobStatus, readonly JobStatus[]>> = {
   requested: ['scheduled', 'cancelled'],
   scheduled: ['assigned', 'cancelled'],
-  assigned: ['scheduled', 'cancelled', 'accepted', 'en_route'],
+  // The driver must accept a job (so the office knows it reached them) before starting it.
+  assigned: ['scheduled', 'cancelled', 'accepted'],
   accepted: ['en_route', 'assigned'],
   en_route: ['arrived', 'working', 'assigned'],
   arrived: ['working', 'en_route'],
@@ -39,7 +40,7 @@ export function transitionJob(from: JobStatus, to: JobStatus, actor: JobActor, o
   if (from === 'completed' && to === 'working' && actor !== 'staff') return { ok: true, override: false };
   const isDriverStep =
     DRIVER_ONLY_FROM.includes(from) ||
-    (from === 'assigned' && (to === 'accepted' || to === 'en_route'));
+    (from === 'assigned' && to === 'accepted');
   const allowedActor = isDriverStep
     ? actor === 'driver'
     : MANAGEMENT_FROM.includes(from)
@@ -54,7 +55,7 @@ export function transitionJob(from: JobStatus, to: JobStatus, actor: JobActor, o
 
 export function driverNextStatus(status: JobStatus): JobStatus | null {
   const next: Partial<Record<JobStatus, JobStatus>> = {
-    assigned: 'en_route',
+    assigned: 'accepted',
     accepted: 'en_route',
     en_route: 'working',
     arrived: 'working',
@@ -66,7 +67,7 @@ export function driverNextStatus(status: JobStatus): JobStatus | null {
 export function driverPrevStatus(status: JobStatus): JobStatus | null {
   const prev: Partial<Record<JobStatus, JobStatus>> = {
     accepted: 'assigned',
-    en_route: 'assigned',
+    en_route: 'accepted',
     arrived: 'en_route',
     working: 'en_route',
     on_break: 'working',

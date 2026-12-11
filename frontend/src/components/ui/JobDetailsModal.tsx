@@ -361,7 +361,7 @@ export function JobDetailsModal({
                   <div className="font-bold text-sm">{data.job.client?.name ?? data.job.clientNameSnapshot ?? '—'}</div>
                   <div className="flex items-center gap-1.5 text-[var(--text-muted)] font-mono">
                     <Clock className="h-3.5 w-3.5" />
-                    <span>{data.job.serviceDate.slice(0, 10)} · {data.job.startTime ?? '--:--'} – {data.job.endTime ?? '--:--'}</span>
+                    <span>{data.job.serviceDate.slice(0, 10)} · {data.job.startTime ?? '--:--'}{data.job.endTime ? ` – ${data.job.endTime}` : ''}</span>
                   </div>
                   <div className="text-[11px] text-[var(--text-muted)]">
                     {data.job.jobType ?? '—'} · {data.job.billingMethod ?? '—'} · {data.job.truckQuantity}× {data.job.truckType ?? '—'}

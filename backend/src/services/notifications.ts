@@ -100,9 +100,12 @@ export async function removeUserPushSubscription(userId: string, endpoint?: stri
   return next.length;
 }
 
+/** A button on the phone's notification; tapping it opens the app at `url`. */
+export type PushButton = { action: string; title: string; url: string };
+
 async function sendWebPushToUser(
   userId: string,
-  payload: { title: string; body: string; priority: NotificationPriority; url?: string; tag?: string },
+  payload: { title: string; body: string; priority: NotificationPriority; url?: string; tag?: string; actions?: PushButton[] },
 ): Promise<boolean> {
   const subs = await getUserPushSubscriptions(userId);
   if (subs.length === 0) return false;
@@ -113,6 +116,7 @@ async function sendWebPushToUser(
     priority: payload.priority,
     url: payload.url || '/',
     tag: payload.tag || 'dpfleetcore-alert',
+    actions: payload.actions ?? [],
   });
   let delivered = false;
   const expiredEndpoints: string[] = [];
@@ -168,6 +172,9 @@ export interface DispatchNotificationInput {
   actions?: NotificationAction[];
   meta?: Record<string, unknown>;
   sendEmailAlert?: boolean;
+  /** Buttons on the phone notification (web push) and the page it opens when tapped. */
+  pushActions?: PushButton[];
+  pushUrl?: string;
 }
 
 let ioServer: SocketIOServer | null = null;
@@ -273,13 +280,14 @@ export async function dispatchNotification(input: DispatchNotificationInput) {
 
   // True Background Web Push (delivers even when mobile screen is OFF or PWA is closed)
   if (allowPush || priority === 'urgent') {
-    const firstNavUrl = input.actions?.find((a) => a.kind === 'navigate' && a.to)?.to ?? '/';
+    const firstNavUrl = input.actions?.find((a) => a.kind === 'navigate' && a.to)?.to ?? input.pushUrl ?? '/';
     void sendWebPushToUser(input.userId, {
       title: input.title,
       body: input.body,
       priority,
       url: firstNavUrl,
       tag: `notif:${created.id}`,
+      actions: input.pushActions,
     }).catch(() => undefined);
   }
 
@@ -383,6 +391,18 @@ export async function notifyCompanyStaff(
   );
 }
 
+/**
+ * "Accept" on a job sent to a driver: a button in the in-app notification list (calls the API) and on
+ * the phone's notification (opens the driver app, which accepts the job). The office sees "Accepted".
+ */
+export function acceptJobActions(jobId: string) {
+  return {
+    actions: [{ id: 'accept_job', label: 'Accept', kind: 'api' as const, method: 'POST' as const, endpoint: `/api/v1/jobs/${jobId}/status`, body: { status: 'accepted', note: 'Accepted from notification' }, tone: 'primary' as const }],
+    pushActions: [{ action: 'accept_job', title: 'Accept', url: `/?acceptJob=${encodeURIComponent(jobId)}` }],
+    pushUrl: `/?openJob=${encodeURIComponent(jobId)}`,
+  };
+}
+
 export async function notifyDriverById(
   companyId: string,
   driverId: string,
@@ -452,6 +472,7 @@ export function startNotificationScheduler(): void {
           title: true,
           serviceDate: true,
           startTime: true,
+          status: true,
           timeZone: true,
           location: true,
           assignedDriverId: true,
@@ -480,20 +501,27 @@ export function startNotificationScheduler(): void {
           entityType: 'Job',
           entityId: job.id,
           title: `Job starts in ${minutesLeft} min · ${job.jobNumber}`,
-          body: `${job.title || job.jobNumber} starts at ${job.startTime}${job.location ? ` · ${job.location}` : ''}. Tap Start Driving when you leave.`,
+          ...(job.status === 'ASSIGNED'
+            ? {
+                body: `${job.title || job.jobNumber} starts at ${job.startTime}${job.location ? ` · ${job.location}` : ''}. You have not accepted this job yet — tap Accept.`,
+                ...acceptJobActions(job.id),
+              }
+            : {
+                body: `${job.title || job.jobNumber} starts at ${job.startTime}${job.location ? ` · ${job.location}` : ''}. Tap Start Driving when you leave.`,
+                actions: [
+                  {
+                    id: 'start_driving',
+                    label: 'Start Driving',
+                    kind: 'api' as const,
+                    method: 'POST' as const,
+                    endpoint: `/api/v1/jobs/${job.id}/status`,
+                    body: { status: 'en_route' },
+                    tone: 'primary' as const,
+                  },
+                ],
+              }),
           priority: 'high',
           category: 'dispatch',
-          actions: [
-            {
-              id: 'start_driving',
-              label: 'Start Driving',
-              kind: 'api',
-              method: 'POST',
-              endpoint: `/api/v1/jobs/${job.id}/status`,
-              body: { status: 'en_route' },
-              tone: 'primary',
-            },
-          ],
         });
       }
     } catch {

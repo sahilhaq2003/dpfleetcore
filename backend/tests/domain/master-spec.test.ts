@@ -27,9 +27,11 @@ describe('authoritative role model', () => {
 
 describe('authoritative job lifecycle', () => {
   test('driver owns accepted through completion in strict order', () => {
-    // 3-step driver flow (db05ddd): Assigned → On the Way → Working → Done; accepting is still allowed.
-    assert.equal(driverNextStatus('assigned'), 'en_route');
+    // Assigned → Accept → On the Way → Working → Done: the driver must accept before starting.
+    assert.equal(driverNextStatus('assigned'), 'accepted');
     assert.equal(transitionJob('assigned', 'accepted', 'driver').ok, true);
+    assert.equal(transitionJob('assigned', 'en_route', 'driver').ok, false);
+    assert.equal(driverNextStatus('accepted'), 'en_route');
     assert.equal(transitionJob('accepted', 'en_route', 'staff').ok, false);
     assert.equal(transitionJob('accepted', 'arrived', 'driver').ok, false);
     assert.equal(transitionJob('working', 'completed', 'driver').ok, true);

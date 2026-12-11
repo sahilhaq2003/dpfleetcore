@@ -147,7 +147,6 @@ export function DispatchPage() {
   const [jobType, setJobType] = useState(JOB_TYPES[0]!);
   const [jobDate, setJobDate] = useState(() => todayLocal());
   const [startTime, setStartTime] = useState('07:00');
-  const [endTime, setEndTime] = useState('16:00');
   const [location, setLocation] = useState('');
   const [googleMapsUrl, setGoogleMapsUrl] = useState('');
   const [truckType, setTruckType] = useState(SEMI_TRUCK_TYPES[0]!);
@@ -363,7 +362,6 @@ export function DispatchPage() {
     setJobType(JOB_TYPES[0]!);
     setJobDate(todayLocal());
     setStartTime('07:00');
-    setEndTime('16:00');
     setLocation('');
     setGoogleMapsUrl('');
     setTruckType(SEMI_TRUCK_TYPES[0]!);
@@ -402,7 +400,6 @@ export function DispatchPage() {
     setJobType(job.jobType ?? JOB_TYPES[0]!);
     setJobDate(job.serviceDate.slice(0, 10));
     setStartTime(job.startTime ?? '07:00');
-    setEndTime(job.endTime ?? '16:00');
     setLocation(job.location ?? '');
     setGoogleMapsUrl(job.googleMapsUrl ?? '');
     setTruckType(job.truckType ?? SEMI_TRUCK_TYPES[0]!);
@@ -440,12 +437,8 @@ export function DispatchPage() {
       setFormError(isFr ? 'Veuillez choisir une date.' : 'Please select a date.');
       return;
     }
-    if (!startTime || !endTime) {
-      setFormError(isFr ? 'Veuillez indiquer les heures de début et de fin.' : 'Please enter both start and end times.');
-      return;
-    }
-    if (endTime === startTime) {
-      setFormError(isFr ? 'L’heure de fin doit être postérieure à l’heure de début.' : 'End time must be after start time.');
+    if (!startTime) {
+      setFormError(isFr ? 'Veuillez indiquer l’heure de début.' : 'Please enter the start time.');
       return;
     }
     if (hasScheduleConflict) {
@@ -482,7 +475,6 @@ export function DispatchPage() {
       jobType,
       jobDate,
       startTime,
-      endTime,
       location: location.trim(),
       googleMapsUrl: googleMapsUrl.trim() || null,
       truckType,
@@ -720,6 +712,14 @@ export function DispatchPage() {
     if (to <= from) to += 24 * 60 * 60 * 1000;
     return { from, to };
   };
+  /** Jobs are created with a start time only; until the driver enters the end time, a job is the moment it starts. */
+  const openEnd = (start: string, end?: string | null) => {
+    if (end) return end;
+    const [h, m] = start.split(':').map(Number);
+    const next = (h ?? 0) * 60 + (m ?? 0) + 1;
+    return `${String(Math.floor(next / 60) % 24).padStart(2, '0')}:${String(next % 60).padStart(2, '0')}`;
+  };
+  const endTime = startTime ? openEnd(startTime) : '';
   const timesOverlap = (aDate: string, aStart: string, aEnd: string, bDate: string, bStart: string, bEnd: string) => {
     const a = scheduleRange(aDate, aStart, aEnd);
     const b = scheduleRange(bDate, bStart, bEnd);
@@ -730,16 +730,14 @@ export function DispatchPage() {
       (j) =>
         j.assignedDriverId === dId &&
         j.startTime &&
-        j.endTime &&
-        timesOverlap(jobDate, startTime, endTime, j.serviceDate.slice(0, 10), j.startTime, j.endTime),
+        timesOverlap(jobDate, startTime, endTime, j.serviceDate.slice(0, 10), j.startTime, openEnd(j.startTime, j.endTime)),
     );
   const conflictsForVehicle = (vId: string) =>
     activeScheduleJobs.filter(
       (j) =>
         j.assignedVehicleId === vId &&
         j.startTime &&
-        j.endTime &&
-        timesOverlap(jobDate, startTime, endTime, j.serviceDate.slice(0, 10), j.startTime, j.endTime),
+        timesOverlap(jobDate, startTime, endTime, j.serviceDate.slice(0, 10), j.startTime, openEnd(j.startTime, j.endTime)),
     );
   const selectedDriverBookings = assignedDriverId
     ? activeScheduleJobs
@@ -776,8 +774,8 @@ export function DispatchPage() {
     const resourceJobs = new Map<string, JobItem>();
     for (const job of [...selectedDriverBookings, ...selectedVehicleBookings]) resourceJobs.set(job.id, job);
     const bookedRanges = [...resourceJobs.values()]
-      .filter((job) => Boolean(job.startTime && job.endTime))
-      .map((job) => scheduleRange(job.serviceDate.slice(0, 10), job.startTime!, job.endTime!));
+      .filter((job) => Boolean(job.startTime))
+      .map((job) => scheduleRange(job.serviceDate.slice(0, 10), job.startTime!, openEnd(job.startTime!, job.endTime)));
     const isAvailable = (from: number) => {
       const to = from + duration;
       return !bookedRanges.some((booked) => from < booked.to && booked.from < to);
@@ -825,7 +823,6 @@ export function DispatchPage() {
   const applyRecommendedSlot = (slot: (typeof recommendedSlots)[number]) => {
     setJobDate(slot.date);
     setStartTime(slot.start);
-    setEndTime(slot.end);
     setFormError(null);
   };
   const selectedVehicle = trucks.find((truck) => truck.id === assignedVehicleId);
@@ -1031,7 +1028,7 @@ export function DispatchPage() {
                 <div className="flex items-center justify-between gap-2">
                   <span className="font-semibold text-[var(--text)] truncate">{job.clientNameSnapshot ?? '—'}</span>
                   <span className="font-mono text-[var(--text-muted)] shrink-0">
-                    {job.serviceDate.slice(0, 10)} · {job.startTime ?? '--:--'}–{job.endTime ?? '--:--'}
+                    {job.serviceDate.slice(0, 10)} · {job.startTime ?? '--:--'}{job.endTime ? `–${job.endTime}` : ''}
                   </span>
                 </div>
                 <div className="text-[var(--text-muted)] flex items-start gap-1.5">
@@ -1167,7 +1164,7 @@ export function DispatchPage() {
                   <td className="p-3 whitespace-nowrap">
                     <div className="font-mono">{job.serviceDate.slice(0, 10)}</div>
                     <div className="text-[11px] text-[var(--text-muted)] flex items-center gap-1">
-                      <Clock className="h-3 w-3" /> {job.startTime ?? '--:--'} – {job.endTime ?? '--:--'}
+                      <Clock className="h-3 w-3" /> {job.startTime ?? '--:--'}{job.endTime ? ` – ${job.endTime}` : ''}
                     </div>
                     {(job.travelHours || job.workHours) && (
                       <div className="text-[10px] font-mono text-emerald-700 mt-0.5">
@@ -1320,7 +1317,7 @@ export function DispatchPage() {
                       value: d.id,
                       label: d.fullName,
                       badge: c
-                        ? `${isFr ? 'Conflit' : 'Conflict'} ${c.startTime}–${c.endTime}`
+                        ? `${isFr ? 'Conflit' : 'Conflict'} ${c.startTime}${c.endTime ? `–${c.endTime}` : ''}`
                         : d.status
                           ? d.status.replace(/_/g, ' ')
                           : undefined,
@@ -1361,7 +1358,7 @@ export function DispatchPage() {
                       value: t.id,
                       label: t.unitNumber,
                       sublabel: `${t.plate}${fleetPartners.enabled && t.businessPartnerName ? ` · ${t.businessPartnerName}` : ''}`,
-                      badge: c ? `${isFr ? 'Conflit' : 'Conflict'} ${c.startTime}–${c.endTime}` : t.status.replace(/_/g, ' '),
+                      badge: c ? `${isFr ? 'Conflit' : 'Conflict'} ${c.startTime}${c.endTime ? `–${c.endTime}` : ''}` : t.status.replace(/_/g, ' '),
                       badgeTone: c
                         ? 'red'
                         : t.status === 'AVAILABLE'
@@ -1425,7 +1422,7 @@ export function DispatchPage() {
                             <span className="font-mono font-bold">{job.jobNumber}</span>
                             <span className="font-semibold">{job.clientNameSnapshot ?? job.title ?? '—'}</span>
                             <span className="font-mono">
-                              {job.serviceDate.slice(0, 10)} {job.startTime ?? '--:--'}–{job.endTime ?? '--:--'}
+                              {job.serviceDate.slice(0, 10)} {job.startTime ?? '--:--'}{job.endTime ? `–${job.endTime}` : ''}
                             </span>
                             {job.location && <span className="min-w-0 truncate opacity-75">{job.location}</span>}
                           </div>
@@ -1457,7 +1454,7 @@ export function DispatchPage() {
                             >
                               <span>{b.serviceDate.slice(0, 10)}</span>
                               <span>·</span>
-                              <span>{b.startTime ?? '--:--'}–{b.endTime ?? '--:--'}</span>
+                              <span>{b.startTime ?? '--:--'}{b.endTime ? `–${b.endTime}` : ''}</span>
                               <span className="opacity-80">({b.jobNumber})</span>
                             </span>
                           );
@@ -1492,7 +1489,7 @@ export function DispatchPage() {
                             >
                               <span>{b.serviceDate.slice(0, 10)}</span>
                               <span>·</span>
-                              <span>{b.startTime ?? '--:--'}–{b.endTime ?? '--:--'}</span>
+                              <span>{b.startTime ?? '--:--'}{b.endTime ? `–${b.endTime}` : ''}</span>
                               <span className="opacity-80">({b.jobNumber})</span>
                             </span>
                           );
@@ -1520,7 +1517,7 @@ export function DispatchPage() {
                                 ? isFr ? 'Prochain disponible' : 'Next available'
                                 : isFr ? 'Même heure, prochain jour' : 'Same time, nearest day'}
                             </span>
-                            <span className="font-mono font-bold">{slot.date} · {slot.start}–{slot.end}</span>
+                            <span className="font-mono font-bold">{slot.date} · {slot.start}</span>
                           </button>
                         ))}
                       </div>
@@ -1534,26 +1531,14 @@ export function DispatchPage() {
                 <label className="block mb-1 font-medium">{isFr ? 'Date *' : 'Date *'}{badge('jobDate')}</label>
                 <input type="date" required value={jobDate} onChange={(e) => { setJobDate(e.target.value); setFormError(null); }} className="w-full px-2.5 py-1.5 rounded border border-[var(--border)] bg-transparent" />
               </div>
-              <div className="grid grid-cols-2 gap-2">
+              <div>
                 <div {...srcProps('startTime')}>
                   <label className="block mb-1 font-medium">{isFr ? 'Début *' : 'Start *'}{badge('startTime')}</label>
                   <input type="time" required value={startTime} onChange={(e) => { setStartTime(e.target.value); setFormError(null); }} className="w-full px-2.5 py-1.5 rounded border border-[var(--border)] bg-transparent" />
                 </div>
-                <div>
-                  <label className="block mb-1 font-medium">{isFr ? 'Fin *' : 'End *'}</label>
-                  <input
-                    type="time"
-                    required
-                    value={endTime}
-                    onChange={(e) => { setEndTime(e.target.value); setFormError(null); }}
-                    className="w-full px-2.5 py-1.5 rounded border border-[var(--border)] bg-transparent"
-                  />
-                </div>
-                {startTime && endTime && endTime < startTime && (
-                  <p className="col-span-2 text-[11px] text-emerald-700 font-medium">
-                    {isFr ? 'Le travail se termine le jour suivant.' : 'This job ends the following day.'}
-                  </p>
-                )}
+                <p className="mt-1 text-[11px] text-[var(--text-muted)]">
+                  {isFr ? 'Le chauffeur indique l’heure de fin en soumettant sa facture.' : 'The driver enters the end time when submitting the bill.'}
+                </p>
               </div>
 
               {/* 3. Client & Optional Job Title */}
@@ -1689,7 +1674,7 @@ export function DispatchPage() {
               </button>
               <button
                 type="submit"
-                disabled={hasScheduleConflict || (Boolean(startTime && endTime) && endTime === startTime)}
+                disabled={hasScheduleConflict}
                 className="px-4 py-2 rounded-lg bg-[var(--primary)] text-white font-semibold cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
               >
                 {editJob ? (isFr ? 'Enregistrer' : 'Save Changes') : isFr ? 'Créer le travail' : 'Create Job'}

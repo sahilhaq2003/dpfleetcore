@@ -15,7 +15,7 @@ import { canTransitionBill, canTransitionRequest, type BillStatus, type ClientRe
 import { coordinatesFromGoogleMapsUrl, mapsNavigationUrl } from '../domain/map/coordinates.ts';
 import { createNotification, writeAudit } from '../services/audit.ts';
 import { sendTestEmail } from '../services/email.ts';
-import { broadcastLiveLocation, notifyCompanyStaff, notifyDriverById } from '../services/notifications.ts';
+import { acceptJobActions, broadcastLiveLocation, notifyCompanyStaff, notifyDriverById } from '../services/notifications.ts';
 import { emailJobToDriver, type JobEmailResult } from '../services/jobEmail.ts';
 import { assignmentsLocked, autoAssignStatus, canReassign, driverNextStatus, driverPrevStatus, transitionJob, type JobActor, type JobStatus } from '../domain/status/job.ts';
 import { canTransitionWeek, financialPeriodLocked, weeklyEditableByDriver, type WeeklyTimesheetStatus } from '../domain/status/business.ts';
@@ -111,6 +111,19 @@ function scheduleRange(date: string, start: string, end: string): { start: Date;
   return { start: rangeStart, end: rangeEnd };
 }
 
+/** A job is created with a start time only; the driver enters the end time on the bill. Until then the
+ * job is treated as a point at its start (it clashes with a job covering that moment, or starting then). */
+function openEnd(start: string, end: string | null | undefined): string {
+  if (end) return end;
+  const next = timeMinutes(start) + 1;
+  return `${String(Math.floor(next / 60) % 24).padStart(2, '0')}:${String(next % 60).padStart(2, '0')}`;
+}
+
+/** "07:00–15:30", or just "07:00" while the end time is not known yet. */
+function timeLabel(start: string | null | undefined, end: string | null | undefined): string {
+  return [start, end].filter(Boolean).join('–');
+}
+
 function datedIntervalsOverlap(
   a: { date: string; start: string; end: string },
   b: { date: string; start: string; end: string },
@@ -133,7 +146,7 @@ function workSeconds(start: string, end: string, breakMinutes: number): number {
 
 const jobInput = z.object({
   title: z.string().max(160).nullable().optional(), clientId: id, jobType: z.string().min(1).max(64), jobDate: dateOnly,
-  startTime: timeOnly, endTime: timeOnly, priority: z.enum(['low', 'medium', 'high', 'urgent']).default('medium'),
+  startTime: timeOnly, endTime: timeOnly.nullable().optional(), priority: z.enum(['low', 'medium', 'high', 'urgent']).default('medium'),
   location: z.string().min(1).max(500), googleMapsUrl: z.string().url().max(1000).nullable().optional(),
   truckType: z.string().max(64).nullable().optional(), truckQuantity: z.number().int().min(1).max(99).default(1),
   billingMethod: z.string().trim().min(1).max(24), assignedDriverId: id.nullable().optional(),
@@ -158,9 +171,10 @@ async function resolvedTruckType(companyId: string, vehicleId: string | null | u
   return vehicleType;
 }
 
-async function assertResourcesAvailable(companyId: string, input: { jobId?: string; jobDate: string; startTime: string; endTime: string; assignedDriverId?: string | null; assignedVehicleId?: string | null }) {
-  if (input.endTime === input.startTime) throw new AppError(400, 'INVALID_TIME_RANGE', 'job.invalidTimeRange');
-  const requestedRange = scheduleRange(input.jobDate, input.startTime, input.endTime);
+async function assertResourcesAvailable(companyId: string, input: { jobId?: string; jobDate: string; startTime: string; endTime?: string | null; assignedDriverId?: string | null; assignedVehicleId?: string | null }) {
+  if (input.endTime && input.endTime === input.startTime) throw new AppError(400, 'INVALID_TIME_RANGE', 'job.invalidTimeRange');
+  const requestedEnd = openEnd(input.startTime, input.endTime);
+  const requestedRange = scheduleRange(input.jobDate, input.startTime, requestedEnd);
   let driverName: string | null = null;
   let unitNumber: string | null = null;
   if (input.assignedDriverId) {
@@ -201,9 +215,9 @@ async function assertResourcesAvailable(companyId: string, input: { jobId?: stri
       assignedDriverId: true, assignedVehicleId: true,
     },
   });
-  const overlap = conflicts.find((other) => other.startTime && other.endTime && datedIntervalsOverlap(
-    { date: input.jobDate, start: input.startTime, end: input.endTime },
-    { date: dayKey(other.serviceDate), start: other.startTime, end: other.endTime },
+  const overlap = conflicts.find((other) => other.startTime && datedIntervalsOverlap(
+    { date: input.jobDate, start: input.startTime, end: requestedEnd },
+    { date: dayKey(other.serviceDate), start: other.startTime, end: openEnd(other.startTime, other.endTime) },
   ));
   if (overlap) {
     // Say exactly what clashes so the dispatcher can fix it (not just “conflict”).
@@ -225,6 +239,8 @@ async function assertResourcesAvailable(companyId: string, input: { jobId?: stri
   }
 }
 
+/** Statuses during which the driver's location is shared: from "On the way" until the job is done. */
+const SHARING_JOB_DB_STATUSES = (['en_route', 'arrived', 'working', 'on_break'] as const).map((s) => JOB_STATUS_DB[s]);
 const ACTIVE_JOB_DB_STATUSES = (['assigned', 'accepted', 'en_route', 'arrived', 'working', 'on_break'] as const).map((s) => JOB_STATUS_DB[s]);
 /** The bits of a transaction client the release helpers use (prisma here is an extended client). */
 type ReleaseTx = { job: Pick<typeof prisma.job, 'findFirst'>; driver: Pick<typeof prisma.driver, 'updateMany'>; truck: Pick<typeof prisma.truck, 'updateMany'> };
@@ -343,7 +359,7 @@ operationsRouter.post('/jobs', requireAuth, requireTenant, requireAbility('dispa
       const job = await tx.job.create({ data: {
         id: ulid(), companyId, jobNumber, title: resolvedTitle, projectName: resolvedTitle, clientId: body.clientId,
         clientNameSnapshot: client.name, jobType: body.jobType, serviceDate: new Date(`${body.jobDate}T00:00:00.000Z`),
-        startTime: body.startTime, endTime: body.endTime, priority: body.priority, location: body.location,
+        startTime: body.startTime, endTime: body.endTime ?? null, priority: body.priority, location: body.location,
         googleMapsUrl: body.googleMapsUrl, truckType, truckQuantity: body.truckQuantity,
         trucksRequested: body.truckQuantity, billingMethod: body.billingMethod, assignedDriverId: body.assignedDriverId,
         assignedVehicleId: body.assignedVehicleId, instructions: body.instructions, status: initialStatus,
@@ -364,20 +380,10 @@ operationsRouter.post('/jobs', requireAuth, requireTenant, requireAbility('dispa
         entityType: 'Job',
         entityId: created.id,
         title: `New Trip Assigned · ${created.jobNumber}`,
-        body: `${created.title ?? created.jobType ?? 'Trip'} on ${body.jobDate} (${body.startTime}–${body.endTime}) at ${body.location}.`,
+        body: `${created.title ?? created.jobType ?? 'Trip'} on ${body.jobDate} (${timeLabel(body.startTime, body.endTime)}) at ${body.location}.`,
         priority: 'high',
         category: 'dispatch',
-        actions: [
-          {
-            id: 'start_driving',
-            label: 'Start Driving',
-            kind: 'api',
-            method: 'POST',
-            endpoint: `/api/v1/jobs/${created.id}/status`,
-            body: { status: 'en_route', lockVersion: created.lockVersion },
-            tone: 'primary',
-          },
-        ],
+        ...acceptJobActions(created.id),
       });
     }
     void notifyCompanyStaff(companyId, {
@@ -386,7 +392,7 @@ operationsRouter.post('/jobs', requireAuth, requireTenant, requireAbility('dispa
       entityType: 'Job',
       entityId: created.id,
       title: `New Job Created · ${created.jobNumber}`,
-      body: `${client.name} · ${body.jobDate} (${body.startTime}–${body.endTime})`,
+      body: `${client.name} · ${body.jobDate} (${timeLabel(body.startTime, body.endTime)})`,
       priority: 'normal',
       category: 'dispatch',
     });
@@ -412,8 +418,8 @@ operationsRouter.patch('/jobs/:id', requireAuth, requireTenant, requireAbility('
     }
     const jobDate = body.jobDate ?? current.serviceDate.toISOString().slice(0, 10);
     const startTime = body.startTime ?? current.startTime;
-    const endTime = body.endTime ?? current.endTime;
-    if (!startTime || !endTime) throw new AppError(400, 'JOB_TIME_REQUIRED', 'job.timeRequired');
+    const endTime = body.endTime === undefined ? current.endTime : body.endTime;
+    if (!startTime) throw new AppError(400, 'JOB_TIME_REQUIRED', 'job.timeRequired');
     await assertResourcesAvailable(companyId, { jobId, jobDate, startTime, endTime, assignedDriverId: body.assignedDriverId === undefined ? current.assignedDriverId : body.assignedDriverId, assignedVehicleId: body.assignedVehicleId === undefined ? current.assignedVehicleId : body.assignedVehicleId });
     const effectiveVehicleId = body.assignedVehicleId === undefined ? current.assignedVehicleId : body.assignedVehicleId;
     const truckType = await resolvedTruckType(companyId, effectiveVehicleId, body.truckType ?? current.truckType);
@@ -460,8 +466,10 @@ operationsRouter.patch('/jobs/:id', requireAuth, requireTenant, requireAbility('
         eventType: 'JOB_UPDATED',
         entityType: 'Job',
         entityId: result.id,
-        title: `Trip Updated · ${result.jobNumber}`,
-        body: `Schedule or details updated for ${result.title ?? result.jobNumber} (${result.serviceDate.toISOString().slice(0, 10)} ${result.startTime ?? ''}–${result.endTime ?? ''}).`,
+        ...(result.assignedDriverId !== current.assignedDriverId && toPublicJobStatus(result.status) === 'assigned'
+          ? { eventType: 'JOB_ASSIGNED', title: `New Trip Assigned · ${result.jobNumber}`, ...acceptJobActions(result.id) }
+          : { title: `Trip Updated · ${result.jobNumber}` }),
+        body: `Schedule or details updated for ${result.title ?? result.jobNumber} (${result.serviceDate.toISOString().slice(0, 10)} ${timeLabel(result.startTime, result.endTime)}).`,
         priority: 'high',
         category: 'dispatch',
       });
@@ -502,7 +510,7 @@ operationsRouter.post('/jobs/:id/reassign', requireAuth, requireTenant, requireA
     const from = toPublicJobStatus(current.status);
     if (!canReassign(from)) throw new AppError(409, 'REASSIGN_NOT_ALLOWED', 'job.reassignNotAllowed', { status: from });
     if (body.driverId === current.assignedDriverId) throw new AppError(400, 'SAME_DRIVER', 'job.sameDriver');
-    if (!current.startTime || !current.endTime) throw new AppError(400, 'JOB_TIME_REQUIRED', 'job.timeRequired');
+    if (!current.startTime) throw new AppError(400, 'JOB_TIME_REQUIRED', 'job.timeRequired');
     const vehicleId = body.vehicleId === undefined ? current.assignedVehicleId : body.vehicleId;
     const jobDate = current.serviceDate.toISOString().slice(0, 10);
     await assertResourcesAvailable(companyId, { jobId, jobDate, startTime: current.startTime, endTime: current.endTime, assignedDriverId: body.driverId, assignedVehicleId: vehicleId });
@@ -534,8 +542,9 @@ operationsRouter.post('/jobs/:id/reassign', requireAuth, requireTenant, requireA
     void notifyDriverById(companyId, body.driverId, {
       eventType: 'JOB_ASSIGNED', entityType: 'Job', entityId: jobId,
       title: `New Trip Assigned · ${result.jobNumber}`,
-      body: `${result.title ?? result.jobType ?? 'Trip'} on ${jobDate} (${result.startTime}–${result.endTime}) at ${result.location ?? ''}.`,
+      body: `${result.title ?? result.jobType ?? 'Trip'} on ${jobDate} (${timeLabel(result.startTime, result.endTime)}) at ${result.location ?? ''}.`,
       priority: 'high', category: 'dispatch',
+      ...acceptJobActions(jobId),
     });
     if (current.assignedDriverId) {
       void notifyDriverById(companyId, current.assignedDriverId, {
@@ -552,10 +561,16 @@ operationsRouter.post('/jobs/:id/reassign', requireAuth, requireTenant, requireA
 operationsRouter.post('/jobs/:id/status', requireAuth, requireTenant, async (req, res, next) => {
   try {
     const jobId = id.parse(req.params.id);
-    const body = z.object({ status: z.enum(['requested', 'scheduled', 'assigned', 'accepted', 'en_route', 'arrived', 'working', 'on_break', 'completed', 'approved', 'closed', 'cancelled']), note: z.string().max(1000).nullable().optional(), overrideReason: z.string().max(1000).nullable().optional(), lockVersion: z.number().int().min(0) }).parse(req.body);
+    const body = z.object({ status: z.enum(['requested', 'scheduled', 'assigned', 'accepted', 'en_route', 'arrived', 'working', 'on_break', 'completed', 'approved', 'closed', 'cancelled']), note: z.string().max(1000).nullable().optional(), overrideReason: z.string().max(1000).nullable().optional(), lockVersion: z.number().int().min(0).optional() }).parse(req.body);
     const current = await prisma.job.findFirst({ where: { id: jobId, companyId: req.tenant!.companyId } });
     if (!current) throw new AppError(404, 'JOB_NOT_FOUND', 'job.notFound');
-    if (current.lockVersion !== body.lockVersion) throw new AppError(409, 'STALE_JOB', 'job.staleVersion');
+    // Accepting twice (app + notification) is harmless: answer with the job as it is.
+    if (body.status === 'accepted' && toPublicJobStatus(current.status) === 'accepted' && req.principal!.veloceRole === 'driver' && current.assignedDriverId === req.principal!.driverId) {
+      res.json({ ...current, status: 'accepted', alreadyAccepted: true });
+      return;
+    }
+    const lockVersion = body.lockVersion ?? current.lockVersion;
+    if (current.lockVersion !== lockVersion) throw new AppError(409, 'STALE_JOB', 'job.staleVersion');
     const from = toPublicJobStatus(current.status);
     if (from === 'completed' && body.status === 'approved') {
       throw new AppError(409, 'ALREADY_COMPLETED', 'job.alreadyCompleted');
@@ -623,7 +638,7 @@ operationsRouter.post('/jobs/:id/status', requireAuth, requireTenant, async (req
       }
     }
     const updated = await prisma.$transaction(async (tx) => {
-      const count = await tx.job.updateMany({ where: { id: jobId, companyId: req.tenant!.companyId, lockVersion: body.lockVersion }, data: { status: JOB_STATUS_DB[body.status], ...runtime, lockVersion: { increment: 1 } } });
+      const count = await tx.job.updateMany({ where: { id: jobId, companyId: req.tenant!.companyId, lockVersion }, data: { status: JOB_STATUS_DB[body.status], ...runtime, lockVersion: { increment: 1 } } });
       if (count.count !== 1) throw new AppError(409, 'STALE_JOB', 'job.staleVersion');
       await tx.jobStatusLog.create({ data: { id: ulid(), jobId, userId: req.principal!.userId, oldStatus: from, newStatus: body.status, notes: result.override ? `${body.overrideReason}: ${body.note ?? ''}` : body.note } });
       if (['completed', 'closed', 'cancelled'].includes(body.status)) {
@@ -650,6 +665,20 @@ operationsRouter.post('/jobs/:id/status', requireAuth, requireTenant, async (req
         note: body.note ?? null,
       },
     });
+    if (body.status === 'accepted' && actor === 'driver') {
+      const driverName = current.assignedDriverId
+        ? (await prisma.driver.findFirst({ where: { id: current.assignedDriverId }, select: { fullName: true } }))?.fullName ?? 'Driver'
+        : 'Driver';
+      void notifyCompanyStaff(req.tenant!.companyId, {
+        eventType: 'JOB_ACCEPTED',
+        entityType: 'Job',
+        entityId: jobId,
+        title: `Job accepted · ${current.jobNumber}`,
+        body: `${driverName} accepted ${current.title ?? current.jobNumber}.`,
+        priority: 'normal',
+        category: 'dispatch',
+      });
+    }
     if (body.status === 'cancelled' && current.assignedDriverId) {
       void notifyDriverById(req.tenant!.companyId, current.assignedDriverId, {
         eventType: 'JOB_CANCELLED',
@@ -1134,6 +1163,8 @@ const billInput = z.object({
   litres: z.string().regex(/^\d{1,9}(?:\.\d{1,3})?$/).nullable().optional(), cardType: z.string().max(32).nullable().optional(),
   cardNumber: z.string().max(64).nullable().optional(), paidBridge: z.boolean().default(false), notes: z.string().max(10000).nullable().optional(),
   partnerName: z.string().trim().max(120).nullable().optional(),
+  /** Job bill: the time the work ended, entered by the driver (jobs are created with a start time only). */
+  endTime: timeOnly.nullable().optional(),
   /** Partner work: the dispatch message as pasted (kept verbatim). */
   partnerMessage: z.string().max(10000).nullable().optional(),
   originalName: z.string().max(255).nullable().optional(), filePath: z.string().max(500).nullable().optional(),
@@ -1162,6 +1193,19 @@ async function resolveBillPartner(
   // Partner work is never linked to our own drivers or trucks.
   if (body.driverId || body.vehicleId) throw new AppError(400, 'PARTNER_NO_FLEET_LINK', 'bill.partnerNoFleetLink');
   return { partnerName: partner.name };
+}
+
+/**
+ * The end time given on a job bill goes onto the job (so dispatch shows the full time range) and fills
+ * the bill's "Time" column ("07:00 - 15:30") unless one was typed. Returns the bill fields to write.
+ */
+async function applyBillEndTime(companyId: string, jobId: string | null | undefined, endTime: string | null | undefined, workTime: string | null | undefined): Promise<{ workTime?: string }> {
+  if (!endTime || !jobId) return {};
+  const job = await prisma.job.findFirst({ where: { id: jobId, companyId }, select: { id: true, startTime: true, endTime: true } });
+  if (!job) return {};
+  if (job.startTime && endTime === job.startTime) throw new AppError(400, 'INVALID_TIME_RANGE', 'job.invalidTimeRange');
+  if (job.endTime !== endTime) await prisma.job.update({ where: { id: job.id }, data: { endTime, lockVersion: { increment: 1 } } });
+  return workTime?.trim() ? {} : { workTime: job.startTime ? `${job.startTime} - ${endTime}` : endTime };
 }
 
 operationsRouter.get('/bills', requireAuth, requireTenant, async (req, res, next) => {
@@ -1223,12 +1267,14 @@ operationsRouter.post('/bills', requireAuth, requireTenant, async (req, res, nex
       if (coveringWeek && financialPeriodLocked(coveringWeek.status.toLowerCase() as WeeklyTimesheetStatus)) throw new AppError(409, 'FINANCIAL_PERIOD_LOCKED', 'bill.financialPeriodLocked');
     } else if (!req.principal!.abilities.has('dispatch')) throw new AppError(403, 'FORBIDDEN', 'auth.forbidden');
     const partner = await resolveBillPartner(req, body);
+    const { endTime, ...billFields } = body;
+    const timeFields = body.receiptCategory === 'job' ? await applyBillEndTime(req.tenant!.companyId, body.jobId, endTime, body.workTime) : {};
     // The job's bill was already created from dispatch when the job was completed: merge into it
     // (fields the person filled in win) instead of adding a duplicate row to the billing spreadsheet.
     if (body.receiptCategory === 'job' && body.jobId && !partner.partnerName) {
       const mergeId = await autoBillToMerge(req.tenant!.companyId, body.jobId);
       if (mergeId) {
-        const given = Object.fromEntries(Object.entries(body).filter(([, v]) => v !== null && v !== undefined && v !== '' && v !== false));
+        const given = Object.fromEntries(Object.entries({ ...billFields, ...timeFields }).filter(([, v]) => v !== null && v !== undefined && v !== '' && v !== false));
         const day = (v: unknown) => (typeof v === 'string' && v ? new Date(`${v}T00:00:00.000Z`) : undefined);
         const merged = await prisma.$transaction(async (tx) => {
           const before = await tx.billReceipt.findUniqueOrThrow({ where: { id: mergeId } });
@@ -1256,7 +1302,8 @@ operationsRouter.post('/bills', requireAuth, requireTenant, async (req, res, nex
         data: {
           id: ulid(),
           companyId: req.tenant!.companyId,
-          ...body,
+          ...billFields,
+          ...timeFields,
           ...partner,
           // Partner work: the partner is the SUPPLIER unless one was typed.
           ...(partner.partnerName && !body.supplierName?.trim() ? { supplierName: partner.partnerName } : {}),
@@ -1307,8 +1354,13 @@ operationsRouter.patch('/bills/:id', requireAuth, requireTenant, async (req, res
       driverId: current.driverId,
       vehicleId: body.vehicleId !== undefined ? body.vehicleId : current.vehicleId,
     });
+    const { endTime, ...billFields } = body;
+    const timeFields = (body.receiptCategory ?? current.receiptCategory) === 'job'
+      ? await applyBillEndTime(companyId, body.jobId === undefined ? current.jobId : body.jobId, endTime, body.workTime)
+      : {};
     const data = {
-      ...body,
+      ...billFields,
+      ...timeFields,
       ...partner,
       ...(body.billDate ? { billDate: new Date(`${body.billDate}T00:00:00.000Z`) } : {}),
       ...(body.entryDate !== undefined ? { entryDate: body.entryDate ? new Date(`${body.entryDate}T00:00:00.000Z`) : null } : {}),
@@ -1532,19 +1584,18 @@ operationsRouter.post('/live-map/ping', requireAuth, requireTenant, async (req, 
 
     let resolvedJobId = body.jobId ?? null;
     let resolvedTruckId = body.truckId ?? null;
-    if (!resolvedJobId || !resolvedTruckId) {
-      const activeJob = await prisma.job.findFirst({
-        where: {
-          companyId,
-          assignedDriverId: driverId,
-          status: { in: [AssignmentStatus.WORKING, AssignmentStatus.ON_BREAK, AssignmentStatus.EN_ROUTE, AssignmentStatus.ARRIVED, AssignmentStatus.ACCEPTED, AssignmentStatus.ASSIGNED] },
-        },
-        orderBy: { updatedAt: 'desc' },
-        select: { id: true, assignedVehicleId: true },
-      });
-      if (!resolvedJobId && activeJob) resolvedJobId = activeJob.id;
-      if (!resolvedTruckId && activeJob?.assignedVehicleId) resolvedTruckId = activeJob.assignedVehicleId;
+    const startedJob = await prisma.job.findFirst({
+      where: { companyId, assignedDriverId: driverId, status: { in: SHARING_JOB_DB_STATUSES } },
+      orderBy: { updatedAt: 'desc' },
+      select: { id: true, assignedVehicleId: true },
+    });
+    // A status-change ping (TIME_EVENT) is still recorded, e.g. the position at "Done".
+    if (!startedJob && body.source !== 'TIME_EVENT') {
+      res.status(202).json({ ok: true, ignored: 'NO_STARTED_JOB' });
+      return;
     }
+    if (!resolvedJobId && startedJob) resolvedJobId = startedJob.id;
+    if (!resolvedTruckId && startedJob?.assignedVehicleId) resolvedTruckId = startedJob.assignedVehicleId;
 
     const ping = await prisma.gpsLocation.create({
       data: {
@@ -1636,12 +1687,15 @@ operationsRouter.get('/live-map', requireAuth, requireTenant, requireAbility('li
       googleMapsUrl: string;
     }> = [];
     const nowMs = Date.now();
+    const sharingDrivers = new Set(jobs.filter((j) => j.assignedDriverId && SHARING_JOB_DB_STATUSES.includes(j.status)).map((j) => j.assignedDriverId!));
     for (const ping of recentPings) {
       if (seenDrivers.has(ping.driverId)) continue;
       seenDrivers.add(ping.driverId);
       const driver = driverMap.get(ping.driverId);
       if (!driver) continue;
-      const activeJob = jobByDriver.get(ping.driverId);
+      // Sharing stops when the job ends: no last position for a driver without a job under way.
+      if (!sharingDrivers.has(ping.driverId)) continue;
+      const activeJob = jobs.find((j) => j.assignedDriverId === ping.driverId && SHARING_JOB_DB_STATUSES.includes(j.status)) ?? jobByDriver.get(ping.driverId);
       const truckId = ping.truckId ?? activeJob?.assignedVehicleId ?? null;
       const truck = truckId ? (truckMap.get(truckId) ?? null) : null;
       const lat = Number(ping.latitude);

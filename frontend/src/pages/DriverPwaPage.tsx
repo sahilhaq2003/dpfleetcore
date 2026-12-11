@@ -68,6 +68,9 @@ const PERM_PROMPT_SNOOZED_KEY = 'dpfc_perm_prompt_snoozed';
 const PERM_PROMPT_DONE_KEY = 'dpfc.driver.permPromptDone';
 /** Job statuses where the driver is on the road or on site, so location must be shared. */
 const ACTIVE_TRIP_STATUSES = ['en_route', 'arrived', 'working', 'on_break'];
+let pendingAcceptJobId: string | null = (() => {
+  try { return typeof window === 'undefined' ? null : new URLSearchParams(window.location.search).get('acceptJob'); } catch { return null; }
+})();
 const INSTALL_PROMPT_SNOOZED_KEY = 'dpfc_install_prompt_snoozed';
 const INSTALL_PROMPT_NEVER_KEY = 'dpfc_install_prompt_never';
 import { buildGoogleMapsDirectionsUrl } from '../utils/googleMaps.ts';
@@ -228,6 +231,13 @@ export function DriverPwaPage({ standalone = false }: { standalone?: boolean }) 
   const [vendor, setVendor] = useState('');
   const [amount, setAmount] = useState('');
   const [quantityValue, setQuantityValue] = useState('');
+  /** Jobs are created with a start time only; the driver enters the end time on the job bill. */
+  const [billEndTime, setBillEndTime] = useState('');
+  /** Filters for the "Assigned job" picker (finding a job among many). */
+  const [billJobDate, setBillJobDate] = useState('');
+  const [billJobClient, setBillJobClient] = useState('');
+  const billJob = jobs.find((j) => j.id === billJobId);
+  useEffect(() => { setBillEndTime(billJob?.endTime ?? ''); }, [billJob?.id, billJob?.endTime]);
   const [litres, setLitres] = useState('');
   const [cardType, setCardType] = useState(GAS_CARDS[0]!);
   const [cardNumber, setCardNumber] = useState('');
@@ -401,6 +411,7 @@ export function DriverPwaPage({ standalone = false }: { standalone?: boolean }) 
     try {
       const res = await fetch(`${apiBase}/api/v1/live-map/ping`, {
         method: 'POST',
+        keepalive: true,
         credentials: 'include',
         headers: {
           'Content-Type': 'application/json',
@@ -594,7 +605,8 @@ export function DriverPwaPage({ standalone = false }: { standalone?: boolean }) 
   // GPS runs whenever the phone has already granted access. When the phone would ask again (iOS
   // home-screen apps often forget the answer), it only starts once the driver has opted in AND a job
   // is under way — so drivers aren't asked at every app launch, and sharing starts with the job.
-  const trackingAllowed = locationPerm === 'granted' || (locationOptIn && locationPerm === 'prompt' && hasActiveTrip);
+  // Location is shared only from "On the way" until the job is done — never outside a job.
+  const trackingAllowed = hasActiveTrip && (locationPerm === 'granted' || (locationOptIn && locationPerm === 'prompt'));
 
   // Re-render the Profile GPS card every 5 s while it is visible, so "Live" / "x s ago" stay current.
   const [gpsNow, setGpsNow] = useState(() => Date.now());
@@ -608,7 +620,7 @@ export function DriverPwaPage({ standalone = false }: { standalone?: boolean }) 
     if (locationPerm === 'unsupported') return 'unsupported';
     if (locationPerm === 'loading') return 'checking';
     if (locationPerm === 'denied') return 'blocked';
-    if (!trackingAllowed) return locationOptIn && locationPerm === 'prompt' ? 'standby' : 'off';
+    if (!trackingAllowed) return locationPerm === 'granted' || (locationOptIn && locationPerm === 'prompt') ? 'standby' : 'off';
     const sentAt = gpsSentAtRef.current;
     const fixAt = gpsFixAtRef.current;
     if (sentAt && gpsNow - sentAt < LIVE_WINDOW_MS) return 'live';
@@ -697,9 +709,46 @@ export function DriverPwaPage({ standalone = false }: { standalone?: boolean }) 
       }
     }, 10_000);
 
+    let wakeLock: { release: () => Promise<void> } | null = null;
+    const requestWakeLock = async () => {
+      try {
+        const wl = (navigator as unknown as { wakeLock?: { request: (t: 'screen') => Promise<{ release: () => Promise<void> }> } }).wakeLock;
+        if (wl && document.visibilityState === 'visible') wakeLock = await wl.request('screen');
+      } catch { /* not supported / battery saver */ }
+    };
+    void requestWakeLock();
+    const sendNow = () => {
+      const cur = lastCoordsRef.current;
+      if (!cur) return;
+      lastPingAtRef.current = Date.now();
+      void sendGpsPing(cur.lat, cur.lng, cur.accuracy, 'BROWSER');
+    };
+    const onVisibility = () => {
+      if (document.visibilityState === 'visible') {
+        void requestWakeLock();
+        // Fresh fix as soon as the driver is back in the app.
+        navigator.geolocation.getCurrentPosition(
+          (pos) => {
+            lastCoordsRef.current = { lat: pos.coords.latitude, lng: pos.coords.longitude, accuracy: Number.isFinite(pos.coords.accuracy) ? pos.coords.accuracy : undefined };
+            gpsFixAtRef.current = Date.now();
+            sendNow();
+          },
+          () => sendNow(),
+          { enableHighAccuracy: true, maximumAge: 30_000, timeout: 10_000 },
+        );
+      } else {
+        sendNow();
+      }
+    };
+    document.addEventListener('visibilitychange', onVisibility);
+    window.addEventListener('pagehide', sendNow);
+
     return () => {
       navigator.geolocation.clearWatch(watchId);
       window.clearInterval(heartbeat);
+      document.removeEventListener('visibilitychange', onVisibility);
+      window.removeEventListener('pagehide', sendNow);
+      void wakeLock?.release().catch(() => undefined);
     };
   }, [accessToken, trackingAllowed]);
 
@@ -756,6 +805,30 @@ export function DriverPwaPage({ standalone = false }: { standalone?: boolean }) 
   }, [accessToken]);
 
   useLiveRefresh(() => loadAll(true), 10_000, Boolean(accessToken));
+
+  // "Accept" tapped on the phone notification: accept that job once the job list is loaded.
+  useEffect(() => {
+    const jobId = pendingAcceptJobId;
+    if (!accessToken || !jobId) return;
+    const job = jobs.find((j) => j.id === jobId);
+    if (!job) return;
+    pendingAcceptJobId = null;
+    try {
+      const url = new URL(window.location.href);
+      url.searchParams.delete('acceptJob');
+      window.history.replaceState(window.history.state, '', url.toString());
+    } catch { /* ignore */ }
+    if (job.status !== 'assigned') {
+      if (job.status === 'accepted') showToast(isFr ? `${job.jobNumber} déjà accepté.` : `${job.jobNumber} already accepted.`);
+      return;
+    }
+    void apiFetch(`/api/v1/jobs/${job.id}/status`, {
+      method: 'POST', token: accessToken,
+      body: JSON.stringify({ status: 'accepted', note: 'Accepted from notification', lockVersion: job.lockVersion }),
+    })
+      .then(() => { showToast(isFr ? `Travail ${job.jobNumber} accepté.` : `Job ${job.jobNumber} accepted.`); return loadAll(true); })
+      .catch((err) => setError(err instanceof ApiClientError ? `${err.code}: ${err.messageKey}` : 'Accept failed'));
+  }, [accessToken, jobs]);
 
   /**
    * Starting a job turns location sharing on by itself — no separate "turn on" tap. The GPS watch
@@ -892,6 +965,7 @@ export function DriverPwaPage({ standalone = false }: { standalone?: boolean }) 
           billDate,
           vendor: vendor.trim() || null,
           amount: amount.trim() || null,
+          endTime: billCategory === 'job' && billEndTime ? billEndTime : undefined,
           quantityValue: billCategory === 'job' && quantityValue.trim() ? quantityValue.trim() : null,
           quantityUnit: billCategory === 'job' ? (billType === 'by_hour' ? 'hours' : billType === 'by_ton' ? 'tons' : 'voyages') : null,
           litres: billCategory === 'gas' && litres.trim() ? litres.trim() : null,
@@ -1196,6 +1270,14 @@ export function DriverPwaPage({ standalone = false }: { standalone?: boolean }) 
     });
 
   const billableJobs = jobs.filter((j) => ['accepted', 'en_route', 'arrived', 'working', 'on_break', 'completed'].includes(j.status));
+  const jobClientName = (j: DriverJob) => j.clientNameSnapshot?.trim() || '—';
+  const billJobClients = [...new Set(billableJobs.map(jobClientName))].sort((a, b) => a.localeCompare(b));
+  // The selected job always stays in the list, even when a filter would hide it.
+  const filteredBillJobs = billableJobs
+    .filter((j) => j.id === billJobId || ((!billJobDate || j.serviceDate.slice(0, 10) === billJobDate) && (!billJobClient || jobClientName(j) === billJobClient)))
+    .sort((a, b) => b.serviceDate.localeCompare(a.serviceDate) || b.jobNumber.localeCompare(a.jobNumber));
+  /** Reference shown for a job: date – client – job number. */
+  const jobRef = (j: DriverJob) => `${j.serviceDate.slice(0, 10)} – ${jobClientName(j)} – ${j.jobNumber}`;
   const activeCount = jobs.filter((j) => isActiveStatus(j.status)).length;
   const completedCount = jobs.filter((j) => isCompletedStatus(j.status)).length;
   const currentWeekHours = sheets[0] ? (sheets[0].totalNetWorkSec / 3600).toFixed(1) : '0.0';
@@ -1627,9 +1709,16 @@ export function DriverPwaPage({ standalone = false }: { standalone?: boolean }) 
 
                     <div>
                       <label className="block mb-1 text-xs font-semibold text-zinc-600">{isFr ? 'Travail assigné *' : 'Assigned Job *'}</label>
+                      <div className="grid grid-cols-2 gap-2.5 mb-2">
+                        <input type="date" value={billJobDate} onChange={(e) => setBillJobDate(e.target.value)} aria-label={isFr ? 'Filtrer par date' : 'Filter by date'} className={mobileInput} />
+                        <select value={billJobClient} onChange={(e) => setBillJobClient(e.target.value)} aria-label={isFr ? 'Filtrer par client' : 'Filter by client'} className={mobileSelect}>
+                          <option value="">{isFr ? 'Tous les clients' : 'All clients'}</option>
+                          {billJobClients.map((c) => <option key={c} value={c}>{c}</option>)}
+                        </select>
+                      </div>
                       <select required value={billJobId} onChange={(e) => setBillJobId(e.target.value)} className={mobileSelect}>
-                        <option value="">{isFr ? '— Choisir un travail —' : '— Select Job —'}</option>
-                        {billableJobs.map((j) => <option key={j.id} value={j.id}>{j.jobNumber} · {j.title}</option>)}
+                        <option value="">{filteredBillJobs.length ? (isFr ? '— Choisir un travail —' : '— Select Job —') : (isFr ? 'Aucun travail pour ce filtre' : 'No job matches the filter')}</option>
+                        {filteredBillJobs.map((j) => <option key={j.id} value={j.id}>{jobRef(j)}</option>)}
                       </select>
                     </div>
 
@@ -1643,6 +1732,19 @@ export function DriverPwaPage({ standalone = false }: { standalone?: boolean }) 
                         <input value={billNumber} onChange={(e) => setBillNumber(e.target.value)} placeholder="1042" className={mobileInput} />
                       </div>
                     </div>
+
+                    {billCategory === 'job' && (
+                      <div className="grid grid-cols-2 gap-2.5">
+                        <div>
+                          <label className="block mb-1 text-xs font-semibold text-zinc-600">{isFr ? 'Début' : 'Start'}</label>
+                          <input type="time" value={billJob?.startTime ?? ''} disabled className={`${mobileInput} opacity-60`} />
+                        </div>
+                        <div>
+                          <label className="block mb-1 text-xs font-semibold text-zinc-600">{isFr ? 'Heure de fin *' : 'End time *'}</label>
+                          <input type="time" required value={billEndTime} onChange={(e) => setBillEndTime(e.target.value)} className={mobileInput} />
+                        </div>
+                      </div>
+                    )}
 
                     {billCategory === 'job' && (
                       <div className="grid grid-cols-2 gap-2.5">

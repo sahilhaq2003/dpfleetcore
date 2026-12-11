@@ -1,5 +1,5 @@
 // DP FleetCore Resilient PWA Service Worker (v6 — Android WebAPK Installable + Zero White-Screen + Web Push)
-const SHELL_CACHE = 'dpfleetcore-shell-v6';
+const SHELL_CACHE = 'dpfleetcore-shell-v7';
 const PRECACHE_URLS = ['/', '/login', '/manifest.webmanifest', '/manifest-admin.webmanifest', '/manifest-fleet.webmanifest', '/icons/icon-192.png', '/icons/icon-512.png'];
 
 self.addEventListener('install', (event) => {
@@ -82,7 +82,7 @@ self.addEventListener('fetch', (event) => {
 
 // Background Web Push handler (wakes mobile device even when screen is off or app is closed)
 self.addEventListener('push', (event) => {
-  let data = { title: 'DP FleetCore', body: 'New fleet alert received.', priority: 'normal', url: '/', tag: 'dpfleetcore-alert' };
+  let data = { title: 'DP FleetCore', body: 'New fleet alert received.', priority: 'normal', url: '/', tag: 'dpfleetcore-alert', actions: [] };
   if (event.data) {
     try {
       const parsed = event.data.json();
@@ -100,14 +100,17 @@ self.addEventListener('push', (event) => {
     renotify: false,
     vibrate: data.priority === 'urgent' ? [300, 100, 300, 100, 300] : [200, 100, 200],
     requireInteraction: data.priority === 'urgent',
-    data: { url: data.url || '/' },
+    // Buttons (e.g. Accept on a new job): each opens the app at its own URL.
+    actions: (Array.isArray(data.actions) ? data.actions : []).slice(0, 2).map((a) => ({ action: a.action, title: a.title })),
+    data: { url: data.url || '/', actionUrls: Object.fromEntries((Array.isArray(data.actions) ? data.actions : []).map((a) => [a.action, a.url])) },
   };
   event.waitUntil(self.registration.showNotification(data.title, options));
 });
 
 self.addEventListener('notificationclick', (event) => {
   event.notification.close();
-  const targetUrl = (event.notification.data && event.notification.data.url) || '/';
+  const nd = event.notification.data || {};
+  const targetUrl = (event.action && nd.actionUrls && nd.actionUrls[event.action]) || nd.url || '/';
   event.waitUntil(
     self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then((clients) => {
       for (const client of clients) {
