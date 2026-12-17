@@ -367,3 +367,35 @@ body {
 .public-site p {
   text-wrap: pretty;
 }
+
+/* ── Holiday season decorations (public site, Dec 1 – Jan 6) ── */
+.xmas-flake {
+  position: absolute;
+  top: -12px;
+  border-radius: 9999px;
+  background: radial-gradient(circle, #ffffff 0%, rgba(255, 255, 255, 0.6) 60%, transparent 100%);
+  animation-name: xmas-fall;
+  animation-timing-function: linear;
+  animation-iteration-count: infinite;
+  will-change: transform;
+}
+@keyframes xmas-fall {
+  0% { transform: translate3d(0, -12px, 0); }
+  100% { transform: translate3d(var(--xmas-drift, 0px), 105vh, 0); }
+}
+.xmas-bulb {
+  display: block;
+  width: 6px;
+  height: 9px;
+  border-radius: 9999px 9999px 60% 60%;
+  box-shadow: 0 0 6px 1px currentColor;
+  animation: xmas-twinkle 1.8s ease-in-out infinite;
+}
+@keyframes xmas-twinkle {
+  0%, 100% { opacity: 1; filter: brightness(1.15); }
+  50% { opacity: 0.35; filter: brightness(0.7); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .xmas-snow { display: none; }
+  .xmas-bulb { animation: none; }
+}

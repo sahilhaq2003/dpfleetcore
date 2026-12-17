@@ -37,6 +37,7 @@ import { apiFetch, ApiClientError } from '../../services/api/client.ts';
 import { useAuthStore, type AuthUser } from '../../stores/authStore.ts';
 import { InteractiveProductSimulation } from './InteractiveProductSimulation.tsx';
 import { DriverAppSection } from './DriverAppSection.tsx';
+import { HolidayBanner, HolidayLights, SantaHat, Snowfall, isHolidaySeason } from './ChristmasVibe.tsx';
 import { CountrySelect } from '../../features/settings/CountrySelect.tsx';
 
 // ── Shared public-site content (single source of truth for Landing / Why / Modules / How it works) ──
@@ -204,9 +205,10 @@ function PublicHeader({ floating = false }: { floating?: boolean }) {
             whileHover={{ rotate: -6, scale: 1.06 }}
             whileTap={{ scale: 0.95 }}
             transition={{ type: 'spring', stiffness: 450, damping: 24 }}
-            className="h-7 w-7 rounded-lg bg-black border border-white/15 text-white flex items-center justify-center shadow-sm shrink-0"
+            className="relative h-7 w-7 rounded-lg bg-black border border-white/15 text-white flex items-center justify-center shadow-sm shrink-0"
           >
             <Truck className="h-4 w-4 text-white" />
+            {isHolidaySeason() && <SantaHat className="absolute -top-3 -left-1.5 h-4 w-5 -rotate-12" />}
           </motion.div>
           <span className="text-xs sm:text-sm font-extrabold tracking-[0.06em] text-white whitespace-nowrap">
             DP <span className="text-zinc-300 font-bold">FLEETCORE</span>
@@ -273,6 +275,11 @@ function PublicHeader({ floating = false }: { floating?: boolean }) {
           </motion.button>
         </div>
       </div>
+      {isHolidaySeason() && (
+        <div className="hidden sm:block max-w-6xl mx-auto">
+          <HolidayLights />
+        </div>
+      )}
 
       <AnimatePresence>
         {menuOpen && (
@@ -337,6 +344,12 @@ export function PublicLayout() {
           <Outlet />
         </motion.div>
       </AnimatePresence>
+      {isHolidaySeason() && (
+        <>
+          <Snowfall />
+          <HolidayBanner />
+        </>
+      )}
     </div>
   );
 }
